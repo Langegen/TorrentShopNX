@@ -1,12 +1,14 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 
 namespace util {
 
 // Суммарный размер всех файлов в каталоге (рекурсивно). 0, если каталога нет.
-uint64_t dirSizeRecursive(const std::string& path);
+uint64_t dirSizeRecursive(const std::string& path,
+                          const std::function<bool()>& shouldCancel = nullptr);
 
 // Размер одного файла или суммарный размер каталога (рекурсивно).
 // 0, если пути нет.

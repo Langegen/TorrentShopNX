@@ -54,10 +54,11 @@ StorageTabView::StorageTabView() : brls::Box(brls::Axis::COLUMN) {
     addCacheRow("app/settings/cache_collections"_i18n, TSNX_CACHE_COLLECTIONS, false);
     addCacheRow("app/settings/cache_icons"_i18n, TSNX_CACHE_ICONS, false);
     addCacheRow("app/settings/cache_temp"_i18n, "", false,
-                 []() {
-                     return util::dirSizeRecursive(TSNX_CACHE_STREAM) +
-                            util::dirSizeRecursive(TSNX_CACHE_TMP) +
-                            util::dirSizeRecursive(TSNX_CACHE_LOCALENGINE);
+                 [alive = alive_]() {
+                     auto shouldCancel = [alive]() { return !alive->load(); };
+                     return util::dirSizeRecursive(TSNX_CACHE_STREAM, shouldCancel) +
+                            util::dirSizeRecursive(TSNX_CACHE_TMP, shouldCancel) +
+                            util::dirSizeRecursive(TSNX_CACHE_LOCALENGINE, shouldCancel);
                  },
                  []() {
                      return util::deleteDirContents(TSNX_CACHE_STREAM) +
@@ -105,7 +106,7 @@ StorageTabView::StorageTabView() : brls::Box(brls::Axis::COLUMN) {
 }
 
 StorageTabView::~StorageTabView() {
-    *alive_ = false;
+    alive_->store(false);
 }
 
 void StorageTabView::addSectionHeader(brls::Box* parent, const std::string& title) {
@@ -287,19 +288,22 @@ void StorageTabView::refreshAll() {
     }
 
     brls::async([alive, descs, this]() {
+        auto shouldCancel = [alive]() { return !alive->load(); };
         std::vector<uint64_t> sizes(descs.size(), 0);
         for (size_t i = 0; i < descs.size(); ++i) {
+            if (!alive->load()) break;
             if (descs[i].compute) {
                 sizes[i] = descs[i].compute();
             } else if (!descs[i].path.empty()) {
                 if (descs[i].is_file) {
                     sizes[i] = util::pathSize(descs[i].path);
                 } else {
-                    sizes[i] = util::dirSizeRecursive(descs[i].path);
+                    sizes[i] = util::dirSizeRecursive(descs[i].path, shouldCancel);
                 }
             }
         }
 
+        if (!alive->load()) return;
         int phCountSd = 0, phCountNand = 0;
         int64_t phSizeSd = 0, phSizeNand = 0;
         util::getLeftoverPlaceholders(1, phCountSd, phSizeSd);
@@ -315,7 +319,7 @@ void StorageTabView::refreshAll() {
         brls::sync([alive, sizes, phCountSd, phSizeSd, phCountNand, phSizeNand,
                     sdOk, sdFree, sdTotal, nandOk, nandFree, nandTotal,
                     usbOk, usbFree, usbTotal, this]() {
-            if (!*alive) return; // view уже уничтожен (вкладка переключена)
+            if (!alive->load()) return; // view уже уничтожен (вкладка переключена)
 
             busy_ = false;
             lastSizes_ = sizes;

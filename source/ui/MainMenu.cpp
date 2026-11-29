@@ -19,10 +19,12 @@
 #include "../utils/app_paths.h"
 #include "../utils/switch_utils.h"
 #include "../utils/storage_utils.h"
+#include "../utils/thread_utils.h"
 #include "../catalog/catalog_manager.h"
 #include "../catalog/catalog_updater.h"
 #include "../catalog/IgnoredUpdatesManager.hpp"
 #include "../catalog/game_stats_manager.h"
+#include "../catalog/retro_catalog_manager.h"
 #include "../net/http_client.h"
 #include <borealis/views/hint.hpp>
 #include <borealis/extern/nlohmann/json.hpp>
@@ -489,10 +491,11 @@ void MainMenu::onTileFocused(int index) {
             // Asynchronously compute total application cache (sum of all caches) and leftovers in background
             if (!s_settingsStatsCalculated && !s_calculatingSettingsStats.exchange(true)) {
                 brls::async([this, modeStr]() {
-                    uint64_t totalCache = util::dirSizeRecursive(TSNX_CACHE_DIR);
-                    uint64_t tempSize = util::dirSizeRecursive(TSNX_CACHE_STREAM) +
-                                        util::dirSizeRecursive(TSNX_CACHE_TMP) +
-                                        util::dirSizeRecursive(TSNX_CACHE_LOCALENGINE);
+                    auto shouldCancel = []() { return g_appExiting.load(); };
+                    uint64_t totalCache = util::dirSizeRecursive(TSNX_CACHE_DIR, shouldCancel);
+                    uint64_t tempSize = util::dirSizeRecursive(TSNX_CACHE_STREAM, shouldCancel) +
+                                        util::dirSizeRecursive(TSNX_CACHE_TMP, shouldCancel) +
+                                        util::dirSizeRecursive(TSNX_CACHE_LOCALENGINE, shouldCancel);
                     int phCountSd = 0, phCountNand = 0;
                     int64_t phSizeSd = 0, phSizeNand = 0;
                     util::getLeftoverPlaceholders(1, phCountSd, phSizeSd);
@@ -842,6 +845,14 @@ void MainMenu::onContentAvailable() {
         runScheduledCatalogUpdate();
     }
 
+    // Preload retro cached game counts in background so hovering the Retro tile
+    // never triggers synchronous SD card opens on the UI thread.
+    brls::async([]() {
+        if (!g_appExiting.load()) {
+            catalog::RetroCatalogManager::instance().preloadCachedCounts();
+        }
+    });
+
     // Background cache cleanup (iterative folder deletion and stale cache sweep)
     g_cleanupRunning = true;
     brls::async([]() {
@@ -861,8 +872,8 @@ void MainMenu::onContentAvailable() {
         }
         g_cleanupRunning = false;
         // Sweep stale caches 15 s later, when the first screens and covers
-        // have loaded. The wait is a main-thread timer: sleeping here held one
-        // of the 2-3 pool threads that cover decoding needs.
+        // have loaded. Run on its own thread (not the 2-3 worker borealis pool)
+        // because sweepStaleCaches paces 5 ms per file across thousands of entries.
         brls::sync([]() {
             if (g_cleanupCancelled.load() || g_appExiting.load()) {
                 return;
@@ -872,7 +883,7 @@ void MainMenu::onContentAvailable() {
                     return;
                 }
                 g_cleanupRunning = true;
-                brls::async([]() {
+                bool sweepStarted = util::runInBackground([]() {
                     try {
                         if (!g_cleanupCancelled.load()) {
                             sweepStaleCaches();
@@ -881,7 +892,10 @@ void MainMenu::onContentAvailable() {
                         util::logLine("MainMenu: exception in stale cache sweep");
                     }
                     g_cleanupRunning = false;
-                });
+                }, "cache-sweep");
+                if (!sweepStarted) {
+                    g_cleanupRunning = false;
+                }
             });
         });
     });

@@ -20,7 +20,13 @@ namespace util {
 // covers that floods the fs service, which runs on the system core next to
 // the compositor, and the UI thread then waits in eglSwapBuffers.
 // Returns false when the path can't be handled natively (caller falls back).
-static bool dirSizeNative(const std::string& path, uint64_t& out_total) {
+static bool dirSizeNative(const std::string& path, uint64_t& out_total,
+                          const std::function<bool()>& shouldCancel) {
+    if (shouldCancel && shouldCancel()) {
+        out_total = 0;
+        return true;
+    }
+
     FsFileSystem* fs = nullptr;
     char root[FS_MAX_PATH] = {0};
     if (fsdevTranslatePath(path.c_str(), &fs, root) < 0 || !fs) return false;
@@ -30,8 +36,14 @@ static bool dirSizeNative(const std::string& path, uint64_t& out_total) {
     std::vector<std::string> pending{root};
     uint64_t total = 0;
     bool openedRoot = false;
+    int batches = 0;
 
     while (!pending.empty()) {
+        if (shouldCancel && shouldCancel()) {
+            out_total = 0;
+            return true;
+        }
+
         std::string dir = std::move(pending.back());
         pending.pop_back();
 
@@ -43,6 +55,11 @@ static bool dirSizeNative(const std::string& path, uint64_t& out_total) {
         openedRoot = true;
 
         for (;;) {
+            if (shouldCancel && shouldCancel()) {
+                fsDirClose(&d);
+                out_total = 0;
+                return true;
+            }
             s64 got = 0;
             if (R_FAILED(fsDirRead(&d, &got, kBatch, entries.data())) || got <= 0) break;
             for (s64 i = 0; i < got; ++i) {
@@ -56,6 +73,9 @@ static bool dirSizeNative(const std::string& path, uint64_t& out_total) {
                     total += static_cast<uint64_t>(e.file_size);
                 }
             }
+            if ((++batches & 3) == 0) {
+                svcSleepThread(0);
+            }
         }
         fsDirClose(&d);
     }
@@ -65,25 +85,30 @@ static bool dirSizeNative(const std::string& path, uint64_t& out_total) {
 }
 #endif
 
-uint64_t dirSizeRecursive(const std::string& path) {
+uint64_t dirSizeRecursive(const std::string& path,
+                          const std::function<bool()>& shouldCancel) {
+    if (shouldCancel && shouldCancel()) return 0;
 #ifdef __SWITCH__
     {
         struct stat st;
         if (stat(path.c_str(), &st) != 0) return 0;
         uint64_t native = 0;
-        if (dirSizeNative(path, native)) return native;
+        if (dirSizeNative(path, native, shouldCancel)) return native;
     }
 #endif
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) return 0;
     uint64_t total = 0;
+    size_t checked = 0;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(
              path, std::filesystem::directory_options::skip_permission_denied, ec)) {
+        if ((checked++ & 31) == 0 && shouldCancel && shouldCancel()) return 0;
         std::error_code ec2;
         if (entry.is_regular_file(ec2)) {
             total += entry.file_size(ec2);
         }
     }
+    if (shouldCancel && shouldCancel()) return 0;
     return total;
 }
 

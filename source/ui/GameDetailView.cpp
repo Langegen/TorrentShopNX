@@ -646,7 +646,14 @@ void GameDetailView::onContentAvailable() {
             auto* dialog = new brls::Dialog(cleanTitle(game_.title));
             dialog->setCancelable(true);
             dialog->addButton("app/ports/update_btn"_i18n, [this]() { ui::startPortInstallFlow(game_); });
-            dialog->addButton("app/ports/uninstall_btn"_i18n, [this]() { ui::confirmPortUninstall(game_); });
+            auto alive = alive_;
+            dialog->addButton("app/ports/uninstall_btn"_i18n, [this, alive]() {
+                ui::confirmPortUninstall(game_, [this, alive](bool ok) {
+                    if (ok && alive && *alive && btnDownload) {
+                        btnDownload->setText("app/detail/download_btn"_i18n);
+                    }
+                });
+            });
             dialog->addButton("app/common/cancel"_i18n, []() {});
             dialog->open();
             return true;
