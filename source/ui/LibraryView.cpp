@@ -2222,7 +2222,7 @@ void LibraryView::showComponentManager(const LibraryItem& item, int currentSecti
                                     }
                                     if (itm.totalSizeBytes >= comp.sizeBytes) itm.totalSizeBytes -= comp.sizeBytes;
                                     else itm.totalSizeBytes = itm.appSizeBytes + itm.patchSizeBytes + itm.dlcSizeBytes + itm.modsSizeBytes;
-                                    applyCatalogVersion(itm);
+                                    applyCatalogVersion(itm, !getCatalogSnapshot()->empty());
                                     break;
                                 }
                             }
