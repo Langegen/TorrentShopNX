@@ -307,13 +307,6 @@ static void dht_bg_ensure_init(void);
 
 static void bg_update_hungry_locked(void) {
     int want = (s_tfs_hungry || s_meta_hungry_refs > 0) ? 1 : 0;
-    if (want == s_bg_hungry) return;
-    if (want) {
-        // Hunger just started: don't wait out the next 15 s interval -- make
-        // the first search happen on the very next loop iteration.
-        for (int i = 0; i < DHT_MAX_TARGETS; i++)
-            if (s_targets[i].active) s_targets[i].last_search = 0;
-    }
     s_bg_hungry = want;
 }
 
@@ -558,8 +551,9 @@ static void dht_bg_main(void *arg) {
     }
 
     // Switch's select() does not report UDP readability, so we use a blocking
-    // recvfrom with a receive timeout instead (the pattern that works here).
-    struct timeval rcvto = { 0, 250000 };
+    // recvfrom with a short receive timeout instead so new search targets wake
+    // within <= 100 ms even on an idle UDP socket.
+    struct timeval rcvto = { 0, 100000 };
     setsockopt(s_bg_sock, SOL_SOCKET, SO_RCVTIMEO, &rcvto, sizeof(rcvto));
 
     uint8_t node_id[20];
@@ -714,17 +708,28 @@ static void dht_bg_main(void *arg) {
         if (good > 0) s_restarts = 0;   // network recovered: reset the backoff
 
         if ((s_bg_bootstrapped || cached_count > 0) && (good + dubious) >= 1) {
-            // Search every active target every ~15 s (5 s while the torrent is
-            // starving for peers). The port is ours, so the nodes we query
-            // store OUR address as a peer of the infohash and other clients
-            // dial us back (needs the listener/UPnP forwarding).
+            // Re-search a target only once its previous DHT walk has finished
+            // (!dht_search_active), or after a generous stall cap. Calling
+            // dht_search() every 5 s on an in-flight search wipes replied/pinged
+            // flags in jech/dht and stalls multi-hop peer discovery.
             int my_port = torrent_announce_port();
-            u64 search_iv = (u64)(s_bg_hungry ? 5 : 15) * freq;
+            u64 done_retry_iv = (u64)(s_bg_hungry ? 8 : 20) * freq;
+            u64 stall_cap_iv  = (u64)(s_bg_hungry ? 30 : 60) * freq;
             mutexLock(&s_bg_mtx);
             for (int i = 0; i < DHT_MAX_TARGETS; i++) {
                 dht_target *tg = &s_targets[i];
                 if (!tg->active) continue;
-                if (now - tg->last_search > search_iv) {
+                bool need = (tg->last_search == 0);
+                if (!need) {
+                    u64 elapsed = now - tg->last_search;
+                    if (elapsed >= stall_cap_iv) {
+                        need = true;
+                    } else if (elapsed >= done_retry_iv &&
+                               !dht_search_active(tg->info_hash, AF_INET)) {
+                        need = true;
+                    }
+                }
+                if (need) {
                     // Mark all active subscribers for this same info_hash so we do not emit duplicate queries.
                     for (int j = 0; j < DHT_MAX_TARGETS; j++) {
                         if (s_targets[j].active &&

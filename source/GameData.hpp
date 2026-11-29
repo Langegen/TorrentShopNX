@@ -1092,6 +1092,7 @@ inline std::atomic<bool> g_cleanupRunning{false};
 inline std::atomic<bool> g_catalogUpdateRunning{false};
 inline std::atomic<bool> g_appUpdateRunning{false};
 inline std::atomic<bool> g_appUpdatePendingRestart{false};
+inline std::atomic<bool> g_relaunchAfterUpdate{false};
 inline std::atomic<bool> g_catalogUpdateCancel{false};
 
 inline void deleteDirectoryIterative(const std::filesystem::path& path) {
@@ -1745,6 +1746,10 @@ inline bool isHomebrewPort(const Game& g) {
 // Check if a game belongs to the PC games catalog
 inline bool isPcGame(const Game& g) {
     return g.content_type == "pc" || g.content_type.rfind("pc:", 0) == 0;
+}
+
+inline bool isPortablePcGame(const Game& g) {
+    return g.image_format == "Portable" || g.title.find("[Portable]") != std::string::npos;
 }
 
 // Extract Rutracker subforum ID from PC game's content_type ("pc:<subforum_id>")

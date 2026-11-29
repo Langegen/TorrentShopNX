@@ -8,16 +8,21 @@
 
 #include "DownloadUiManager.hpp"
 #include "DownloadsView.hpp"
+#include "ThemeManager.hpp"
 #include "../config/config.h"
 #include "../installer/PortInstallPlanner.hpp"
 #include "../installer/installed_ports.h"
 #include "../utils/log.h"
 #include "../utils/switch_utils.h"
+#include "../utils/thread_utils.h"
 #include "../datasource/custom_engine_client.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <functional>
 #include <chrono>
+#include <mutex>
 #include <thread>
 
 using namespace brls::literals;
@@ -354,26 +359,218 @@ bool isPortInstalled(const Game& game) {
     return installer::InstalledPorts::instance().isInstalled(game.topic_id, game.title);
 }
 
-void confirmPortUninstall(const Game& game) {
+namespace {
+
+std::atomic<bool> g_uninstallRunning{false};
+
+std::string formatUninstallStage(const installer::UninstallProgress& p) {
+    switch (p.stage) {
+        case installer::UninstallStage::Preparing:
+            return "app/ports/uninstall_stage_preparing"_i18n;
+        case installer::UninstallStage::DeletingFiles:
+            return brls::getStr("app/ports/uninstall_stage_files",
+                                std::to_string(p.done), std::to_string(p.total));
+        case installer::UninstallStage::CleaningDirs:
+            return brls::getStr("app/ports/uninstall_stage_dirs",
+                                std::to_string(p.done), std::to_string(p.total));
+        case installer::UninstallStage::DeletingForwarders:
+            return "app/ports/uninstall_stage_forwarders"_i18n;
+    }
+    return "app/ports/uninstall_stage_preparing"_i18n;
+}
+
+struct UninstallUiState {
+    std::atomic<bool> closed{false};
+    std::mutex mtx;
+    installer::UninstallProgress latest;
+    bool updateQueued = false;
+    brls::Dialog* dialog = nullptr;
+    brls::Label* stageLabel = nullptr;
+    brls::Label* itemLabel = nullptr;
+    brls::Box* progressFill = nullptr;
+    brls::Label* percentLabel = nullptr;
+};
+
+} // namespace
+
+void uninstallPortWithProgress(
+    const std::string& key,
+    const std::string& displayName,
+    std::function<void(bool ok, size_t removedFiles, const std::string& error)> onComplete) {
+    if (g_uninstallRunning.exchange(true)) {
+        brls::Application::notify("app/ports/uninstall_busy"_i18n);
+        if (onComplete) onComplete(false, 0, "app/ports/uninstall_busy"_i18n);
+        return;
+    }
+
+    constexpr float kDialogBoxWidth = 520.0f;
+    constexpr float kBarWidth = 472.0f;
+    const bool isLight = ui::ThemeManager::instance().isCurrentThemeLight();
+
+    auto* content = new brls::Box(brls::Axis::COLUMN);
+    content->setWidth(kDialogBoxWidth);
+    content->setPadding(24.0f, 24.0f, 24.0f, 24.0f);
+    content->setAlignItems(brls::AlignItems::STRETCH);
+
+    auto* titleLabel = new brls::Label();
+    titleLabel->setAutoAnimate(false);
+    titleLabel->setSingleLine(true);
+    titleLabel->setText(brls::getStr("app/ports/uninstall_progress_title", displayName));
+    titleLabel->setFontSize(20.0f);
+    titleLabel->setTextColor(ui::ThemeManager::instance().getTextPrimaryColor());
+    titleLabel->setMarginBottom(10.0f);
+    content->addView(titleLabel);
+
+    auto ui = std::make_shared<UninstallUiState>();
+
+    ui->stageLabel = new brls::Label();
+    ui->stageLabel->setAutoAnimate(false);
+    ui->stageLabel->setSingleLine(true);
+    ui->stageLabel->setText("app/ports/uninstall_stage_preparing"_i18n);
+    ui->stageLabel->setFontSize(16.0f);
+    ui->stageLabel->setTextColor(ui::ThemeManager::instance().getTextPrimaryColor());
+    ui->stageLabel->setMarginBottom(4.0f);
+    content->addView(ui->stageLabel);
+
+    ui->itemLabel = new brls::Label();
+    ui->itemLabel->setAutoAnimate(false);
+    ui->itemLabel->setSingleLine(true);
+    ui->itemLabel->setText("");
+    ui->itemLabel->setFontSize(13.5f);
+    ui->itemLabel->setTextColor(ui::ThemeManager::instance().getTextSecondaryColor());
+    ui->itemLabel->setMarginBottom(14.0f);
+    content->addView(ui->itemLabel);
+
+    auto* progressBg = new brls::Box(brls::Axis::ROW);
+    progressBg->setWidth(kBarWidth);
+    progressBg->setHeight(10.0f);
+    progressBg->setCornerRadius(5.0f);
+    progressBg->setBackgroundColor(isLight ? nvgRGBA(0, 0, 0, 25) : nvgRGBA(42, 45, 52, 255));
+    progressBg->setMarginBottom(8.0f);
+
+    ui->progressFill = new brls::Box();
+    ui->progressFill->setWidth(0.0f);
+    ui->progressFill->setHeight(10.0f);
+    ui->progressFill->setCornerRadius(5.0f);
+    ui->progressFill->setBackgroundColor(ui::ThemeManager::instance().getAccentColor());
+    progressBg->addView(ui->progressFill);
+    content->addView(progressBg);
+
+    ui->percentLabel = new brls::Label();
+    ui->percentLabel->setAutoAnimate(false);
+    ui->percentLabel->setText("0%");
+    ui->percentLabel->setFontSize(13.0f);
+    ui->percentLabel->setTextColor(ui::ThemeManager::instance().getTextSecondaryColor());
+    ui->percentLabel->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
+    content->addView(ui->percentLabel);
+
+    ui->dialog = new brls::Dialog(content);
+    ui->dialog->setCancelable(false);
+    if (auto* applet = ui->dialog->getAppletFrame()) {
+        applet->setWidth(540.0f);
+        applet->setCornerRadius(14.0f);
+        applet->setBackgroundColor(isLight ? nvgRGBA(255, 255, 255, 252) : nvgRGBA(24, 26, 32, 252));
+    }
+    ui->dialog->open();
+
+    const bool started = util::runInBackground([key, ui, onComplete]() {
+        struct RunningGuard {
+            ~RunningGuard() { g_uninstallRunning.store(false); }
+        } guard;
+
+        size_t removed = 0;
+        std::string err;
+        bool ok = false;
+        try {
+            ok = installer::InstalledPorts::instance().uninstall(
+                key, removed, err,
+                [ui](const installer::UninstallProgress& p) {
+                    if (ui->closed.load() || g_appExiting.load()) return;
+                    bool shouldSchedule = false;
+                    {
+                        std::lock_guard<std::mutex> lock(ui->mtx);
+                        ui->latest = p;
+                        if (!ui->updateQueued) {
+                            ui->updateQueued = true;
+                            shouldSchedule = true;
+                        }
+                    }
+                    if (!shouldSchedule) return;
+                    brls::sync([ui]() {
+                        if (ui->closed.load() || g_appExiting.load()) return;
+                        installer::UninstallProgress snap;
+                        {
+                            std::lock_guard<std::mutex> lock(ui->mtx);
+                            snap = ui->latest;
+                            ui->updateQueued = false;
+                        }
+                        if (ui->stageLabel) ui->stageLabel->setText(formatUninstallStage(snap));
+                        if (ui->itemLabel) ui->itemLabel->setText(snap.current_item);
+                        const float pct = std::max(0.0f, std::min(100.0f, snap.percent));
+                        if (ui->progressFill) ui->progressFill->setWidth(kBarWidth * (pct / 100.0f));
+                        if (ui->percentLabel) {
+                            ui->percentLabel->setText(std::to_string(static_cast<int>(std::lround(pct))) + "%");
+                        }
+                    });
+                },
+                []() { return g_appExiting.load(); });
+        } catch (const std::exception& e) {
+            err = e.what();
+            util::logLine(std::string("PortInstallFlow: uninstall exception: ") + e.what());
+        } catch (...) {
+            err = "Uninstall failed";
+            util::logLine("PortInstallFlow: uninstall unknown exception");
+        }
+
+        if (g_appExiting.load()) {
+            ui->closed.store(true);
+            return;
+        }
+        brls::sync([ui, ok, removed, err, onComplete]() {
+            if (ui->closed.exchange(true)) return;
+            ui->stageLabel = nullptr;
+            ui->itemLabel = nullptr;
+            ui->progressFill = nullptr;
+            ui->percentLabel = nullptr;
+            ui->dialog->close([ok, removed, err, onComplete]() {
+                if (onComplete) onComplete(ok, removed, err);
+            });
+        });
+    }, "port-uninstall");
+
+    if (!started) {
+        g_uninstallRunning.store(false);
+        ui->closed.store(true);
+        ui->stageLabel = nullptr;
+        ui->itemLabel = nullptr;
+        ui->progressFill = nullptr;
+        ui->percentLabel = nullptr;
+        ui->dialog->close([onComplete]() {
+            if (onComplete) onComplete(false, 0, "Failed to start uninstall task");
+        });
+    }
+}
+
+void confirmPortUninstall(const Game& game, std::function<void(bool ok)> onFinished) {
     const std::string key = installer::InstalledPorts::keyFor(game.topic_id, game.title);
     installer::InstalledPort port;
     if (!installer::InstalledPorts::instance().load(key, port)) {
         brls::Application::notify("app/ports/not_installed"_i18n);
+        if (onFinished) onFinished(false);
         return;
     }
-    auto* dialog = new brls::Dialog(makeTextBox({{brls::getStr("app/ports/uninstall_confirm", cleanTitle(game.title),
+    const std::string displayName = cleanTitle(game.title);
+    auto* dialog = new brls::Dialog(makeTextBox({{brls::getStr("app/ports/uninstall_confirm", displayName,
                                                                std::to_string(port.files.size()))}}));
     dialog->setCancelable(true);
-    dialog->addButton("app/ports/uninstall_btn"_i18n, [key]() {
-        brls::async([key]() {
-            size_t removed = 0;
-            std::string err;
-            bool ok = installer::InstalledPorts::instance().uninstall(key, removed, err);
-            brls::sync([ok, removed, err]() {
-                brls::Application::notify(ok ? brls::getStr("app/ports/uninstall_done", std::to_string(removed))
+    dialog->addButton("app/ports/uninstall_btn"_i18n, [key, displayName, onFinished]() {
+        uninstallPortWithProgress(key, displayName,
+                                  [onFinished](bool ok, size_t removed, const std::string& err) {
+                                      brls::Application::notify(
+                                          ok ? brls::getStr("app/ports/uninstall_done", std::to_string(removed))
                                              : err);
-            });
-        });
+                                      if (onFinished) onFinished(ok);
+                                  });
     });
     dialog->addButton("app/common/cancel"_i18n, []() {});
     dialog->open();

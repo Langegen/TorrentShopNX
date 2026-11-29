@@ -127,7 +127,10 @@
         "item_stealth_name": "Stealth",
         "item_survival_craft_desc": "Resource gathering, base building and survival",
         "item_survival_craft_name": "Survival & Craft",
-        "badge_collection": "Collection"
+        "badge_collection": "Collection",
+        "open_all": "Open all",
+        "preview_heading": "Games in this section",
+        "section_genres_short": "GENRE COLLECTIONS"
     },
     "favorites": {
         "title": "Favorites",
@@ -592,6 +595,9 @@
         "title": "Settings",
         "language": "Interface Language",
         "lang_auto": "Auto (System)",
+        "catalog_language": "Catalog Language",
+        "catalog_lang_auto": "Auto (Interface)",
+        "catalog_lang_custom_url_note": "Custom catalog URL is active — catalog language setting is ignored.",
         "lang_ru": "Русский",
         "lang_en": "English",
         "lang_es": "Español",
@@ -826,7 +832,9 @@
         "sec_catalog_update": "Game Catalog",
         "sound_effects_desc": "Button clicks, navigation sounds and alerts",
         "retro_folder_auto": "Automatic (Tico, Vita3K, Cemu)",
-        "retro_folder_hint": "Automatic: games go to Tico folders (sdmc:/tico/roms/<console>), PS Vita to Vita3K, Wii U to Cemu. Custom folder: <folder>/<console>/ — add it in Tico under Settings › General › Game folders."
+        "retro_folder_hint": "Automatic: games go to Tico folders (sdmc:/tico/roms/<console>), PS Vita to Vita3K, Wii U to Cemu. Custom folder: <folder>/<console>/ — add it in Tico under Settings › General › Game folders.",
+        "use_builtin_keyboard": "Built-in Keyboard",
+        "use_builtin_keyboard_hint": "Use the built-in on-screen keyboard instead of the Nintendo Switch system keyboard (helps on firmwares where the system keyboard reboots the console)."
     },
     "applet": {
         "title": "Applet Mode Not Supported",
@@ -1302,6 +1310,12 @@
         "uninstall_btn": "Remove port",
         "uninstall_confirm": "Remove {0}? Its files ({1}) and shortcut will be deleted.",
         "uninstall_done": "Port removed, files deleted: {0}",
+        "uninstall_progress_title": "Removing: {0}",
+        "uninstall_stage_preparing": "Preparing file list...",
+        "uninstall_stage_files": "Deleting files: {0} / {1}",
+        "uninstall_stage_dirs": "Removing empty folders: {0} / {1}",
+        "uninstall_stage_forwarders": "Removing shortcuts...",
+        "uninstall_busy": "Another port is already being removed",
         "not_installed": "Port is not installed",
         "installed_btn": "Port installed",
         "variant_ru": "Russian version (RUS)",
@@ -1595,5 +1609,19 @@
         "badge_portable": "Portable",
         "stats_hint": "Catalog: {} games",
         "stats_hint_update": "[-] Update"
+    },
+    "keyboard": {
+        "space": "Space",
+        "clear": "Clear",
+        "ok": "Done",
+        "cancel": "Cancel",
+        "hint_type": "Type",
+        "hint_delete": "Delete",
+        "hint_space": "Space",
+        "hint_shift": "Shift",
+        "hint_layout": "Layout",
+        "hint_done": "Done",
+        "hint_cancel": "Cancel",
+        "placeholder": "Enter text..."
     }
 }

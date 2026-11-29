@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -30,9 +32,26 @@ std::string lowerAscii(std::string s) {
 // Folders that must never be removed even when empty.
 bool isKeptDir(const std::string& dir) {
     std::string d = lowerAscii(dir);
+    for (char& c : d) {
+        if (c == '\\') c = '/';
+    }
     while (!d.empty() && d.back() == '/') d.pop_back();
     return d.empty() || d == "sdmc:" || d == "sdmc:/switch" || d == "." || d == "./switch" ||
-           d == "sdmc:/atmosphere" || d == "sdmc:/atmosphere/contents";
+           d == "sdmc:/atmosphere" || d == "sdmc:/atmosphere/contents" ||
+           (d.size() == 2 && d[1] == ':');
+}
+
+std::string shortItemLabel(const std::string& path) {
+    if (path.empty()) return "";
+    size_t end = path.size();
+    while (end > 0 && (path[end - 1] == '/' || path[end - 1] == '\\')) --end;
+    if (end == 0) return "";
+    size_t last = path.find_last_of("/\\", end - 1);
+    if (last == std::string::npos) return path.substr(0, end);
+    if (last == 0) return path.substr(1, end - 1);
+    size_t prev = path.find_last_of("/\\", last - 1);
+    if (prev == std::string::npos) return path.substr(0, end);
+    return path.substr(prev + 1, end - (prev + 1));
 }
 
 } // namespace
@@ -104,15 +123,25 @@ std::vector<InstalledPort> InstalledPorts::list() const {
     return out;
 }
 
-uint64_t InstalledPorts::sizeOnDisk(const InstalledPort& port, size_t* existing_files) {
+uint64_t InstalledPorts::sizeOnDisk(const InstalledPort& port, size_t* existing_files,
+                                    const std::function<bool()>& shouldCancel) {
     uint64_t total = 0;
     size_t count = 0;
+    size_t checked = 0;
     for (const auto& f : port.files) {
+        if (shouldCancel && shouldCancel()) break;
         struct stat st;
         if (stat(f.c_str(), &st) == 0) {
             total += static_cast<uint64_t>(st.st_size);
             ++count;
         }
+#ifdef __SWITCH__
+        if ((++checked & 63) == 0) {
+            svcSleepThread(0);
+        }
+#else
+        (void)checked;
+#endif
     }
     if (existing_files) *existing_files = count;
     return total;
@@ -189,30 +218,69 @@ size_t InstalledPorts::saveReplacing(const InstalledPort& port) {
     return removed;
 }
 
-size_t removeFilesAndEmptyDirs(const std::vector<std::string>& paths) {
+size_t removeFilesAndEmptyDirs(
+    const std::vector<std::string>& paths,
+    const std::function<void(UninstallStage stage, size_t done, size_t total, const std::string& item)>& on_progress,
+    const std::function<bool()>& shouldCancel,
+    bool* out_cancelled) {
+    if (out_cancelled) *out_cancelled = false;
     size_t removed = 0;
     std::set<std::string> dirs;
-    for (const auto& p : paths) {
+    const size_t totalPaths = paths.size();
+    auto lastEmit = std::chrono::steady_clock::now() - std::chrono::milliseconds(100);
+    auto maybeEmit = [&](UninstallStage stage, size_t done, size_t total, const std::string& path) {
+        if (!on_progress) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (done == 1 || done >= total || (now - lastEmit) >= std::chrono::milliseconds(50)) {
+            lastEmit = now;
+            on_progress(stage, done, total, shortItemLabel(path));
+        }
+    };
+
+    for (size_t i = 0; i < totalPaths; ++i) {
+        if ((i & 31) == 0 && shouldCancel && shouldCancel()) {
+            if (out_cancelled) *out_cancelled = true;
+            return removed;
+        }
+        const std::string& p = paths[i];
         std::error_code ec;
         if (std::filesystem::is_regular_file(p, ec) && std::filesystem::remove(p, ec)) ++removed;
         std::string d = p;
         size_t slash;
-        while ((slash = d.find_last_of('/')) != std::string::npos && slash > 0) {
+        while ((slash = d.find_last_of("/\\")) != std::string::npos && slash > 0) {
             d = d.substr(0, slash);
             if (isKeptDir(d)) break;
             dirs.insert(d);
         }
+        maybeEmit(UninstallStage::DeletingFiles, i + 1, totalPaths, p);
+#ifdef __SWITCH__
+        if (((i + 1) & 63) == 0) svcSleepThread(0);
+#endif
     }
     // Deepest first, so children go before parents.
     std::vector<std::string> ordered(dirs.begin(), dirs.end());
     std::sort(ordered.begin(), ordered.end(), [](const std::string& a, const std::string& b) {
-        return std::count(a.begin(), a.end(), '/') > std::count(b.begin(), b.end(), '/');
+        auto sepCount = [](const std::string& s) {
+            return std::count_if(s.begin(), s.end(), [](char c) { return c == '/' || c == '\\'; });
+        };
+        return sepCount(a) > sepCount(b);
     });
-    for (const auto& d : ordered) {
+    const size_t totalDirs = ordered.size();
+    lastEmit = std::chrono::steady_clock::now() - std::chrono::milliseconds(100);
+    for (size_t i = 0; i < totalDirs; ++i) {
+        if ((i & 31) == 0 && shouldCancel && shouldCancel()) {
+            if (out_cancelled) *out_cancelled = true;
+            return removed;
+        }
+        const std::string& d = ordered[i];
         std::error_code ec;
         if (std::filesystem::is_directory(d, ec) && std::filesystem::is_empty(d, ec)) {
             std::filesystem::remove(d, ec);
         }
+        maybeEmit(UninstallStage::CleaningDirs, i + 1, totalDirs, d);
+#ifdef __SWITCH__
+        if (((i + 1) & 63) == 0) svcSleepThread(0);
+#endif
     }
     return removed;
 }
@@ -239,23 +307,77 @@ std::vector<std::string> InstalledPorts::withoutFilesOfOtherPorts(const std::str
     return out;
 }
 
-bool InstalledPorts::uninstall(const std::string& key, size_t& removed_files, std::string& out_error) {
+bool InstalledPorts::uninstall(const std::string& key, size_t& removed_files, std::string& out_error,
+                               const UninstallProgressCallback& progress_cb,
+                               const std::function<bool()>& shouldCancel) {
     removed_files = 0;
+    if (shouldCancel && shouldCancel()) {
+        out_error = "Uninstall cancelled";
+        return false;
+    }
     InstalledPort port;
     if (!load(key, port)) {
         out_error = "Port is not installed";
         return false;
     }
-    removed_files = removeFilesAndEmptyDirs(withoutFilesOfOtherPorts(key, port.files));
+    UninstallStage lastStage = UninstallStage::Preparing;
+    size_t lastDone = 0;
+    size_t lastTotal = port.files.size();
+    auto emit = [&](UninstallStage stage, size_t done, size_t total, float percent, const std::string& item) {
+        lastStage = stage;
+        lastDone = done;
+        lastTotal = total;
+        if (!progress_cb) return;
+        UninstallProgress p;
+        p.stage = stage;
+        p.done = done;
+        p.total = total;
+        p.percent = std::max(0.0f, std::min(100.0f, percent));
+        p.current_item = item;
+        progress_cb(p);
+    };
+
+    emit(UninstallStage::Preparing, 0, port.files.size(), 1.0f, "");
+    std::vector<std::string> filesToDelete = withoutFilesOfOtherPorts(key, port.files);
+    if (shouldCancel && shouldCancel()) {
+        out_error = "Uninstall cancelled";
+        return false;
+    }
+
+    bool cancelled = false;
+    removed_files = removeFilesAndEmptyDirs(
+        filesToDelete,
+        [&](UninstallStage stage, size_t done, size_t total, const std::string& item) {
+            float pct = 85.0f;
+            if (stage == UninstallStage::DeletingFiles) {
+                pct = total > 0 ? (3.0f + 82.0f * (static_cast<float>(done) / static_cast<float>(total))) : 85.0f;
+            } else if (stage == UninstallStage::CleaningDirs) {
+                pct = total > 0 ? (85.0f + 10.0f * (static_cast<float>(done) / static_cast<float>(total))) : 95.0f;
+            }
+            emit(stage, done, total, pct, item);
+        },
+        shouldCancel,
+        &cancelled);
+    if (cancelled) {
+        out_error = "Uninstall cancelled";
+        return false;
+    }
 #ifdef __SWITCH__
     if (!port.forwarder_tids.empty()) {
+        const size_t fwdTotal = port.forwarder_tids.size();
+        emit(UninstallStage::DeletingForwarders, 0, fwdTotal, 95.0f, "");
         // ns has to be opened for the call (rc 58369 = closed service), like the library does.
         std::lock_guard<std::recursive_mutex> service_lock(g_switch_service_mutex);
         Result nsRc = nsInitialize();
         if (R_SUCCEEDED(nsRc)) {
-            for (uint64_t tid : port.forwarder_tids) {
+            for (size_t i = 0; i < fwdTotal; ++i) {
+                uint64_t tid = port.forwarder_tids[i];
                 Result rc = nsDeleteApplicationCompletely(tid);
                 util::logLine("installed_ports: delete forwarder " + std::to_string(tid) + " rc=" + std::to_string(rc));
+                char tidHex[20];
+                std::snprintf(tidHex, sizeof(tidHex), "%016llX", static_cast<unsigned long long>(tid));
+                emit(UninstallStage::DeletingForwarders, i + 1, fwdTotal,
+                     95.0f + 4.0f * (static_cast<float>(i + 1) / static_cast<float>(fwdTotal)), tidHex);
             }
             nsExit();
         } else {
@@ -266,6 +388,11 @@ bool InstalledPorts::uninstall(const std::string& key, size_t& removed_files, st
     std::error_code ec;
     std::filesystem::remove(manifestPath(key), ec);
     rememberKey(key, false);
+    if (!port.forwarder_tids.empty()) {
+        emit(UninstallStage::DeletingForwarders, port.forwarder_tids.size(), port.forwarder_tids.size(), 100.0f, "");
+    } else {
+        emit(lastStage, lastDone, lastTotal, 100.0f, "");
+    }
     util::logLine("installed_ports: uninstalled " + key + ", removed " + std::to_string(removed_files) + " files");
     return true;
 }

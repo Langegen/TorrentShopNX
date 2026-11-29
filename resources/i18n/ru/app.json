@@ -127,7 +127,10 @@
         "item_stealth_name": "Стелс",
         "item_survival_craft_desc": "Добыча ресурсов, строительство и выживание",
         "item_survival_craft_name": "Выживание и крафт",
-        "badge_collection": "Подборка"
+        "badge_collection": "Подборка",
+        "open_all": "Открыть все",
+        "preview_heading": "Игры в разделе",
+        "section_genres_short": "ПОДБОРКИ ПО ЖАНРАМ"
     },
     "favorites": {
         "title": "Избранное",
@@ -592,6 +595,9 @@
         "title": "Настройки",
         "language": "Язык интерфейса",
         "lang_auto": "Авто (Системный)",
+        "catalog_language": "Язык каталога",
+        "catalog_lang_auto": "Авто (язык интерфейса)",
+        "catalog_lang_custom_url_note": "Используется свой URL каталога — выбор языка каталога не применяется.",
         "lang_ru": "Русский",
         "lang_en": "English",
         "lang_es": "Español",
@@ -826,7 +832,9 @@
         "sec_catalog_update": "Каталог игр",
         "sound_effects_desc": "Звуки кнопок, навигации по меню и уведомлений",
         "retro_folder_auto": "Автоматически (Tico, Vita3K, Cemu)",
-        "retro_folder_hint": "Автоматически: игры ложатся в папки Tico (sdmc:/tico/roms/<консоль>), PS Vita — в Vita3K, Wii U — в Cemu. Своя папка: <папка>/<консоль>/ — добавьте её в Tico: Настройки › Общие › Папки с играми."
+        "retro_folder_hint": "Автоматически: игры ложатся в папки Tico (sdmc:/tico/roms/<консоль>), PS Vita — в Vita3K, Wii U — в Cemu. Своя папка: <папка>/<консоль>/ — добавьте её в Tico: Настройки › Общие › Папки с играми.",
+        "use_builtin_keyboard": "Встроенная клавиатура",
+        "use_builtin_keyboard_hint": "Использовать встроенную экранную клавиатуру вместо стандартной клавиатуры Nintendo Switch (помогает на прошивках, где системная клавиатура вызывает перезагрузку консоли)."
     },
     "applet": {
         "title": "Режим апплета не поддерживается",
@@ -1302,6 +1310,12 @@
         "uninstall_btn": "Удалить порт",
         "uninstall_confirm": "Удалить {0}? Будут удалены файлы ({1}) и ярлык.",
         "uninstall_done": "Порт удалён, удалено файлов: {0}",
+        "uninstall_progress_title": "Удаление: {0}",
+        "uninstall_stage_preparing": "Подготовка списка файлов...",
+        "uninstall_stage_files": "Удаление файлов: {0} / {1}",
+        "uninstall_stage_dirs": "Удаление пустых папок: {0} / {1}",
+        "uninstall_stage_forwarders": "Удаление ярлыков...",
+        "uninstall_busy": "Другой порт уже удаляется",
         "not_installed": "Порт не установлен",
         "installed_btn": "Порт установлен",
         "variant_ru": "Русская версия (RUS)",
@@ -1595,5 +1609,19 @@
         "badge_portable": "Portable",
         "stats_hint": "База: {} игр",
         "stats_hint_update": "[-] Обновить"
+    },
+    "keyboard": {
+        "space": "Пробел",
+        "clear": "Очистить",
+        "ok": "Готово",
+        "cancel": "Отмена",
+        "hint_type": "Ввод",
+        "hint_delete": "Удалить",
+        "hint_space": "Пробел",
+        "hint_shift": "Регистр",
+        "hint_layout": "Раскладка",
+        "hint_done": "Готово",
+        "hint_cancel": "Отмена",
+        "placeholder": "Введите текст..."
     }
 }

@@ -44,6 +44,7 @@ public:
     std::string getCatalogSourceUrl() const;
     std::string getEffectiveCatalogSourceUrl() const;
     void setCatalogSourceUrl(const std::string& url);
+    bool hasCustomCatalogSourceUrl() const;
 
     std::string getDataMode() const;
     void setDataMode(const std::string& mode);
@@ -95,7 +96,7 @@ public:
     void setInstallLocation(const std::string& location);
 
     static constexpr const char* DEFAULT_APP_UPDATE_URL = "https://api.github.com/repos/Langegen/TorrentShopNX/releases/latest";
-    static constexpr const char* APP_VERSION = "2.28"; // Keep in sync with Makefile APP_VERSION
+    static constexpr const char* APP_VERSION = "2.29"; // Keep in sync with Makefile APP_VERSION
 
     std::string getAppUpdateUrl() const;
     std::string getEffectiveAppUpdateUrl() const;
@@ -117,6 +118,9 @@ public:
 
     std::string getLanguage() const;
     void setLanguage(const std::string& lang);
+
+    std::string getCatalogLanguage() const;
+    void setCatalogLanguage(const std::string& lang);
 
     // Retro Games settings
     // "auto" (default): Tico folders, Vita3K and Cemu folders; "custom": <custom path>/<console>/.
@@ -158,6 +162,9 @@ public:
     bool getRumbleEnabled() const; // default true
     void setRumbleEnabled(bool enabled);
 
+    bool getUseBuiltinKeyboard() const; // default false
+    void setUseBuiltinKeyboard(bool enabled);
+
 private:
     ConfigManager();
     ~ConfigManager() = default;
@@ -184,6 +191,7 @@ private:
     std::string last_app_update_check_date_;
     std::string last_emulator_manifest_check_date_;
     std::string language_;
+    std::string catalog_language_;
     std::string retro_roms_mode_;
     std::string retro_custom_path_;
     std::string theme_;
@@ -195,6 +203,7 @@ private:
     int font_scale_ = 0;
     bool sound_effects_enabled_ = true;
     bool rumble_enabled_ = true;
+    bool use_builtin_keyboard_ = false;
     std::string config_path_;
     std::string legacy_config_path_;
 

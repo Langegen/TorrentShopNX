@@ -187,6 +187,15 @@ function Build-RegistryTest {
     & $GPP @CXXFLAGS -std=c++17 $cobj_nofs $o_pool $CPP_OBJ -o "pctest\test_pool" @LIBS
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Write-Host "OK -> pctest\test_pool"
+
+    # DHT search continuity unit test: includes dht.c, so link everything else.
+    $o_dht = Join-Path $OBJDIR "test_dht.o"
+    & $GCC @CFLAGS -c pctest\test_dht.c -o $o_dht
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $cobj_nodht = $cobj | Where-Object { $_ -notlike "*dht.c.o" }
+    & $GPP @CXXFLAGS -std=c++17 $cobj_nodht $o_dht $CPP_OBJ -o "pctest\test_dht" @LIBS
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Host "OK -> pctest\test_dht"
 }
 
 function Build-MechanismsTest {
