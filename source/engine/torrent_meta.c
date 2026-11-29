@@ -110,17 +110,19 @@ static void tlog(const char *fmt, ...) {
 // Mixed HTTP(S) and UDP: HTTP trackers are reached via curl, UDP via BEP 15.
 // add_tracker dedups.
 //
-// Полевой прогон 2026-08-18 (Switch, t-ru swarm): из ~25 дефолтных трекеров
-// живых оказалось четыре — остальные стабильно давали DNS-fail / timeout /
-// no connect reply (0/10 в обоих прогонах) и только жгли сокеты и шумели в
-// лог. Список почищен до подтверждённо живых (+ tracker.opentrackr.org:1337,
-// проверен 2026-11-28). t-ru.org добавляется из магнита раздачи, в дефолт не входит.
+// Курируемый список быстрых публичных UDP-трекеров без прокси (проверены 2026-11-29
+// напрямую на реальных RuTracker-роях Switch: 0.1-0.8 с, без дублей по IP).
+// tracker.opentrackr.org исключён: на прямом канале (Switch вне VPN/TUN) даёт
+// 100% таймаут и сжигает слот воркера. t-ru.org добавляется из магнита раздачи.
 static const char *DEFAULT_TRACKERS[] = {
-    "udp://tracker.opentrackr.org:1337/announce",
     "udp://open.stealth.si:80/announce",
-    "udp://exodus.desync.com:6969/announce",
-    "udp://tracker.dler.org:6969/announce",
+    "udp://tracker.qu.ax:6969/announce",
     "udp://tracker.torrent.eu.org:451/announce",
+    "udp://leet-tracker.moe:1337/announce",
+    "udp://explodie.org:6969/announce",
+    "udp://tracker.dler.org:6969/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://exodus.desync.com:6969/announce",
 };
 
 static void add_tracker(torrent_meta *t, const char *url, size_t len);
@@ -888,31 +890,30 @@ static bool is_local_curl_err(CURLcode rc, long os_err, int saved_errno) {
     ;
 }
 
-static int announce_http(const char *tracker, const char *hash_enc,
-                         const char *peer_id_enc, int64_t left,
-                         bool first, int port,
-                         peer_addr *out, int max,
-                         const volatile bool *cancel,
-                         bool *transport_ok, bool *local_err,
-                         char *err, size_t errlen) {
-    *transport_ok = false;
-    *local_err = false;
-    char url[1024];
-    snprintf(url, sizeof(url),
+#define HTTP_CONNECT_TIMEOUT_SECS 4L
+#define HTTP_TOTAL_TIMEOUT_SECS   22L
+
+static void build_http_announce_url(char *url, size_t urlsz,
+                                    const char *tracker, const char *hash_enc,
+                                    const char *peer_id_enc, int64_t left,
+                                    bool first, int port, int max) {
+    snprintf(url, urlsz,
              "%s%cinfo_hash=%s&peer_id=%s&port=%d&uploaded=0&downloaded=0"
              "&left=%lld&compact=1&event=%s&numwant=%d&key=%08X",
              tracker, strchr(tracker, '?') ? '&' : '?',
              hash_enc, peer_id_enc, port, (long long)left,
              first ? "started" : "", max, (unsigned)torrent_announce_key());
+}
 
-    membuf resp = {0};
+static CURL *http_prepare_easy(const char *url, membuf *resp,
+                               const volatile bool *cancel) {
     CURL *curl = curl_easy_init();
-    if (!curl) { *local_err = true; return -1; }
+    if (!curl) return NULL;
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5L);  // bound announce/close time
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 3L);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, resp);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, HTTP_TOTAL_TIMEOUT_SECS);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, HTTP_CONNECT_TIMEOUT_SECS);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_cancel_cb);
@@ -921,42 +922,38 @@ static int announce_http(const char *tracker, const char *hash_enc,
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "SwitchTorrent/0.1");
-    CURLcode rc = curl_easy_perform(curl);
-    long os_err = 0;
-    long http_code = 0;
-    int saved_errno = errno;
-    if (rc == CURLE_COULDNT_CONNECT && (!cancel || !*cancel)) {
-#ifdef __SWITCH__
-        svcSleepThread(50000000ULL);
-#else
-        usleep(50000);
-#endif
-        free(resp.data);
-        resp.data = NULL;
-        resp.len = 0;
-        rc = curl_easy_perform(curl);
-        saved_errno = errno;
-    }
-    curl_easy_getinfo(curl, CURLINFO_OS_ERRNO, &os_err);
-    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
-    curl_easy_cleanup(curl);
+    return curl;
+}
 
+static int http_process_response(membuf *resp, CURLcode rc,
+                                 long os_err, int saved_errno, long http_code,
+                                 peer_addr *out, int max,
+                                 bool *transport_ok, bool *local_err,
+                                 char *err, size_t errlen) {
+    *transport_ok = false;
+    *local_err = false;
     if (rc != CURLE_OK) {
         *local_err = is_local_curl_err(rc, os_err, saved_errno);
         snprintf(err, errlen, "http: %s", curl_easy_strerror(rc));
-        free(resp.data);
+        free(resp->data);
+        resp->data = NULL;
+        resp->len = 0;
         return -1;
     }
     if (http_code >= 400) {
         snprintf(err, errlen, "http status %ld", http_code);
-        free(resp.data);
+        free(resp->data);
+        resp->data = NULL;
+        resp->len = 0;
         return -1;
     }
 
-    be_node *root = be_parse(resp.data, resp.len);
+    be_node *root = be_parse(resp->data, resp->len);
     if (!root) {
         set_err(err, errlen, "invalid tracker response");
-        free(resp.data);
+        free(resp->data);
+        resp->data = NULL;
+        resp->len = 0;
         return -1;
     }
     /* Tracker responded with valid bencoded reply: transport is healthy! */
@@ -968,14 +965,55 @@ static int announce_http(const char *tracker, const char *hash_enc,
                  (int)(failure->str.len < 128 ? failure->str.len : 128),
                  failure->str.ptr);
         be_free(root);
-        free(resp.data);
+        free(resp->data);
+        resp->data = NULL;
+        resp->len = 0;
         return -1;
     }
 
     int count = parse_peers(root, out, max);
     be_free(root);
-    free(resp.data);
+    free(resp->data);
+    resp->data = NULL;
+    resp->len = 0;
     return count;
+}
+
+static int announce_http(const char *tracker, const char *hash_enc,
+                         const char *peer_id_enc, int64_t left,
+                         bool first, int port,
+                         peer_addr *out, int max,
+                         const volatile bool *cancel,
+                         bool *transport_ok, bool *local_err,
+                         char *err, size_t errlen) {
+    *transport_ok = false;
+    *local_err = false;
+    char url[1024];
+    build_http_announce_url(url, sizeof(url), tracker, hash_enc, peer_id_enc,
+                            left, first, port, max);
+
+    membuf resp = {0};
+    CURL *curl = http_prepare_easy(url, &resp, cancel);
+    if (!curl) { *local_err = true; return -1; }
+
+    CURLcode rc = curl_easy_perform(curl);
+    long os_err = 0;
+    long http_code = 0;
+    int saved_errno = errno;
+    if (rc == CURLE_COULDNT_CONNECT && (!cancel || !*cancel)) {
+        svcSleepThread(50000000ULL);
+        free(resp.data);
+        resp.data = NULL;
+        resp.len = 0;
+        rc = curl_easy_perform(curl);
+        saved_errno = errno;
+    }
+    curl_easy_getinfo(curl, CURLINFO_OS_ERRNO, &os_err);
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+    curl_easy_cleanup(curl);
+
+    return http_process_response(&resp, rc, os_err, saved_errno, http_code,
+                                 out, max, transport_ok, local_err, err, errlen);
 }
 
 // One tracker announce, run on its own thread. Each job holds its own result
@@ -995,13 +1033,14 @@ static int announce_http(const char *tracker, const char *hash_enc,
  * the mutex for tens of seconds, and the metadata fetch of a newly added
  * torrent queued behind the discovery thread of the active download.
  *
- * Now: no round waits for another. Each round drains its tracker list with a
- * small worker pool (the caller's own thread always works, so a round always
- * progresses), and ANNOUNCE_GLOBAL_MAX caps the EXTRA worker threads across
- * all rounds in the process -- the BSD-session footprint stays bounded. */
+ * Now: no round waits for another. Each round drains its UDP tracker list on
+ * a small worker pool immediately at t=0, while all HTTP(S) trackers in the
+ * round run concurrently on one curl_multi thread so slow mirrors (e.g.
+ * t-ru.org at 14-21s) never head-of-line block fast UDP trackers, and
+ * ANNOUNCE_GLOBAL_MAX caps extra announce threads process-wide. */
 #ifdef __SWITCH__
 #define ANNOUNCE_GLOBAL_MAX   3   /* extra announce threads, whole process */
-#define ANNOUNCE_PER_ROUND    3   /* workers per round, the caller included */
+#define ANNOUNCE_PER_ROUND    3   /* UDP workers per round, caller included */
 #else
 #define ANNOUNCE_GLOBAL_MAX   8
 #define ANNOUNCE_PER_ROUND    4
@@ -1020,7 +1059,7 @@ void torrent_announce_mutex_init(void) {
 
 #define TRACKER_COOLDOWN_MAX      64
 #define TRACKER_MAX_FAILS         3
-#define TRACKER_COOLDOWN_SECS     120
+#define TRACKER_COOLDOWN_SECS     60
 #define TRACKER_COOLDOWN_MAX_SECS 300
 
 typedef struct {
@@ -1133,6 +1172,15 @@ typedef struct {
     int next;
 } apool;
 
+static void finish_announce_job(ajob *j, u64 t0, u64 freq) {
+    j->secs = (double)(armGetSystemTick() - t0) / freq;
+    if (!(j->cancel && *j->cancel)) {
+        tracker_record_result(j->tracker, j->transport_ok, j->local_err, freq);
+    }
+    // Hand the peers over immediately so callers don't wait for slow trackers.
+    if (j->count > 0 && j->cb) j->cb(j->cb_ctx, j->peers, j->count);
+}
+
 static void announce_thread(void *arg) {
     ajob *j = arg;
     u64 freq = armGetSystemTickFreq();
@@ -1155,14 +1203,145 @@ static void announce_thread(void *arg) {
     }
     j->transport_ok = tok;
     j->local_err = lerr;
-    j->secs = (double)(armGetSystemTick() - t0) / freq;
+    finish_announce_job(j, t0, freq);
+}
 
-    if (!(j->cancel && *j->cancel)) {
-        tracker_record_result(j->tracker, tok, lerr, freq);
+typedef struct {
+    ajob  *job;
+    CURL  *easy;
+    membuf resp;
+    u64    t0;
+    bool   done;
+} http_slot;
+
+typedef struct {
+    ajob *jobs;
+    int n;
+    u64 freq;
+    const volatile bool *cancel;
+} http_batch_arg;
+
+// Runs all runnable HTTP(S) announces in one curl_multi loop so mirrors (e.g.
+// bt..bt4.t-ru.org) execute concurrently on 1 thread and fast responses deliver
+// peers right away without waiting for 522/22s timeouts on the others.
+static void announce_http_batch(ajob *jobs, int n, u64 freq,
+                                const volatile bool *cancel) {
+    if (!jobs || n <= 0) return;
+
+    CURLM *multi = curl_multi_init();
+    http_slot *slots = multi ? calloc((size_t)n, sizeof(*slots)) : NULL;
+    if (!multi || !slots) {
+        if (multi) curl_multi_cleanup(multi);
+        free(slots);
+        for (int i = 0; i < n; i++) {
+            ajob *j = &jobs[i];
+            if (j->skip) continue;
+            if (cancel && *cancel) {
+                j->count = -1;
+                j->local_err = true;
+                snprintf(j->terr, sizeof(j->terr), "cancelled");
+                continue;
+            }
+            announce_thread(j);
+        }
+        return;
     }
 
-    // Hand the peers over immediately so callers don't wait for slow trackers.
-    if (j->count > 0 && j->cb) j->cb(j->cb_ctx, j->peers, j->count);
+    for (int i = 0; i < n; i++) {
+        ajob *j = &jobs[i];
+        slots[i].job = j;
+        if (j->skip) {
+            slots[i].done = true;
+            continue;
+        }
+        if (cancel && *cancel) {
+            j->count = -1;
+            j->local_err = true;
+            snprintf(j->terr, sizeof(j->terr), "cancelled");
+            slots[i].done = true;
+            continue;
+        }
+        char url[1024];
+        build_http_announce_url(url, sizeof(url), j->tracker, j->hash_enc,
+                                j->peer_id_enc, j->left, j->first, j->port,
+                                AJOB_PEERS);
+        slots[i].t0 = armGetSystemTick();
+        slots[i].easy = http_prepare_easy(url, &slots[i].resp, cancel);
+        if (!slots[i].easy) {
+            j->count = -1;
+            j->local_err = true;
+            snprintf(j->terr, sizeof(j->terr), "http init failed");
+            slots[i].done = true;
+            continue;
+        }
+        curl_easy_setopt(slots[i].easy, CURLOPT_PRIVATE, (char *)&slots[i]);
+        curl_multi_add_handle(multi, slots[i].easy);
+    }
+
+    int still_running = 0;
+    curl_multi_perform(multi, &still_running);
+
+    for (;;) {
+        int msgs_left = 0;
+        CURLMsg *msg;
+        while ((msg = curl_multi_info_read(multi, &msgs_left)) != NULL) {
+            if (msg->msg != CURLMSG_DONE) continue;
+            char *priv = NULL;
+            curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &priv);
+            http_slot *sl = (http_slot *)priv;
+            int saved_errno = errno;
+            long os_err = 0;
+            long http_code = 0;
+            curl_easy_getinfo(msg->easy_handle, CURLINFO_OS_ERRNO, &os_err);
+            curl_easy_getinfo(msg->easy_handle, CURLINFO_RESPONSE_CODE, &http_code);
+            CURLcode crc = msg->data.result;
+            curl_multi_remove_handle(multi, msg->easy_handle);
+            curl_easy_cleanup(msg->easy_handle);
+            if (!sl) continue;
+            sl->easy = NULL;
+            sl->done = true;
+
+            ajob *j = sl->job;
+            j->count = http_process_response(&sl->resp, crc, os_err,
+                                             saved_errno, http_code,
+                                             j->peers, AJOB_PEERS,
+                                             &j->transport_ok, &j->local_err,
+                                             j->terr, sizeof(j->terr));
+            finish_announce_job(j, sl->t0, freq);
+        }
+
+        if (still_running <= 0 || (cancel && *cancel)) break;
+
+#if LIBCURL_VERSION_NUM >= 0x074200
+        curl_multi_poll(multi, NULL, 0, 50, NULL);
+#else
+        int numfds = 0;
+        curl_multi_wait(multi, NULL, 0, 50, &numfds);
+        if (numfds == 0) svcSleepThread(50000000ULL);
+#endif
+        if (cancel && *cancel) break;
+        curl_multi_perform(multi, &still_running);
+    }
+
+    for (int i = 0; i < n; i++) {
+        if (!slots[i].done && slots[i].easy) {
+            curl_multi_remove_handle(multi, slots[i].easy);
+            curl_easy_cleanup(slots[i].easy);
+            free(slots[i].resp.data);
+            ajob *j = slots[i].job;
+            j->count = -1;
+            j->local_err = true;
+            j->secs = (double)(armGetSystemTick() - slots[i].t0) / freq;
+            snprintf(j->terr, sizeof(j->terr), "cancelled");
+        }
+    }
+    curl_multi_cleanup(multi);
+    free(slots);
+}
+
+static void http_batch_worker(void *arg) {
+    http_batch_arg *a = arg;
+    announce_http_batch(a->jobs, a->n, a->freq, a->cancel);
 }
 
 static void apool_worker(void *arg) {
@@ -1183,61 +1362,99 @@ static void apool_worker(void *arg) {
     }
 }
 
-int torrent_announce_cb(const torrent_meta *t, torrent_peer_cb cb, void *ctx,
-                        const volatile bool *cancel, char *err, size_t errlen) {
+static void init_ajob(ajob *j, const torrent_meta *t, const char *tracker,
+                      const uint8_t peer_id[20], const char *hash_enc,
+                      const char *peer_id_enc, bool first,
+                      torrent_peer_cb cb, void *ctx,
+                      const volatile bool *cancel, u64 now, int *runnable) {
+    j->tracker = tracker;
+    j->info_hash = t->info_hash;
+    memcpy(j->peer_id, peer_id, 20);
+    memcpy(j->hash_enc, hash_enc, 61);
+    memcpy(j->peer_id_enc, peer_id_enc, 61);
+    j->left = t->total_len;
+    j->first = first;
+    j->port = s_announce_port;
+    j->cb = cb;
+    j->cb_ctx = ctx;
+    j->cancel = cancel;
+    if (tracker_is_on_cooldown_at(j->tracker, now, &j->cooldown_until)) {
+        j->skip = true;
+        j->count = -1;
+        snprintf(j->terr, sizeof(j->terr), "cooldown");
+    } else {
+        (*runnable)++;
+    }
+}
+
+int torrent_announce_cb_ex(const torrent_meta *t, torrent_peer_cb cb, void *ctx,
+                           unsigned flags, const volatile bool *cancel,
+                           char *err, size_t errlen) {
+    if (!t) return 0;
+    if (flags == 0) flags = TORRENT_ANNOUNCE_ALL;
+    const bool want_udp  = (flags & TORRENT_ANNOUNCE_UDP) != 0;
+    const bool want_http = (flags & TORRENT_ANNOUNCE_HTTP) != 0;
+
+    int udp_count = 0, http_count = 0;
+    for (int i = 0; i < t->tracker_count; i++) {
+        const char *u = t->trackers[i];
+        if (!u) continue;
+        if (strncmp(u, "udp://", 6) == 0) {
+            if (want_udp) udp_count++;
+        } else if (strncmp(u, "http", 4) == 0) {
+            if (want_http) http_count++;
+        }
+    }
+    int total_jobs = udp_count + http_count;
+    if (total_jobs == 0) return 0;
+
     char hash_enc[61], peer_id_enc[61];
     uint8_t peer_id[20];
-
     torrent_peer_id(peer_id);
-
     urlencode_bytes(t->info_hash, 20, hash_enc);
     urlencode_bytes(peer_id, 20, peer_id_enc);
 
-    // Only the very first announce round of a torrent carries event=started;
-    // later rounds omit it. Trackers (t-ru.org observed) treat a stream of
-    // started-events as client abuse and cut the peer list to a single
-    // address; a plain re-announce stays within the protocol.
-    bool first = __atomic_fetch_add(&((torrent_meta *)t)->announce_seq, 1,
-                                    __ATOMIC_RELAXED) == 0;
+    // Track event=started independently for UDP vs HTTP so callers splitting
+    // protocol rounds still send event=started once per protocol, never repeating it.
+    int proto_bits = (udp_count > 0 ? 1 : 0) | (http_count > 0 ? 2 : 0);
+    int prev_bits = __atomic_fetch_or(&((torrent_meta *)t)->announce_seq,
+                                      proto_bits, __ATOMIC_RELAXED);
+    bool first_udp  = (prev_bits & 1) == 0;
+    bool first_http = (prev_bits & 2) == 0;
 
-    ajob *jobs = calloc(t->tracker_count > 0 ? t->tracker_count : 1, sizeof(*jobs));
+    ajob *jobs = calloc((size_t)total_jobs, sizeof(*jobs));
     if (!jobs) {
         set_err(err, errlen, "out of memory (announce)");
         return -1;
     }
 
+    u64 freq = armGetSystemTickFreq();
     u64 now = armGetSystemTick();
-    int runnable = 0;
+    int udp_pos = 0;
+    int http_pos = udp_count;
+    int udp_runnable = 0;
+    int http_runnable = 0;
+
     for (int i = 0; i < t->tracker_count; i++) {
-        ajob *j = &jobs[i];
-        j->tracker = t->trackers[i];
-        j->info_hash = t->info_hash;
-        memcpy(j->peer_id, peer_id, 20);
-        memcpy(j->hash_enc, hash_enc, sizeof(hash_enc));
-        memcpy(j->peer_id_enc, peer_id_enc, sizeof(peer_id_enc));
-        j->left = t->total_len;
-        j->first = first;
-        j->port = s_announce_port;
-        j->cb = cb;
-        j->cb_ctx = ctx;
-        j->cancel = cancel;
-        if (tracker_is_on_cooldown_at(j->tracker, now, &j->cooldown_until)) {
-            j->skip = true;
-            j->count = -1;
-            snprintf(j->terr, sizeof(j->terr), "cooldown");
-        } else {
-            runnable++;
+        const char *u = t->trackers[i];
+        if (!u) continue;
+        if (strncmp(u, "udp://", 6) == 0 && want_udp) {
+            init_ajob(&jobs[udp_pos++], t, u, peer_id, hash_enc, peer_id_enc,
+                      first_udp, cb, ctx, cancel, now, &udp_runnable);
+        } else if (strncmp(u, "http", 4) == 0 && want_http) {
+            init_ajob(&jobs[http_pos++], t, u, peer_id, hash_enc, peer_id_enc,
+                      first_http, cb, ctx, cancel, now, &http_runnable);
         }
     }
 
-    // Total-blackout guard: if every tracker is cooled down (e.g. after a
-    // brief offline blip), allow the earliest-expiring ones to try anyway.
-    if (t->tracker_count > 0 && runnable == 0) {
-        int want_unskip = t->tracker_count < ANNOUNCE_PER_ROUND
-                              ? t->tracker_count : ANNOUNCE_PER_ROUND;
+    // Total-blackout guard: if every selected tracker is cooled down, allow the
+    // earliest-expiring ones to try anyway.
+    if (udp_runnable + http_runnable == 0) {
+        int want_unskip = total_jobs < ANNOUNCE_PER_ROUND
+                              ? total_jobs : ANNOUNCE_PER_ROUND;
         for (int k = 0; k < want_unskip; k++) {
             int best = -1;
-            for (int i = 0; i < t->tracker_count; i++) {
+            for (int i = 0; i < total_jobs; i++) {
                 if (!jobs[i].skip) continue;
                 if (best < 0 || jobs[i].cooldown_until < jobs[best].cooldown_until) {
                     best = i;
@@ -1247,54 +1464,97 @@ int torrent_announce_cb(const torrent_meta *t, torrent_peer_cb cb, void *ctx,
             jobs[best].skip = false;
             jobs[best].count = 0;
             jobs[best].terr[0] = '\0';
-            runnable++;
+            if (best < udp_count) udp_runnable++;
+            else http_runnable++;
         }
     }
 
-    // Peers reach the callback the moment each tracker answers, so the
-    // fastest tracker unblocks downloading; the round returns once all have.
-    apool pool = { jobs, t->tracker_count };
-    mutexInit(&pool.lock);
-    int want = runnable < ANNOUNCE_PER_ROUND ? runnable : ANNOUNCE_PER_ROUND;
-    int extra = want > 1 ? want - 1 : 0;   // the caller is worker #1
-    mutexLock(&s_announce_mtx);
-    if (extra > ANNOUNCE_GLOBAL_MAX - s_announce_threads)
-        extra = ANNOUNCE_GLOBAL_MAX - s_announce_threads;
-    if (extra < 0) extra = 0;
-    s_announce_threads += extra;
-    mutexUnlock(&s_announce_mtx);
+    if (udp_runnable == 0 && http_runnable > 0) {
+        announce_http_batch(&jobs[udp_count], http_count, freq, cancel);
+    } else if (udp_runnable > 0) {
+        bool want_http_thread = (http_runnable > 0);
+        int want_udp_workers = udp_runnable < ANNOUNCE_PER_ROUND
+                                   ? udp_runnable : ANNOUNCE_PER_ROUND;
+        int extra_udp = want_udp_workers > 1 ? want_udp_workers - 1 : 0;
 
-    Thread workers[ANNOUNCE_PER_ROUND];
-    int started = 0;
-    for (int k = 0; k < extra; k++) {
-        if (threadCreate(&workers[started], apool_worker, &pool, NULL, 0x8000,
-                         TSNX_THREAD_ARGS(TSNX_CORE_NET, TSNX_PRIO_NET_BG)) != 0)
-            break;
-        if (threadStart(&workers[started]) != 0) {
-            threadClose(&workers[started]);
-            break;
+        bool http_reserved = false;
+        mutexLock(&s_announce_mtx);
+        int avail = ANNOUNCE_GLOBAL_MAX - s_announce_threads;
+        if (avail < 0) avail = 0;
+        if (want_http_thread && avail > 0) {
+            http_reserved = true;
+            s_announce_threads++;
+            avail--;
         }
-        started++;
-    }
-    if (started < extra) {   // give back the budget we could not use
-        mutexLock(&s_announce_mtx);
-        s_announce_threads -= extra - started;
+        if (extra_udp > avail) extra_udp = avail;
+        s_announce_threads += extra_udp;
         mutexUnlock(&s_announce_mtx);
-    }
 
-    apool_worker(&pool);   // the caller drains the queue too
-    for (int k = 0; k < started; k++) {
-        threadWaitForExit(&workers[k]);
-        threadClose(&workers[k]);
-    }
-    if (started > 0) {
-        mutexLock(&s_announce_mtx);
-        s_announce_threads -= started;
-        mutexUnlock(&s_announce_mtx);
+        Thread http_th;
+        bool http_started = false;
+        http_batch_arg harg = { &jobs[udp_count], http_count, freq, cancel };
+        if (http_reserved) {
+            if (threadCreate(&http_th, http_batch_worker, &harg, NULL, 0x8000,
+                             TSNX_THREAD_ARGS(TSNX_CORE_NET, TSNX_PRIO_NET_BG)) == 0) {
+                if (threadStart(&http_th) == 0) {
+                    http_started = true;
+                } else {
+                    threadClose(&http_th);
+                }
+            }
+            if (!http_started) {
+                mutexLock(&s_announce_mtx);
+                s_announce_threads--;
+                mutexUnlock(&s_announce_mtx);
+            }
+        }
+
+        apool udp_pool = { 0 };
+        udp_pool.jobs = jobs;
+        udp_pool.n = udp_count;
+        mutexInit(&udp_pool.lock);
+        Thread workers[ANNOUNCE_PER_ROUND];
+        int started = 0;
+        for (int k = 0; k < extra_udp; k++) {
+            if (threadCreate(&workers[started], apool_worker, &udp_pool, NULL, 0x8000,
+                             TSNX_THREAD_ARGS(TSNX_CORE_NET, TSNX_PRIO_NET_BG)) != 0)
+                break;
+            if (threadStart(&workers[started]) != 0) {
+                threadClose(&workers[started]);
+                break;
+            }
+            started++;
+        }
+        if (started < extra_udp) {
+            mutexLock(&s_announce_mtx);
+            s_announce_threads -= extra_udp - started;
+            mutexUnlock(&s_announce_mtx);
+        }
+
+        apool_worker(&udp_pool);
+        for (int k = 0; k < started; k++) {
+            threadWaitForExit(&workers[k]);
+            threadClose(&workers[k]);
+        }
+        if (started > 0) {
+            mutexLock(&s_announce_mtx);
+            s_announce_threads -= started;
+            mutexUnlock(&s_announce_mtx);
+        }
+
+        if (http_started) {
+            threadWaitForExit(&http_th);
+            threadClose(&http_th);
+            mutexLock(&s_announce_mtx);
+            s_announce_threads--;
+            mutexUnlock(&s_announce_mtx);
+        } else if (http_runnable > 0) {
+            announce_http_batch(&jobs[udp_count], http_count, freq, cancel);
+        }
     }
 
     int answered = 0;
-    for (int i = 0; i < t->tracker_count; i++) {
+    for (int i = 0; i < total_jobs; i++) {
         ajob *j = &jobs[i];
         if (j->count > 0) {
             answered++;
@@ -1310,6 +1570,12 @@ int torrent_announce_cb(const torrent_meta *t, torrent_peer_cb cb, void *ctx,
 
     free(jobs);
     return answered;
+}
+
+int torrent_announce_cb(const torrent_meta *t, torrent_peer_cb cb, void *ctx,
+                        const volatile bool *cancel, char *err, size_t errlen) {
+    return torrent_announce_cb_ex(t, cb, ctx, TORRENT_ANNOUNCE_ALL,
+                                  cancel, err, errlen);
 }
 
 // Collector so the array-based torrent_announce reuses the callback machinery.

@@ -704,6 +704,7 @@ struct torrentfs {
     int calm_now;
     volatile bool announce_now;
     u64 last_starve_announce;
+    u64 last_read_announce;
     volatile int paused;       // pause: stop dialing + claiming (sessions stay)
     volatile bool reset_sessions; // reset all peer sessions on stall/demand
 
@@ -5970,6 +5971,16 @@ static bool piece_ready(torrentfs *t, int64_t idx, int b0) {
     return __atomic_load_n(&a->have[b0], __ATOMIC_ACQUIRE) != 0;
 }
 
+static bool torrentfs_stall_announce_due(torrentfs *tfs, u64 now, u64 stall_secs) {
+    if (stall_secs < 20 || tfs->st_live != 0) return false;
+    if (tfs->last_read_announce != 0 &&
+        now - tfs->last_read_announce < (u64)30 * tfs->freq) {
+        return false;
+    }
+    tfs->last_read_announce = now;
+    return true;
+}
+
 int64_t torrentfs_read(torrentfs *tfs, int64_t offset, char *buf, int64_t nbytes) {
     tsnx_engine_wd_tick(6);
     hb_beat(tfs, HB_READER);
@@ -6016,7 +6027,7 @@ int64_t torrentfs_read(torrentfs *tfs, int64_t offset, char *buf, int64_t nbytes
             hb_beat(tfs, HB_READER);
             tsnx_engine_wd_tick(6);
             u64 stall_secs = (now - last_recv_tick) / tfs->freq;
-            if (stall_secs >= 20 && tfs->st_live == 0) {
+            if (torrentfs_stall_announce_due(tfs, now, stall_secs)) {
                 tfs->announce_now = true;
             }
             u64 step_tick = __atomic_load_n(&g_netloop_step_tick, __ATOMIC_ACQUIRE);

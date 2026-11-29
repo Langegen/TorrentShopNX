@@ -211,5 +211,27 @@ int main(void) {
         if (!mse_ok) fails++;
     }
 
+    // Stall auto-announce throttling: fires once after >=20s stall with live==0,
+    // then enforces a >=30s cooldown so torrentfs_read() never spams trackers at 1 Hz.
+    {
+        torrentfs *r = calloc(1, sizeof(*r));
+        r->freq = armGetSystemTickFreq();
+        u64 t0 = r->freq * 100ULL;
+        bool b_early = !torrentfs_stall_announce_due(r, t0, 19);
+        r->st_live = 1;
+        bool b_live  = !torrentfs_stall_announce_due(r, t0, 25);
+        r->st_live = 0;
+        bool b_first = torrentfs_stall_announce_due(r, t0, 20);
+        bool b_spam1 = !torrentfs_stall_announce_due(r, t0 + r->freq * 1ULL, 21);
+        bool b_spam2 = !torrentfs_stall_announce_due(r, t0 + r->freq * 29ULL, 49);
+        bool b_again = torrentfs_stall_announce_due(r, t0 + r->freq * 30ULL, 50);
+        bool th_ok = b_early && b_live && b_first && b_spam1 && b_spam2 && b_again;
+        printf("stall announce throttle: early=%d live=%d first=%d spam=%d/%d again=%d %s\n",
+               b_early, b_live, b_first, b_spam1, b_spam2, b_again,
+               th_ok ? "PASSED" : "FAILED");
+        free(r);
+        if (!th_ok) fails++;
+    }
+
     return fails ? 1 : 0;
 }

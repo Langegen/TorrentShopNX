@@ -1301,6 +1301,20 @@ dht_search(const unsigned char *id, int port, int af,
     return 1;
 }
 
+int
+dht_search_active(const unsigned char *id, int af)
+{
+    struct search *sr = searches;
+    if(!id)
+        return 0;
+    while(sr) {
+        if(sr->af == af && id_cmp(sr->id, id) == 0)
+            return !sr->done;
+        sr = sr->next;
+    }
+    return 0;
+}
+
 /* A struct storage stores all the stored peer addresses for a given info
    hash. */
 

@@ -1044,6 +1044,158 @@ TEST(preserve_peers_on_failure_and_filter_self) {
     torrent_set_announce_port(saved_port);
 }
 
+typedef struct {
+    int sock;
+    uint32_t peer_ip_net;
+    uint16_t peer_port_host;
+    volatile bool stop;
+} mf_udp_tracker_ctx;
+
+static void mf_udp_tracker_fn(void *arg) {
+    mf_udp_tracker_ctx *ctx = (mf_udp_tracker_ctx *)arg;
+    while (!ctx->stop) {
+        struct pollfd pfd = { (SOCKET)ctx->sock, POLLIN, 0 };
+        if (poll(&pfd, 1, 25) <= 0 || !(pfd.revents & POLLIN)) continue;
+        uint8_t buf[256];
+        struct sockaddr_in from;
+        socklen_t fl = sizeof(from);
+        ssize_t n = recvfrom(ctx->sock, (char *)buf, sizeof(buf), 0,
+                             (struct sockaddr *)&from, &fl);
+        if (n < 16) continue;
+        uint32_t action = ((uint32_t)buf[8] << 24) | ((uint32_t)buf[9] << 16) |
+                          ((uint32_t)buf[10] << 8) | buf[11];
+        if (action == 0) {
+            uint8_t resp[16];
+            memset(resp, 0, sizeof(resp));
+            memcpy(resp + 4, buf + 12, 4);
+            resp[15] = 1;
+            sendto(ctx->sock, (const char *)resp, sizeof(resp), 0,
+                   (struct sockaddr *)&from, fl);
+        } else if (action == 1 && n >= 98) {
+            uint8_t resp[26];
+            memset(resp, 0, sizeof(resp));
+            resp[3] = 1;
+            memcpy(resp + 4, buf + 12, 4);
+            resp[11] = 60;
+            resp[19] = 1;
+            memcpy(resp + 20, &ctx->peer_ip_net, 4);
+            resp[24] = (uint8_t)(ctx->peer_port_host >> 8);
+            resp[25] = (uint8_t)(ctx->peer_port_host & 0xff);
+            sendto(ctx->sock, (const char *)resp, sizeof(resp), 0,
+                   (struct sockaddr *)&from, fl);
+        }
+    }
+}
+
+typedef struct {
+    int listener;
+    volatile bool stop;
+} mf_stall_http_ctx;
+
+static void mf_stall_http_fn(void *arg) {
+    mf_stall_http_ctx *ctx = (mf_stall_http_ctx *)arg;
+    while (!ctx->stop) {
+        struct pollfd pfd = { (SOCKET)ctx->listener, POLLIN, 0 };
+        if (poll(&pfd, 1, 25) <= 0 || !(pfd.revents & POLLIN)) continue;
+        struct sockaddr_in sa;
+        socklen_t sl = sizeof(sa);
+        int cli = accept(ctx->listener, (struct sockaddr *)&sa, &sl);
+        if (cli < 0) continue;
+        while (!ctx->stop) svcSleepThread(25000000ULL);
+        close(cli);
+    }
+}
+
+TEST(slow_http_does_not_block_fast_udp_in_meta_fetch) {
+    torrent_announce_mutex_init();
+    torrent_tracker_reset_cooldowns();
+
+    uint8_t ih[20];
+    size_t mlen = 0;
+    uint8_t *meta = build_test_info(120, ih, &mlen);
+    ASSERT(meta != NULL);
+
+    uint16_t peer_port = 0, hport = 0;
+    int lfd = bind_loopback_listener(&peer_port);
+    int hfd = bind_loopback_listener(&hport);
+    int usock = socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT(lfd >= 0 && hfd >= 0 && usock >= 0);
+
+    struct sockaddr_in usa;
+    memset(&usa, 0, sizeof(usa));
+    usa.sin_family = AF_INET;
+    usa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ASSERT(bind(usock, (struct sockaddr *)&usa, sizeof(usa)) == 0);
+    socklen_t usl = sizeof(usa);
+    getsockname(usock, (struct sockaddr *)&usa, &usl);
+    uint16_t uport = ntohs(usa.sin_port);
+
+    mock_peer_cfg pcfg;
+    memset(&pcfg, 0, sizeof(pcfg));
+    pcfg.listen_fd = lfd;
+    pcfg.info_hash = ih;
+    pcfg.meta = meta;
+    pcfg.meta_len = mlen;
+
+    mf_stall_http_ctx hctx = { hfd, false };
+    mf_udp_tracker_ctx uctx = { usock, htonl(INADDR_LOOPBACK), peer_port, false };
+
+    Thread pth, hth, uth;
+    ASSERT(threadCreate(&pth, mock_peer_listener_fn, &pcfg, NULL, 0x8000, 0x2C, -2) == 0);
+    ASSERT(threadCreate(&hth, mf_stall_http_fn, &hctx, NULL, 0x4000, 0x2C, -2) == 0);
+    ASSERT(threadCreate(&uth, mf_udp_tracker_fn, &uctx, NULL, 0x4000, 0x2C, -2) == 0);
+    threadStart(&pth);
+    threadStart(&hth);
+    threadStart(&uth);
+
+    char url_http1[128], url_http2[128], url_udp[128];
+    snprintf(url_http1, sizeof(url_http1), "http://127.0.0.1:%u/ann?m=1", (unsigned)hport);
+    snprintf(url_http2, sizeof(url_http2), "http://127.0.0.1:%u/ann?m=2", (unsigned)hport);
+    snprintf(url_udp, sizeof(url_udp), "udp://127.0.0.1:%u/announce", (unsigned)uport);
+
+    torrent_meta stub;
+    memset(&stub, 0, sizeof(stub));
+    memcpy(stub.info_hash, ih, 20);
+    stub.trackers[0] = url_http1;
+    stub.trackers[1] = url_http2;
+    stub.trackers[2] = url_udp;
+    stub.tracker_count = 3;
+
+    uint8_t pid[20];
+    memcpy(pid, "-TS9999-testmfproto1", 20);
+    meta_fetch_opts opts = {0};
+    opts.info_hash = ih;
+    opts.peer_id = pid;
+    opts.announce_stub = &stub;
+    opts.use_dht = false;
+    opts.budget_ms = 12000;
+
+    uint64_t t0 = now_ms();
+    uint8_t *out = NULL;
+    size_t out_len = 0;
+    char err[128] = {0};
+    int rc = meta_fetch_run(&opts, &out, &out_len, NULL, 0, NULL, err, sizeof(err));
+    uint64_t dt = now_ms() - t0;
+
+    pcfg.stop = true;
+    hctx.stop = true;
+    uctx.stop = true;
+    close(lfd);
+    close(hfd);
+    close(usock);
+    threadWaitForExit(&pth); threadClose(&pth);
+    threadWaitForExit(&hth); threadClose(&hth);
+    threadWaitForExit(&uth); threadClose(&uth);
+
+    ASSERT_MSG(rc == 0, err);
+    ASSERT(out != NULL && out_len == mlen);
+    ASSERT(memcmp(out, meta, mlen) == 0);
+    ASSERT(dt < 3000);
+    free(out);
+    free(meta);
+    torrent_tracker_reset_cooldowns();
+}
+
 int main(void) {
     meta_fetch_init_early();
     printf("Running meta_fetch unit tests:\n");
@@ -1056,6 +1208,7 @@ int main(void) {
     RUN(silent_peer_handshake_timeout);
     RUN(active_close_mse_priority_over_untried);
     RUN(preserve_peers_on_failure_and_filter_self);
+    RUN(slow_http_does_not_block_fast_udp_in_meta_fetch);
     printf("\n%d tests run, %d failed\n", tests_run, tests_failed);
     return tests_failed ? 1 : 0;
 }

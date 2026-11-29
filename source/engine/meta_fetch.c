@@ -154,6 +154,8 @@ typedef struct {
     torrent_meta        *announce_stub;
     Thread               disc_thread;
     bool                 disc_started;
+    Thread               http_disc_thread;
+    bool                 http_disc_started;
 
     /* Scheduling & diagnostic stats */
     uint32_t             dial_seq;
@@ -337,25 +339,50 @@ static void dht_peer_handler(void *vctx, const peer_addr *peers, int n) {
     pool_add(ctx, peers, n, 0, NULL);
 }
 
-static void tracker_disc_main(void *arg) {
-    meta_ctx *ctx = (meta_ctx *)arg;
+static bool stub_has_proto(const torrent_meta *t, bool want_udp) {
+    if (!t) return false;
+    for (int i = 0; i < t->tracker_count; i++) {
+        const char *u = t->trackers[i];
+        if (!u) continue;
+        bool is_udp = (strncmp(u, "udp://", 6) == 0);
+        if (want_udp ? is_udp : (strncmp(u, "http", 4) == 0)) return true;
+    }
+    return false;
+}
+
+static bool disc_sleep_steps(meta_ctx *ctx, int steps) {
+    for (int k = 0; k < steps && !ctx->done && !ctx->stop_disc && !mf_cancelled(ctx); k++)
+        svcSleepThread(50000000ULL);
+    return !ctx->done && !ctx->stop_disc && !mf_cancelled(ctx);
+}
+
+static void run_proto_disc(meta_ctx *ctx, unsigned proto_flag, int max_rounds) {
     char e[128];
-    for (int round = 0; round < 3 && !ctx->done && !ctx->stop_disc && !mf_cancelled(ctx); round++) {
+    for (int round = 0; round < max_rounds && !ctx->done && !ctx->stop_disc && !mf_cancelled(ctx); round++) {
         if (round > 0) {
-            int steps = (round == 1) ? 80 : 280;  /* 4 s before round 2, 14 s before round 3 */
-            for (int k = 0; k < steps && !ctx->done && !ctx->stop_disc && !mf_cancelled(ctx); k++)
-                svcSleepThread(50000000ULL);
+            int steps = (round == 1) ? 100 : 280;  /* 5s before round 2, 14s before round 3 */
+            if (!disc_sleep_steps(ctx, steps)) break;
         }
-        if (round == 2) {
+        bool is_final_repeat = (proto_flag == TORRENT_ANNOUNCE_UDP && round == 2) ||
+                               (proto_flag == TORRENT_ANNOUNCE_HTTP && round == 1);
+        if (is_final_repeat) {
             mutexLock(&ctx->mu);
             bool skip_round = ctx->asm_init || ctx->pool_count >= META_MAX_PEERS;
             mutexUnlock(&ctx->mu);
             if (skip_round) break;
         }
         if (ctx->done || ctx->stop_disc || mf_cancelled(ctx)) break;
-        torrent_announce_cb(ctx->announce_stub, tracker_peer_handler, ctx,
-                            &ctx->stop_disc, e, sizeof(e));
+        torrent_announce_cb_ex(ctx->announce_stub, tracker_peer_handler, ctx,
+                               proto_flag, &ctx->stop_disc, e, sizeof(e));
     }
+}
+
+static void udp_disc_main(void *arg) {
+    run_proto_disc((meta_ctx *)arg, TORRENT_ANNOUNCE_UDP, 3);
+}
+
+static void http_disc_main(void *arg) {
+    run_proto_disc((meta_ctx *)arg, TORRENT_ANNOUNCE_HTTP, 2);
 }
 
 static void asm_reset(meta_ctx *ctx) {
@@ -1211,15 +1238,29 @@ int meta_fetch_run(const meta_fetch_opts *opts,
         dht_background_add(ctx->info_hash, dht_peer_handler, ctx);
     }
     if (ctx->announce_stub) {
-        if (threadCreate(&ctx->disc_thread, tracker_disc_main, ctx, NULL, 0x8000,
-                         TSNX_THREAD_ARGS(TSNX_CORE_NET, TSNX_PRIO_NET_BG)) == 0) {
-            if (threadStart(&ctx->disc_thread) == 0) {
-                ctx->disc_started = true;
-            } else {
-                threadClose(&ctx->disc_thread);
+        bool has_udp  = stub_has_proto(ctx->announce_stub, true);
+        bool has_http = stub_has_proto(ctx->announce_stub, false);
+        if (has_udp) {
+            if (threadCreate(&ctx->disc_thread, udp_disc_main, ctx, NULL, 0x8000,
+                             TSNX_THREAD_ARGS(TSNX_CORE_NET, TSNX_PRIO_NET_BG)) == 0) {
+                if (threadStart(&ctx->disc_thread) == 0) {
+                    ctx->disc_started = true;
+                } else {
+                    threadClose(&ctx->disc_thread);
+                }
             }
         }
-        if (!ctx->disc_started) {
+        if (has_http) {
+            if (threadCreate(&ctx->http_disc_thread, http_disc_main, ctx, NULL, 0x8000,
+                             TSNX_THREAD_ARGS(TSNX_CORE_NET, TSNX_PRIO_NET_BG)) == 0) {
+                if (threadStart(&ctx->http_disc_thread) == 0) {
+                    ctx->http_disc_started = true;
+                } else {
+                    threadClose(&ctx->http_disc_thread);
+                }
+            }
+        }
+        if (!ctx->disc_started && !ctx->http_disc_started && (has_udp || has_http)) {
             char e[128];
             torrent_announce_cb(ctx->announce_stub, tracker_peer_handler, ctx,
                                 ctx->cancel, e, sizeof(e));
@@ -1455,6 +1496,11 @@ int meta_fetch_run(const meta_fetch_opts *opts,
         threadWaitForExit(&ctx->disc_thread);
         threadClose(&ctx->disc_thread);
         ctx->disc_started = false;
+    }
+    if (ctx->http_disc_started) {
+        threadWaitForExit(&ctx->http_disc_thread);
+        threadClose(&ctx->http_disc_thread);
+        ctx->http_disc_started = false;
     }
 
     uint64_t end_ms = mf_now_ms();
