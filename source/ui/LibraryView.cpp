@@ -6,11 +6,13 @@
 #include "ReleaseChooser.hpp"
 #include "FileSelectView.hpp"
 #include "DownloadUiManager.hpp"
+#include "PortInstallFlow.hpp"
 #include "../utils/log.h"
 #include "../utils/switch_utils.h"
 #include "../utils/thread_utils.h"
 #include "../utils/app_paths.h"
 #include "../utils/mod_utils.h"
+#include "../utils/storage_utils.h"
 #include "../utils/file_ops.h"
 #include "../utils/nacp_text.h"
 #include "../catalog/IgnoredUpdatesManager.hpp"
@@ -26,7 +28,10 @@
 #include <exception>
 #include <thread>
 #include <atomic>
+#include <chrono>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <fstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -37,8 +42,6 @@
 
 #ifdef __SWITCH__
 #include <switch.h>
-#include <mutex>
-#include <functional>
 #include <borealis/core/cache_helper.hpp>
 #include <borealis/extern/nanovg/stb_image.h>
 
@@ -100,8 +103,10 @@ static void setImageFromLocalFileAsync(brls::Image* img, const std::string& path
 static void getInstalledTitleMetadata(
     const std::vector<uint64_t>& baseTids,
     std::unordered_map<uint64_t, uint32_t>& out_patch_versions,
-    std::unordered_map<uint64_t, std::string>& out_sdk_versions) {
+    std::unordered_map<uint64_t, std::string>& out_sdk_versions,
+    const std::function<bool()>& shouldCancel = nullptr) {
     if (baseTids.empty()) return;
+    if (shouldCancel && shouldCancel()) return;
 
     std::lock_guard<std::recursive_mutex> service_lock(g_switch_service_mutex);
     Result rc = ncmInitialize();
@@ -166,6 +171,7 @@ static void getInstalledTitleMetadata(
     };
 
     for (uint64_t baseTid : baseTids) {
+        if (shouldCancel && shouldCancel()) break;
         uint64_t patchTid = baseTid | 0x800ULL;
         NcmContentMetaKey patchKey = {};
         NcmStorageId patchStorage = NcmStorageId_SdCard;
@@ -254,20 +260,6 @@ struct GameComponentData {
     int dlcCount = 0;
     std::vector<InstalledComponent> components;
 };
-
-static uint64_t calculateDirectorySize(const std::string& path) {
-    uint64_t total = 0;
-    try {
-        if (!path.empty() && std::filesystem::exists(path)) {
-            for (const auto& entry : std::filesystem::recursive_directory_iterator(path, std::filesystem::directory_options::skip_permission_denied)) {
-                if (entry.is_regular_file()) {
-                    total += entry.file_size();
-                }
-            }
-        }
-    } catch (...) {}
-    return total;
-}
 
 static bool deleteGameMods(uint64_t titleId, const std::string& modPath) {
     bool deletedAny = false;
@@ -501,8 +493,10 @@ static bool deleteNcmComponent(uint8_t storageId, const NcmContentMetaKey& metaK
 
 static void getInstalledComponentsAndSizes(
     const std::vector<uint64_t>& baseTids,
-    std::unordered_map<uint64_t, GameComponentData>& out_data) {
+    std::unordered_map<uint64_t, GameComponentData>& out_data,
+    const std::function<bool()>& shouldCancel = nullptr) {
     if (baseTids.empty()) return;
+    if (shouldCancel && shouldCancel()) return;
 
     std::lock_guard<std::recursive_mutex> service_lock(g_switch_service_mutex);
     Result nsRc = nsInitialize();
@@ -521,6 +515,7 @@ static void getInstalledComponentsAndSizes(
     };
 
     for (uint64_t tid : baseTids) {
+        if (shouldCancel && shouldCancel()) break;
         GameComponentData gcd;
         if (R_SUCCEEDED(nsRc)) {
             NsApplicationOccupiedSize occSize = {};
@@ -969,7 +964,19 @@ static std::vector<std::string> tokenizeNameForMatching(const std::string& name)
     return tokens;
 }
 
-static bool tokensMatchGame(const std::vector<std::string>& instTokens, const std::vector<std::string>& catTokens) {
+static std::vector<std::string> significantTokens(const std::vector<std::string>& instTokens) {
+    std::vector<std::string> sigInst;
+    sigInst.reserve(instTokens.size());
+    for (const auto& t : instTokens) {
+        if (t.length() > 1) sigInst.push_back(t);
+    }
+    if (sigInst.empty()) sigInst = instTokens;
+    return sigInst;
+}
+
+static bool tokensMatchGamePrecomputed(const std::vector<std::string>& instTokens,
+                                       const std::vector<std::string>& sigInst,
+                                       const std::vector<std::string>& catTokens) {
     if (instTokens.empty() || catTokens.empty()) return false;
     if (instTokens == catTokens) return true;
     if (instTokens.size() == 1) {
@@ -980,11 +987,6 @@ static bool tokensMatchGame(const std::vector<std::string>& instTokens, const st
         }
         return inCat && (catTokens.size() <= 3 || t.length() >= 5);
     }
-    std::vector<std::string> sigInst;
-    for (const auto& t : instTokens) {
-        if (t.length() > 1) sigInst.push_back(t);
-    }
-    if (sigInst.empty()) sigInst = instTokens;
     for (const auto& t : sigInst) {
         bool found = false;
         for (const auto& ct : catTokens) {
@@ -995,14 +997,73 @@ static bool tokensMatchGame(const std::vector<std::string>& instTokens, const st
     return true;
 }
 
+struct CatalogNameIndex {
+    std::shared_ptr<const std::vector<Game>> snapshot;
+    std::unordered_map<std::string, std::vector<const Game*>> exactByCleanName;
+    std::vector<std::pair<std::string, const Game*>> byCleanName;
+    std::vector<std::pair<std::vector<std::string>, const Game*>> byTokens;
+};
+
+static std::shared_ptr<const CatalogNameIndex> getCatalogNameIndex(
+    const std::shared_ptr<const std::vector<Game>>& snapshot,
+    const std::function<bool()>& shouldCancel) {
+    static std::mutex mtx;
+    static std::shared_ptr<const CatalogNameIndex> cached;
+    if (!snapshot) return nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        if (cached && cached->snapshot == snapshot) return cached;
+    }
+    auto idx = std::make_shared<CatalogNameIndex>();
+    idx->snapshot = snapshot;
+    idx->exactByCleanName.reserve(snapshot->size());
+    idx->byCleanName.reserve(snapshot->size());
+    idx->byTokens.reserve(snapshot->size());
+    for (size_t i = 0; i < snapshot->size(); ++i) {
+        if ((i & 255) == 0 && shouldCancel && shouldCancel()) return nullptr;
+        const Game& g = (*snapshot)[i];
+        std::string cn = cleanNameForMatching(g.title);
+        if (!cn.empty()) {
+            idx->exactByCleanName[cn].push_back(&g);
+            idx->byCleanName.emplace_back(std::move(cn), &g);
+        }
+        auto tokens = tokenizeNameForMatching(g.title);
+        if (!tokens.empty()) {
+            idx->byTokens.emplace_back(std::move(tokens), &g);
+        }
+    }
+    std::lock_guard<std::mutex> lock(mtx);
+    if (cached && cached->snapshot == snapshot) return cached;
+    cached = idx;
+    return idx;
+}
+
+static std::string formatLibrarySubtitle(const LibraryItem& item) {
+    if (item.isPort) {
+        std::string line = brls::getStr("app/ports/library_line", std::to_string(item.portFiles));
+        if (item.totalSizeBytes > 0) line += " • " + util::formatFileSize(item.totalSizeBytes, 1);
+        return line;
+    }
+    char tidBuf[32];
+    std::snprintf(tidBuf, sizeof(tidBuf), "%016llX", (unsigned long long)item.titleId);
+    std::string tidLine = std::string("ID: ") + tidBuf;
+    if (item.totalSizeBytes > 0) {
+        tidLine += " • " + util::formatFileSize(item.totalSizeBytes, 1);
+    }
+    if (!item.sdkVersion.empty()) {
+        tidLine += " • SDK " + item.sdkVersion;
+    }
+    return tidLine;
+}
+
 
 LibraryView::LibraryView() {
-    cancelToken_ = std::make_shared<bool>(false);
+    cancelToken_ = std::make_shared<std::atomic<bool>>(false);
 }
 
 LibraryView::~LibraryView() {
     if (cancelToken_) {
-        *cancelToken_ = true;
+        cancelToken_->store(true);
     }
 }
 
@@ -1364,33 +1425,40 @@ void LibraryView::updateStatsAndSpace() {
 }
 
 void LibraryView::updateSpaceHint() {
-    if (!spaceHint) return;
-    // The query goes through ncm under g_switch_service_mutex, which a scan or
-    // an uninstall can hold for seconds: run it in the pool, not on the UI.
+    if (!spaceHint && !consoleSdkHint) return;
+    // Space queries (ncm under g_switch_service_mutex) and SDK lookup
+    // (setsysInitialize + logLine) run in the worker pool, never on the UI thread.
     auto cancelToken = cancelToken_;
     brls::async([this, cancelToken]() {
+        auto isCancelled = [&cancelToken]() {
+            return (cancelToken && cancelToken->load()) || g_appExiting.load();
+        };
+        if (isCancelled()) return;
         int64_t sdFree = 0;
         int64_t nandFree = 0;
         bool sdOk = util::getStorageFreeSpace(1, sdFree);
+        if (isCancelled()) return;
         bool nandOk = util::getStorageFreeSpace(0, nandFree);
-        brls::sync([this, cancelToken, sdOk, nandOk, sdFree, nandFree]() {
-            if (cancelToken && *cancelToken) return;
-            if (!spaceHint) return;
-            std::string sdStr = sdOk ? util::formatFileSize(static_cast<unsigned long long>(sdFree), 1) : "app/library/space_unknown"_i18n;
-            std::string nandStr = nandOk ? util::formatFileSize(static_cast<unsigned long long>(nandFree), 1) : "app/library/space_unknown"_i18n;
-            spaceHint->setText(brls::getStr("app/library/space", sdStr, nandStr));
-            spaceHint->setTextColor(ThemeManager::instance().getAccentColor());
+        if (isCancelled()) return;
+        auto cSdk = util::getConsoleSdkVersion();
+        if (isCancelled()) return;
+        brls::sync([this, cancelToken, sdOk, nandOk, sdFree, nandFree, cSdk]() {
+            if ((cancelToken && cancelToken->load()) || g_appExiting.load()) return;
+            if (spaceHint) {
+                std::string sdStr = sdOk ? util::formatFileSize(static_cast<unsigned long long>(sdFree), 1) : "app/library/space_unknown"_i18n;
+                std::string nandStr = nandOk ? util::formatFileSize(static_cast<unsigned long long>(nandFree), 1) : "app/library/space_unknown"_i18n;
+                spaceHint->setText(brls::getStr("app/library/space", sdStr, nandStr));
+                spaceHint->setTextColor(ThemeManager::instance().getAccentColor());
+            }
+            if (consoleSdkHint) {
+                if (cSdk.valid) {
+                    consoleSdkHint->setText(brls::getStr("app/library/console_sdk", cSdk.toString()));
+                } else {
+                    consoleSdkHint->setText("");
+                }
+            }
         });
     });
-
-    if (consoleSdkHint) {
-        auto cSdk = util::getConsoleSdkVersion();
-        if (cSdk.valid) {
-            consoleSdkHint->setText(brls::getStr("app/library/console_sdk", cSdk.toString()));
-        } else {
-            consoleSdkHint->setText("");
-        }
-    }
 }
 
 void LibraryView::scanForUpdates() {
@@ -1406,11 +1474,16 @@ void LibraryView::scanForUpdates() {
     }
     
     auto cancelToken = cancelToken_;
-    brls::async([this, cancelToken]() {
+    bool started = util::runInBackground([this, cancelToken]() {
+        auto isCancelled = [&cancelToken]() {
+            return (cancelToken && cancelToken->load()) || g_appExiting.load();
+        };
+        bool phase1Done = false;
         // An exception escaping a worker thread terminates the whole app:
         // report it on screen instead.
         try {
-        if (cancelToken && *cancelToken) return;
+        const auto scanStart = std::chrono::steady_clock::now();
+        if (isCancelled()) return;
 
         struct InstalledItem {
             uint64_t titleId;
@@ -1441,12 +1514,14 @@ void LibraryView::scanForUpdates() {
                 nsExit();
             }
         }
+        if (isCancelled()) return;
 
         // 2. Installed content of every game: a few batch ncm calls
         std::unordered_map<uint64_t, std::string> contentSigs;
         std::unordered_map<uint64_t, uint32_t> installedPatchVersions;
         std::unordered_set<uint64_t> presentTids;
         bool contentScanned = collectInstalledContent(contentSigs, installedPatchVersions, presentTids);
+        if (isCancelled()) return;
 
         // 3. Per-game data from the SD cache; only games whose installed
         //    content changed (or that are new) go through the slow queries.
@@ -1468,7 +1543,7 @@ void LibraryView::scanForUpdates() {
                 nsOk = R_SUCCEEDED(nsInitialize());
             }
             for (uint64_t tid : dirty) {
-                if (!nsOk || (cancelToken && *cancelToken)) break;
+                if (!nsOk || isCancelled()) break;
                 ScanCacheEntry& e = scanCache[tid];
                 auto ctrl = std::make_unique<NsApplicationControlData>();
                 size_t ctrl_size = 0;
@@ -1503,13 +1578,15 @@ void LibraryView::scanForUpdates() {
                 std::lock_guard<std::recursive_mutex> service_lock(g_switch_service_mutex);
                 nsExit();
             }
-            if (cancelToken && *cancelToken) return;
+            if (isCancelled()) return;
 
             std::unordered_map<uint64_t, uint32_t> unusedPatch;
             std::unordered_map<uint64_t, std::string> sdks;
-            getInstalledTitleMetadata(dirty, unusedPatch, sdks);
+            getInstalledTitleMetadata(dirty, unusedPatch, sdks, isCancelled);
+            if (isCancelled()) return;
             std::unordered_map<uint64_t, GameComponentData> comps;
-            getInstalledComponentsAndSizes(dirty, comps);
+            getInstalledComponentsAndSizes(dirty, comps, isCancelled);
+            if (isCancelled()) return;
             for (uint64_t tid : dirty) {
                 ScanCacheEntry& e = scanCache[tid];
                 e.sig = contentSigs[tid];
@@ -1517,7 +1594,7 @@ void LibraryView::scanForUpdates() {
                 e.gcd = comps[tid];
             }
         }
-        if (cancelToken && *cancelToken) return;
+        if (isCancelled()) return;
 
         // Forget uninstalled games, then persist
         {
@@ -1598,27 +1675,19 @@ void LibraryView::scanForUpdates() {
         }
 #endif
 
-        if (cancelToken && *cancelToken) return;
+        if (isCancelled()) return;
 
         // Releases by title ID come from the shared index (built once per
-        // catalog snapshot); names are pre-normalized here once per scan, so
-        // per-game matching does not re-run the expensive normalization for
-        // every catalog entry.
+        // catalog snapshot); fallback name index is built lazily only if needed.
         auto relIndex = catalog::releaseIndex();
         const auto& catalog = relIndex->snapshot;
-        struct NameIndex {
-            std::vector<std::pair<std::string, const Game*>> byCleanName;
-            std::vector<std::pair<std::vector<std::string>, const Game*>> byTokens;
+        std::shared_ptr<const CatalogNameIndex> nameIndex;
+        auto ensureNameIndex = [&]() -> const CatalogNameIndex* {
+            if (!nameIndex) {
+                nameIndex = getCatalogNameIndex(catalog, isCancelled);
+            }
+            return nameIndex.get();
         };
-        NameIndex catIndex;
-        catIndex.byCleanName.reserve(catalog->size());
-        catIndex.byTokens.reserve(catalog->size());
-        for (const auto& g : *catalog) {
-            std::string cn = cleanNameForMatching(g.title);
-            if (!cn.empty()) catIndex.byCleanName.emplace_back(std::move(cn), &g);
-            auto tokens = tokenizeNameForMatching(g.title);
-            if (!tokens.empty()) catIndex.byTokens.emplace_back(std::move(tokens), &g);
-        }
 
         // Best release among several of the same game (see
         // catalog/release_picker.hpp): plain game over mods/ports, then the
@@ -1668,12 +1737,12 @@ void LibraryView::scanForUpdates() {
             item.components = gcd.components;
 
             if (item.hasMods) {
-                item.modsSizeBytes = calculateDirectorySize(item.modPath);
-                item.totalSizeBytes += item.modsSizeBytes;
+                // Phase 2 computes actual folder size asynchronously after the list is shown.
+                item.modsSizeBytes = 0;
                 InstalledComponent modComp;
                 modComp.type = InstalledComponent::Type::Mods;
                 modComp.titleId = baseTid;
-                modComp.sizeBytes = item.modsSizeBytes;
+                modComp.sizeBytes = 0;
                 modComp.displayName = brls::getStr("app/library/comp_mods", item.modDetails.empty() ? "RomFS" : item.modDetails);
                 modComp.extraInfo = item.modPath;
                 item.components.push_back(modComp);
@@ -1682,11 +1751,13 @@ void LibraryView::scanForUpdates() {
             return item;
         };
 
+        util::ModFolderIndex modIndex = util::scanModRoots();
+        std::vector<std::pair<uint64_t, std::string>> pendingModSizes;
         std::vector<LibraryItem> displayItems;
 
         // Match installed items with the catalog: versions and update status come from it
         for (const auto& inst : installedList) {
-            if (cancelToken && *cancelToken) return;
+            if (isCancelled()) return;
 
             uint64_t baseTid = inst.titleId;
             GameComponentData gcd;
@@ -1706,7 +1777,10 @@ void LibraryView::scanForUpdates() {
                 currentPatch = iv->second;
             }
 
-            auto modInfo = util::detectGameMods(baseTid);
+            auto modInfo = util::detectGameMods(baseTid, modIndex);
+            if (modInfo.hasMods && !modInfo.modPath.empty()) {
+                pendingModSizes.emplace_back(baseTid, modInfo.modPath);
+            }
             bool isIgnored = catalog::IgnoredUpdatesManager::instance().isIgnored(baseTid);
             auto newItem = [&](const Game& g) {
                 return makeItem(g, baseTid, inst.name, modInfo.hasMods, isIgnored, modInfo.summary, modInfo.modPath,
@@ -1733,34 +1807,36 @@ void LibraryView::scanForUpdates() {
                 std::string instClean = cleanNameForMatching(inst.name);
                 auto instTokens = tokenizeNameForMatching(inst.name);
                 if (!instClean.empty()) {
-                    // 1. Exact clean name match: all releases with that name, best one wins
-                    std::vector<const Game*> sameName;
-                    for (const auto& entry : catIndex.byCleanName) {
-                        if (entry.first == instClean) sameName.push_back(entry.second);
-                    }
-                    if (!sameName.empty()) {
-                        auto ranked = rankReleases(sameName, inst.name, baseTid & ~0x1FFFULL);
-                        pushMatched(displayItems, ranked, newItem(*ranked.front()));
-                        foundInCatalog = true;
-                    }
-                    // 2. Try token-based matching (e.g. multi-packs like Shovel Knight: Treasure Trove)
-                    if (!foundInCatalog && !instTokens.empty()) {
-                        for (const auto& entry : catIndex.byTokens) {
-                            if (tokensMatchGame(instTokens, entry.first)) {
-                                pushMatched(displayItems, {entry.second}, newItem(*entry.second));
-                                foundInCatalog = true;
-                                break;
+                    const CatalogNameIndex* catIndex = ensureNameIndex();
+                    if (isCancelled()) return;
+                    if (catIndex) {
+                        // 1. Exact clean name match: all releases with that name, best one wins
+                        auto eit = catIndex->exactByCleanName.find(instClean);
+                        if (eit != catIndex->exactByCleanName.end() && !eit->second.empty()) {
+                            auto ranked = rankReleases(eit->second, inst.name, baseTid & ~0x1FFFULL);
+                            pushMatched(displayItems, ranked, newItem(*ranked.front()));
+                            foundInCatalog = true;
+                        }
+                        // 2. Try token-based matching (e.g. multi-packs like Shovel Knight: Treasure Trove)
+                        if (!foundInCatalog && !instTokens.empty()) {
+                            auto sigInst = significantTokens(instTokens);
+                            for (const auto& entry : catIndex->byTokens) {
+                                if (tokensMatchGamePrecomputed(instTokens, sigInst, entry.first)) {
+                                    pushMatched(displayItems, {entry.second}, newItem(*entry.second));
+                                    foundInCatalog = true;
+                                    break;
+                                }
                             }
                         }
-                    }
-                    // 3. Fallback to substring matching ONLY if strings are >= 4 characters
-                    if (!foundInCatalog && instClean.length() >= 4) {
-                        for (const auto& entry : catIndex.byCleanName) {
-                            const std::string& catClean = entry.first;
-                            if (catClean.length() >= 4 && (catClean.find(instClean) != std::string::npos || (catClean.length() >= 8 && instClean.find(catClean) != std::string::npos))) {
-                                pushMatched(displayItems, {entry.second}, newItem(*entry.second));
-                                foundInCatalog = true;
-                                break;
+                        // 3. Fallback to substring matching ONLY if strings are >= 4 characters
+                        if (!foundInCatalog && instClean.length() >= 4) {
+                            for (const auto& entry : catIndex->byCleanName) {
+                                const std::string& catClean = entry.first;
+                                if (catClean.length() >= 4 && (catClean.find(instClean) != std::string::npos || (catClean.length() >= 8 && instClean.find(catClean) != std::string::npos))) {
+                                    pushMatched(displayItems, {entry.second}, newItem(*entry.second));
+                                    foundInCatalog = true;
+                                    break;
+                                }
                             }
                         }
                     }
@@ -1791,13 +1867,15 @@ void LibraryView::scanForUpdates() {
             }
         }
 
-        if (cancelToken && *cancelToken) return;
+        if (isCancelled()) return;
 
         // Ports installed by the auto-installer get their own section. Their
         // shortcuts (forwarder NSPs) are installed apps too: not listed twice.
+        std::vector<installer::InstalledPort> pendingPorts = installer::InstalledPorts::instance().list();
         {
             std::unordered_set<uint64_t> forwarderTids;
-            for (const auto& p : installer::InstalledPorts::instance().list()) {
+            for (const auto& p : pendingPorts) {
+                if (isCancelled()) return;
                 LibraryItem it;
                 it.isPort = true;
                 it.portKey = p.key;
@@ -1817,9 +1895,8 @@ void LibraryView::scanForUpdates() {
                     it.game.title = p.title;
                     it.game.topic_id = p.topic_id;
                 }
-                size_t existing = 0;
-                it.totalSizeBytes = installer::InstalledPorts::sizeOnDisk(p, &existing);
-                it.portFiles = existing;
+                it.totalSizeBytes = 0;
+                it.portFiles = p.files.size();
                 for (uint64_t tid : p.forwarder_tids) forwarderTids.insert(tid);
                 displayItems.push_back(std::move(it));
             }
@@ -1830,6 +1907,7 @@ void LibraryView::scanForUpdates() {
 
         // Heuristic: identify manually installed forwarders / ports (Title ID starts with 0x05)
         for (auto& it : displayItems) {
+            if (isCancelled()) return;
             if (!it.isPort && ((it.titleId >> 56) == 0x05)) {
                 if (isUnverifiedLibraryUpdate(it.status) || it.game.title_id.empty()) {
                     it.isPort = true;
@@ -1855,9 +1933,17 @@ void LibraryView::scanForUpdates() {
             }
         }
 
-        // Sync with UI thread
+        if (isCancelled()) return;
+        const auto phase1Ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - scanStart).count();
+        util::logLine("library: scan ready in " + std::to_string(phase1Ms) + "ms (" +
+                      std::to_string(displayItems.size()) + " items, deferred_mods=" +
+                      std::to_string(pendingModSizes.size()) + ", deferred_ports=" +
+                      std::to_string(pendingPorts.size()) + ")");
+
+        // Phase 1: show the list on the UI thread immediately
         brls::sync([this, cancelToken, items = std::move(displayItems)]() mutable {
-            if (cancelToken && *cancelToken) return;
+            if ((cancelToken && cancelToken->load()) || g_appExiting.load()) return;
 
             isScanning_ = false;
             if (!this->getContentView()) return;
@@ -1869,22 +1955,104 @@ void LibraryView::scanForUpdates() {
                 brls::Application::giveFocus(recycler);
             }
         });
+        phase1Done = true;
+
+        // Phase 2: enrich deferred mod and port sizes in the background
+        if (!isCancelled() && (!pendingModSizes.empty() || !pendingPorts.empty())) {
+            const auto phase2Start = std::chrono::steady_clock::now();
+            std::unordered_map<uint64_t, uint64_t> modSizes;
+            for (const auto& entry : pendingModSizes) {
+                if (isCancelled()) return;
+                uint64_t sz = util::dirSizeRecursive(entry.second, isCancelled);
+                if (isCancelled()) return;
+                modSizes[entry.first] = sz;
+            }
+
+            std::unordered_map<std::string, std::pair<uint64_t, size_t>> portSizes;
+            for (const auto& port : pendingPorts) {
+                if (isCancelled()) return;
+                size_t existing = 0;
+                uint64_t sz = installer::InstalledPorts::sizeOnDisk(port, &existing, isCancelled);
+                if (isCancelled()) return;
+                portSizes[port.key] = {sz, existing};
+            }
+
+            const auto phase2Ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - phase2Start).count();
+            util::logLine("library: background sizes ready in " + std::to_string(phase2Ms) + "ms");
+
+            brls::sync([this, cancelToken, modSizes = std::move(modSizes), portSizes = std::move(portSizes)]() {
+                if ((cancelToken && cancelToken->load()) || g_appExiting.load()) return;
+                if (!this->getContentView()) return;
+
+                auto applySizeUpdates = [&](LibraryItem& item) {
+                    if (item.isPort) {
+                        auto pit = portSizes.find(item.portKey);
+                        if (pit != portSizes.end()) {
+                            item.totalSizeBytes = pit->second.first;
+                            item.portFiles = pit->second.second;
+                        }
+                        return;
+                    }
+                    auto mit = modSizes.find(item.titleId);
+                    if (mit != modSizes.end() && item.hasMods) {
+                        uint64_t sz = mit->second;
+                        if (item.modsSizeBytes != sz) {
+                            if (item.totalSizeBytes >= item.modsSizeBytes) {
+                                item.totalSizeBytes -= item.modsSizeBytes;
+                            } else {
+                                item.totalSizeBytes = item.appSizeBytes + item.patchSizeBytes + item.dlcSizeBytes;
+                            }
+                            item.modsSizeBytes = sz;
+                            item.totalSizeBytes += sz;
+                            for (auto& comp : item.components) {
+                                if (comp.type == InstalledComponent::Type::Mods) {
+                                    comp.sizeBytes = sz;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                };
+
+                for (auto& item : rawItems_) applySizeUpdates(item);
+                for (auto& sec : sections_) {
+                    for (auto& item : sec.items) applySizeUpdates(item);
+                }
+
+                if (recycler && recycler->getContentBox()) {
+                    for (brls::View* child : recycler->getContentBox()->getChildren()) {
+                        LibraryRowCell* cell = dynamic_cast<LibraryRowCell*>(child);
+                        if (!cell || !cell->titleId) continue;
+                        brls::IndexPath ip = cell->getIndexPath();
+                        if (ip.row >= 0 && ip.section < sections_.size() &&
+                            static_cast<size_t>(ip.row) < sections_[ip.section].items.size()) {
+                            cell->titleId->setText(formatLibrarySubtitle(sections_[ip.section].items[ip.row]));
+                        }
+                    }
+                }
+            });
+        }
         } catch (const std::exception& ex) {
             util::logLine(std::string("library: scan failed: ") + ex.what());
-            brls::sync([this, cancelToken]() {
-                if (cancelToken && *cancelToken) return;
+            brls::sync([this, cancelToken, phase1Done]() {
+                if ((cancelToken && cancelToken->load()) || g_appExiting.load()) return;
                 isScanning_ = false;
-                if (statsHint) statsHint->setText("app/library/scan_failed"_i18n);
+                if (!phase1Done && statsHint) statsHint->setText("app/library/scan_failed"_i18n);
             });
         } catch (...) {
             util::logLine("library: scan failed: unknown exception");
-            brls::sync([this, cancelToken]() {
-                if (cancelToken && *cancelToken) return;
+            brls::sync([this, cancelToken, phase1Done]() {
+                if ((cancelToken && cancelToken->load()) || g_appExiting.load()) return;
                 isScanning_ = false;
-                if (statsHint) statsHint->setText("app/library/scan_failed"_i18n);
+                if (!phase1Done && statsHint) statsHint->setText("app/library/scan_failed"_i18n);
             });
         }
-    });
+    }, "library-scan");
+    if (!started) {
+        isScanning_ = false;
+        if (statsHint) statsHint->setText("app/library/scan_failed"_i18n);
+    }
 }
 
 void LibraryView::showGameActionMenu(const LibraryItem& item, int currentSection, int currentRow) {
@@ -1953,12 +2121,10 @@ void LibraryView::uninstallPort(const LibraryItem& item, int currentSection, int
     auto cancelToken = cancelToken_;
     const std::string key = item.portKey;
     const std::string displayName = cleanTitle(item.game.title);
-    brls::async([this, key, displayName, currentSection, currentRow, cancelToken]() {
-        size_t removed = 0;
-        std::string err;
-        bool ok = installer::InstalledPorts::instance().uninstall(key, removed, err);
-        brls::sync([this, key, displayName, currentSection, currentRow, cancelToken, ok, removed, err]() {
-            if (cancelToken && *cancelToken) return;
+    ui::uninstallPortWithProgress(
+        key, displayName,
+        [this, key, displayName, currentSection, currentRow, cancelToken](bool ok, size_t removed, const std::string& err) {
+            if ((cancelToken && cancelToken->load()) || g_appExiting.load()) return;
             if (!ok) {
                 brls::Application::notify(err);
                 return;
@@ -1969,7 +2135,6 @@ void LibraryView::uninstallPort(const LibraryItem& item, int currentSection, int
             rebuildSections(currentSection, currentRow);
             brls::Application::notify(displayName + ": " + brls::getStr("app/ports/uninstall_done", std::to_string(removed)));
         });
-    });
 }
 
 void LibraryView::uninstallGame(uint64_t titleId, const std::string& displayName, int currentSection, int currentRow, bool deleteMods) {
@@ -1985,7 +2150,7 @@ void LibraryView::uninstallGame(uint64_t titleId, const std::string& displayName
     }
     brls::async([this, titleId, displayName, currentSection, currentRow, deleteMods, cancelToken, modPath]() {
         try {
-            if (cancelToken && *cancelToken) return;
+            if ((cancelToken && cancelToken->load()) || g_appExiting.load()) return;
 
             bool ok = false;
 #ifdef __SWITCH__
@@ -2009,7 +2174,7 @@ void LibraryView::uninstallGame(uint64_t titleId, const std::string& displayName
             }
 
             brls::sync([this, titleId, displayName, currentSection, currentRow, ok, cancelToken]() {
-                if (cancelToken && *cancelToken) return;
+                if ((cancelToken && cancelToken->load()) || g_appExiting.load()) return;
 
                 if (ok) {
                     try {
@@ -2395,9 +2560,7 @@ brls::RecyclerCell* LibraryView::LibraryDataSource::cellForRow(brls::RecyclerFra
 
         if (item.isPort) {
             // Homebrew port: files on the SD card plus its shortcuts.
-            std::string line = brls::getStr("app/ports/library_line", std::to_string(item.portFiles));
-            if (item.totalSizeBytes > 0) line += " • " + util::formatFileSize(item.totalSizeBytes, 1);
-            cell->titleId->setText(line);
+            cell->titleId->setText(formatLibrarySubtitle(item));
             if (cell->patchBadgeBox) cell->patchBadgeBox->setVisibility(brls::Visibility::GONE);
             if (cell->dlcBadgeBox) cell->dlcBadgeBox->setVisibility(brls::Visibility::GONE);
             if (cell->modBadgeBox) cell->modBadgeBox->setVisibility(brls::Visibility::GONE);
@@ -2449,22 +2612,11 @@ brls::RecyclerCell* LibraryView::LibraryDataSource::cellForRow(brls::RecyclerFra
             return cell;
         }
 
-        char tidBuf[32];
-        sprintf(tidBuf, "%016llX", (unsigned long long)item.titleId);
-        std::string tidStrUpper(tidBuf);
-        
         char tidBufLower[32];
         sprintf(tidBufLower, "%016llx", (unsigned long long)item.titleId);
         std::string tidStrLower(tidBufLower);
 
-        std::string tidLine = "ID: " + tidStrUpper;
-        if (item.totalSizeBytes > 0) {
-            tidLine += " • " + util::formatFileSize(item.totalSizeBytes, 1);
-        }
-        if (!item.sdkVersion.empty()) {
-            tidLine += " • SDK " + item.sdkVersion;
-        }
-        cell->titleId->setText(tidLine);
+        cell->titleId->setText(formatLibrarySubtitle(item));
 
         // Patch badge
         if (cell->patchBadgeBox && cell->patchBadge) {

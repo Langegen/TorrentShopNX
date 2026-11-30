@@ -127,7 +127,10 @@
         "item_stealth_name": "تسلل وتخفي",
         "item_survival_craft_desc": "جمع موارد، بناء قواعد والنجاة في البرية",
         "item_survival_craft_name": "بقاء وبناء",
-        "badge_collection": "مجموعة"
+        "badge_collection": "مجموعة",
+        "open_all": "فتح الكل",
+        "preview_heading": "ألعاب في هذا القسم",
+        "section_genres_short": "حسب النوع"
     },
     "favorites": {
         "title": "المفضلة",
@@ -596,6 +599,9 @@
         "title": "الإعدادات",
         "language": "لغة الواجهة",
         "lang_auto": "تلقائي (لغة النظام)",
+        "catalog_language": "لغة الكتالوج",
+        "catalog_lang_auto": "تلقائي (لغة الواجهة)",
+        "catalog_lang_custom_url_note": "رابط الكتالوج المخصص نشط — يتم تجاهل إعداد لغة الكتالوج.",
         "lang_ru": "Русский",
         "lang_en": "English",
         "lang_es": "Español",
@@ -830,7 +836,9 @@
         "sec_catalog_update": "دليل الألعاب",
         "sound_effects_desc": "أصوات الأزرار والتنقل والتنبيهات",
         "retro_folder_auto": "تلقائي (Tico و Vita3K و Cemu)",
-        "retro_folder_hint": "تلقائي: تُحفظ الألعاب في مجلدات Tico (sdmc:/tico/roms/<الجهاز>)، وألعاب PS Vita في Vita3K، وألعاب Wii U في Cemu. مجلد مخصص: <المجلد>/<الجهاز>/ — أضفه في Tico من الإعدادات › عام › مجلدات الألعاب."
+        "retro_folder_hint": "تلقائي: تُحفظ الألعاب في مجلدات Tico (sdmc:/tico/roms/<الجهاز>)، وألعاب PS Vita في Vita3K، وألعاب Wii U في Cemu. مجلد مخصص: <المجلد>/<الجهاز>/ — أضفه في Tico من الإعدادات › عام › مجلدات الألعاب.",
+        "use_builtin_keyboard": "لوحة المفاتيح المدمجة",
+        "use_builtin_keyboard_hint": "استخدام لوحة المفاتيح المدمجة على الشاشة بدلاً من لوحة مفاتيح نظام Nintendo Switch (مفيد في الأنظمة التي يعيد فيها استدعاء لوحة النظام تشغيل الجهاز)."
     },
     "applet": {
         "title": "وضع التطبيق المصغر غير مدعوم",
@@ -1305,6 +1313,12 @@
         "uninstall_btn": "حذف المنفذ",
         "uninstall_confirm": "حذف {0}؟ سيتم حذف ملفاته ({1}) والاختصار.",
         "uninstall_done": "تم حذف المنفذ، الملفات المحذوفة: {0}",
+        "uninstall_progress_title": "جاري الإزالة: {0}",
+        "uninstall_stage_preparing": "جاري تجهيز قائمة الملفات...",
+        "uninstall_stage_files": "جاري حذف الملفات: {0} / {1}",
+        "uninstall_stage_dirs": "جاري إزالة المجلدات الفارغة: {0} / {1}",
+        "uninstall_stage_forwarders": "جاري إزالة الاختصارات...",
+        "uninstall_busy": "جاري إزالة منفذ آخر بالفعل",
         "not_installed": "المنفذ غير مثبت",
         "installed_btn": "المنفذ مثبت",
         "variant_ru": "النسخة الروسية (RUS)",
@@ -1599,5 +1613,19 @@
         "badge_portable": "نسخة محمولة",
         "stats_hint": "الكتالوج: {} لعبة",
         "stats_hint_update": "[-] تحديث"
+    },
+    "keyboard": {
+        "space": "مسافة",
+        "clear": "مسح",
+        "ok": "تم",
+        "cancel": "إلغاء",
+        "hint_type": "كتابة",
+        "hint_delete": "حذف",
+        "hint_space": "مسافة",
+        "hint_shift": "تكبير",
+        "hint_layout": "اللغة",
+        "hint_done": "تم",
+        "hint_cancel": "إلغاء",
+        "placeholder": "أدخل النص..."
     }
 }

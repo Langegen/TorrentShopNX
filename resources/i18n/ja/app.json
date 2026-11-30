@@ -127,7 +127,10 @@
         "section_genres": "ジャンル＆テーマ別コレクション",
         "new_releases_count": "本（新作）",
         "fresh_games": "最新ゲーム",
-        "badge_collection": "コレクション"
+        "badge_collection": "コレクション",
+        "open_all": "すべて開く",
+        "preview_heading": "このセクションのゲーム",
+        "section_genres_short": "ジャンル別"
     },
     "favorites": {
         "title": "お気に入り",
@@ -571,6 +574,9 @@
         "title": "設定",
         "language": "表示言語",
         "lang_auto": "本体設定に合わせる (Auto)",
+        "catalog_language": "カタログ言語",
+        "catalog_lang_auto": "自動（表示言語に合わせる）",
+        "catalog_lang_custom_url_note": "カスタムカタログURLが有効なため、カタログ言語の設定は適用されません。",
         "lang_ru": "Русский",
         "lang_en": "English",
         "lang_es": "Español",
@@ -805,7 +811,9 @@
         "sec_catalog_update": "ゲームカタログ",
         "sound_effects_desc": "ボタン、メニュー操作および通知の効果音",
         "retro_folder_auto": "自動（Tico、Vita3K、Cemu）",
-        "retro_folder_hint": "自動：ゲームは Tico のフォルダ（sdmc:/tico/roms/<機種>）に、PS Vita は Vita3K に、Wii U は Cemu に保存されます。カスタムフォルダ：<フォルダ>/<機種>/ — Tico の 設定 › 一般 › ゲームフォルダ で追加してください。"
+        "retro_folder_hint": "自動：ゲームは Tico のフォルダ（sdmc:/tico/roms/<機種>）に、PS Vita は Vita3K に、Wii U は Cemu に保存されます。カスタムフォルダ：<フォルダ>/<機種>/ — Tico の 設定 › 一般 › ゲームフォルダ で追加してください。",
+        "use_builtin_keyboard": "内蔵キーボード",
+        "use_builtin_keyboard_hint": "Nintendo Switchのシステムキーボードの代わりにアプリ内蔵のオンスクリーンキーボードを使用します（システムキーボードで本体が再起動するファームウェア対策）。"
     },
     "applet": {
         "title": "アプレットモードを検出しました",
@@ -1305,6 +1313,12 @@
         "uninstall_btn": "ポートを削除",
         "uninstall_confirm": "{0} を削除しますか？ファイル（{1}）とショートカットが削除されます。",
         "uninstall_done": "ポートを削除しました。削除したファイル：{0}",
+        "uninstall_progress_title": "削除中: {0}",
+        "uninstall_stage_preparing": "ファイル一覧を準備中...",
+        "uninstall_stage_files": "ファイルを削除中: {0} / {1}",
+        "uninstall_stage_dirs": "空のフォルダを削除中: {0} / {1}",
+        "uninstall_stage_forwarders": "ショートカットを削除中...",
+        "uninstall_busy": "別のポートを削除中です",
         "not_installed": "ポートはインストールされていません",
         "installed_btn": "ポートはインストール済み",
         "variant_ru": "ロシア語版 (RUS)",
@@ -1599,5 +1613,19 @@
         "badge_portable": "ポータブル",
         "stats_hint": "カタログ：{} 本",
         "stats_hint_update": "[-] 更新"
+    },
+    "keyboard": {
+        "space": "スペース",
+        "clear": "クリア",
+        "ok": "完了",
+        "cancel": "キャンセル",
+        "hint_type": "入力",
+        "hint_delete": "削除",
+        "hint_space": "スペース",
+        "hint_shift": "大文字",
+        "hint_layout": "配列切替",
+        "hint_done": "完了",
+        "hint_cancel": "キャンセル",
+        "placeholder": "テキストを入力..."
     }
 }

@@ -4,31 +4,13 @@
 #include "FavoritesManager.hpp"
 #include "FilterSortDialog.hpp"
 #include "style/HeaderHints.hpp"
+#include "VirtualKeyboard.hpp"
 #include "../catalog/filter_manager.hpp"
 #include "../utils/log.h"
 #include "../installer/installed_ports.h"
 
 #include <cstdio>
 #include <algorithm>
-
-#ifdef __SWITCH__
-#include <switch.h>
-static std::string showCollectionKeyboard(const char* hint) {
-    SwkbdConfig kbd;
-    swkbdCreate(&kbd, 0);
-    swkbdConfigMakePresetDefault(&kbd);
-    swkbdConfigSetGuideText(&kbd, hint);
-    char out[256] = {0};
-    Result rc = swkbdShow(&kbd, out, sizeof(out));
-    swkbdClose(&kbd);
-    if (R_FAILED(rc)) return "";
-    return std::string(out);
-}
-#else
-static std::string showCollectionKeyboard(const char* hint) {
-    return "";
-}
-#endif
 
 extern std::vector<Game> g_games;
 
@@ -100,23 +82,40 @@ brls::View* CollectionGameRowCell::getDefaultFocus() {
 }
 
 // COLLECTIONGAMESVIEW IMPLEMENTATION
-CollectionGamesView::CollectionGamesView(const catalog::CollectionInfo& info)
-    : info_(info), alive_flag_(std::make_shared<std::atomic<bool>>(true)) {
+CollectionGamesView::CollectionGamesView(const catalog::CollectionInfo& info,
+                                         const catalog::FilterSortState& initialFilter,
+                                         const std::string& filterBadgeLabel)
+    : info_(info),
+      filterState_(initialFilter),
+      filterBadgeLabel_(filterBadgeLabel),
+      alive_flag_(std::make_shared<std::atomic<bool>>(true)) {
 }
 
 CollectionGamesView::~CollectionGamesView() {
     *alive_flag_ = false;
 }
 
+void CollectionGamesView::updateHeaderTitle() {
+    if (!headerTitle) return;
+    std::string base = brls::getStr("app/collections/collection_prefix", info_.getName());
+    headerTitle->setSingleLine(true);
+    headerTitle->setText(filterBadgeLabel_.empty() ? base : (base + " \xC2\xB7 " + filterBadgeLabel_));
+}
+
 void CollectionGamesView::onContentAvailable() {
-    headerTitle->setText(brls::getStr("app/collections/collection_prefix", info_.getName()));
+    updateHeaderTitle();
     statsHint->setText(brls::getStr("app/collections/games_count", "..."));
 
     if (headerTitle) {
         headerTitle->addGestureRecognizer(new brls::TapGestureRecognizer(headerTitle, [this]() {
-            std::string query = showCollectionKeyboard("app/collections/search_hint"_i18n.c_str());
-            filterState_.searchQuery = query;
-            rebuildDisplay();
+            auto alive = alive_flag_;
+            ui::openTextInput([this, alive](std::string query) {
+                if (!alive->load()) return;
+                filterState_.searchQuery = query;
+                filterBadgeLabel_.clear();
+                updateHeaderTitle();
+                rebuildDisplay();
+            }, "app/actions/search"_i18n, "app/collections/search_hint"_i18n, 64, filterState_.searchQuery);
         }));
     }
 
@@ -125,6 +124,8 @@ void CollectionGamesView::onContentAvailable() {
             auto catalog = getCatalogSnapshot();
             FilterSortDialog::show(filterState_, *catalog, [this](const catalog::FilterSortState& newState) {
                 filterState_ = newState;
+                filterBadgeLabel_.clear();
+                updateHeaderTitle();
                 rebuildDisplay();
             }, [this]() {
                 resetFilters();
@@ -133,9 +134,14 @@ void CollectionGamesView::onContentAvailable() {
     }
 
     this->registerAction("app/actions/search"_i18n, brls::ControllerButton::BUTTON_X, [this](brls::View* view) {
-        std::string query = showCollectionKeyboard("app/collections/search_hint"_i18n.c_str());
-        filterState_.searchQuery = query;
-        rebuildDisplay();
+        auto alive = alive_flag_;
+        ui::openTextInput([this, alive](std::string query) {
+            if (!alive->load()) return;
+            filterState_.searchQuery = query;
+            filterBadgeLabel_.clear();
+            updateHeaderTitle();
+            rebuildDisplay();
+        }, "app/actions/search"_i18n, "app/collections/search_hint"_i18n, 64, filterState_.searchQuery);
         return true;
     });
 
@@ -161,6 +167,8 @@ void CollectionGamesView::onContentAvailable() {
         auto catalog = getCatalogSnapshot();
         FilterSortDialog::show(filterState_, *catalog, [this](const catalog::FilterSortState& newState) {
             filterState_ = newState;
+            filterBadgeLabel_.clear();
+            updateHeaderTitle();
             rebuildDisplay();
         }, [this]() {
             resetFilters();
@@ -324,6 +332,8 @@ void CollectionGamesView::rebuildDisplay() {
 
 void CollectionGamesView::resetFilters() {
     filterState_.reset();
+    filterBadgeLabel_.clear();
+    updateHeaderTitle();
     rebuildDisplay();
     brls::Application::notify("app/catalog/filters_reset"_i18n);
 }

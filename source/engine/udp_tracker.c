@@ -72,14 +72,17 @@ static int request_reply(int sock, const uint8_t *req, size_t reqlen,
                          uint8_t *resp, size_t respcap, ssize_t *resplen,
                          uint32_t expect_txid, uint8_t expect_action,
                          const volatile bool *cancel) {
-    for (int attempt = 0; attempt < 3; attempt++) {
+    // 2s per attempt (4 * 500ms); connect fails fast (4s max) so unreachable
+    // trackers free announce slots quickly, announce keeps 3 attempts (6s max).
+    const int max_attempts = (expect_action == ACTION_CONNECT) ? 2 : 3;
+    for (int attempt = 0; attempt < max_attempts; attempt++) {
         if (cancel && *cancel) return -3;  // teardown: don't wait out the recv
         if (send(sock, req, reqlen, 0) < 0) {
             return is_local_sock_err(errno) ? -3 : -1;
         }
 
-        // Poll up to 6 * 500ms = 3s per attempt so cancel wakes within 500ms.
-        for (int wait_slice = 0; wait_slice < 6; wait_slice++) {
+        // Poll up to 4 * 500ms = 2s per attempt so cancel wakes within 500ms.
+        for (int wait_slice = 0; wait_slice < 4; wait_slice++) {
             if (cancel && *cancel) return -3;
             ssize_t n = recv(sock, resp, respcap, 0);
             if (n < 0) {

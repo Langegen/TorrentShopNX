@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <functional>
 #include <atomic>
+#include <mutex>
 #include <nanovg.h>
 #include "../GameData.hpp"
 
@@ -72,6 +73,9 @@ public:
 
     bool isConsoleCatalogCached(const std::string& console_id) const;
     int getCachedGameCount(const std::string& console_id);
+    void preloadCachedCounts();
+    bool areCachedCountsReady() const;
+    int getCachedTotalGamesCountFast() const;
 
     bool loadConsoleGames(const std::string& console_id,
                           std::vector<Game>& out_games,
@@ -95,8 +99,12 @@ private:
     RetroCatalogManager();
     void initConsoles();
     void applyRouteTable();
+    static int readBinGameCount(const std::string& binPath);
 
     std::vector<RetroConsoleInfo> consoles_;
+    mutable std::mutex counts_mutex_;
+    std::mutex preload_mutex_;
+    bool counts_dir_scanned_ = false;
     std::unordered_map<std::string, int> cached_counts_;
 };
 

@@ -60,6 +60,15 @@ uint32_t torrent_announce_key(void);
 void torrent_set_announce_port(int port);
 int  torrent_announce_port(void);
 
+// Process-wide external IP learned from peers' BEP 10 "yourip" handshake
+// field (network byte order), used together with torrent_announce_port() to
+// avoid wasting dial slots connecting to ourselves. Private/loopback IPs are
+// ignored so LAN peers and local tests are never suppressed.
+void     torrent_set_external_ip(uint32_t ip_net);
+void     torrent_clear_external_ip(void);
+uint32_t torrent_external_ip(void);
+bool     torrent_is_self_peer(uint32_t ip_net, uint16_t port_host);
+
 // Explicitly initialise the announce serialisation mutex. Call once at engine
 // start, before any thread can announce. (On libnx a zeroed Mutex is valid on
 // its own; this keeps the PC compat shim's lazy path from ever racing.)
@@ -173,16 +182,26 @@ void torrent_set_log(void (*fn)(const char *msg));
 int torrent_announce(const torrent_meta *t, peer_addr *peers, int max_peers,
                      const volatile bool *cancel, char *err, size_t errlen);
 
+// Bitmask controlling which tracker protocols torrent_announce_cb_ex() runs.
+enum {
+    TORRENT_ANNOUNCE_UDP  = 1u << 0,
+    TORRENT_ANNOUNCE_HTTP = 1u << 1,
+    TORRENT_ANNOUNCE_ALL  = TORRENT_ANNOUNCE_UDP | TORRENT_ANNOUNCE_HTTP,
+};
+
 // Same, but delivers peers incrementally through `cb` as each tracker responds
 // (the callback must be thread-safe: trackers run on their own threads). Blocks
-// until every tracker finished. Returns the number of trackers that answered,
-// or -1 on failure. Lets callers start using the fastest tracker's peers without
-// waiting for the slow ones.
+// until every selected tracker finished. Returns the number of trackers that
+// answered, or -1 on failure. Lets callers start using the fastest tracker's
+// peers without waiting for the slow ones.
 // `cancel` (may be NULL) is polled while waiting on the trackers so a teardown
 // aborts the announce instead of blocking for the full per-tracker timeout.
 typedef void (*torrent_peer_cb)(void *ctx, const peer_addr *peers, int n);
 int torrent_announce_cb(const torrent_meta *t, torrent_peer_cb cb, void *ctx,
                         const volatile bool *cancel, char *err, size_t errlen);
+int torrent_announce_cb_ex(const torrent_meta *t, torrent_peer_cb cb, void *ctx,
+                           unsigned flags, const volatile bool *cancel,
+                           char *err, size_t errlen);
 
 #ifdef __cplusplus
 }

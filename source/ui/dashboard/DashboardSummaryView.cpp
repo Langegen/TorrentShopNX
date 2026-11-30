@@ -744,7 +744,19 @@ void DashboardSummaryView::buildRetroGamesSection() {
 
     auto& retroCatalog = catalog::RetroCatalogManager::instance();
     const int systems = static_cast<int>(retroCatalog.consoles().size());
-    const int retroGames = retroCatalog.getTotalCachedGamesCount();
+    int retroGames = 0;
+    if (retroCatalog.areCachedCountsReady()) {
+        retroGames = retroCatalog.getCachedTotalGamesCountFast();
+    } else {
+        auto alive = alive_;
+        brls::async([this, alive]() {
+            catalog::RetroCatalogManager::instance().preloadCachedCounts();
+            brls::sync([this, alive]() {
+                if (!*alive || g_appExiting.load()) return;
+                if (active_index_ == 1) rebuildContent();
+            });
+        });
+    }
     int ticoSystems = 0;
     for (const auto& c : retroCatalog.consoles()) {
         if (c.route == catalog::RetroRoute::Tico) ++ticoSystems;

@@ -149,7 +149,7 @@ public:
 private:
     std::vector<LibraryItem> rawItems_;
     std::vector<LibrarySection> sections_;
-    std::shared_ptr<bool> cancelToken_;
+    std::shared_ptr<std::atomic<bool>> cancelToken_;
     std::atomic<bool> isScanning_{false};
 
     class LibraryDataSource : public brls::RecyclerDataSource {

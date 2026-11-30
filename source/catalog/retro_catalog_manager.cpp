@@ -5,10 +5,12 @@
 #include "../net/http_client.h"
 #include "../config/config.h"
 #include <sys/stat.h>
+#include <dirent.h>
 #include <filesystem>
 #include <fstream>
 #include <cstring>
 #include <chrono>
+#include <unordered_set>
 
 namespace catalog {
 
@@ -317,37 +319,98 @@ bool RetroCatalogManager::isConsoleCatalogCached(const std::string& console_id) 
     return false;
 }
 
-int RetroCatalogManager::getCachedGameCount(const std::string& console_id) {
-    auto it = cached_counts_.find(console_id);
-    if (it != cached_counts_.end()) return it->second;
-
-    std::string binPath = getConsoleBinPath(console_id);
+int RetroCatalogManager::readBinGameCount(const std::string& binPath) {
     std::ifstream in(binPath, std::ios::binary);
-    if (in.is_open()) {
-        char magic[8];
-        in.read(magic, 8);
-        if (in.gcount() == 8 && std::memcmp(magic, "TSNXBIN2", 8) == 0) {
-            uint32_t ver = 0;
-            in.read(reinterpret_cast<char*>(&ver), 4);
-            uint32_t count = 0;
-            in.read(reinterpret_cast<char*>(&count), 4);
-            if (in.gcount() == 4) {
-                cached_counts_[console_id] = static_cast<int>(count);
-                return static_cast<int>(count);
-            }
-        }
+    if (!in.is_open()) return -1;
+    char magic[8];
+    in.read(magic, 8);
+    if (in.gcount() != 8 || std::memcmp(magic, "TSNXBIN2", 8) != 0) return -1;
+    uint32_t ver = 0;
+    in.read(reinterpret_cast<char*>(&ver), 4);
+    if (in.gcount() != 4) return -1;
+    uint32_t count = 0;
+    in.read(reinterpret_cast<char*>(&count), 4);
+    if (in.gcount() != 4) return -1;
+    return static_cast<int>(count);
+}
+
+int RetroCatalogManager::getCachedGameCount(const std::string& console_id) {
+    {
+        std::lock_guard<std::mutex> lock(counts_mutex_);
+        auto it = cached_counts_.find(console_id);
+        if (it != cached_counts_.end()) return it->second;
     }
 
-    return -1;
+    int count = readBinGameCount(getConsoleBinPath(console_id));
+    {
+        std::lock_guard<std::mutex> lock(counts_mutex_);
+        auto it = cached_counts_.find(console_id);
+        if (it != cached_counts_.end() && it->second >= 0) return it->second;
+        cached_counts_[console_id] = count;
+    }
+    return count;
+}
+
+void RetroCatalogManager::preloadCachedCounts() {
+    std::lock_guard<std::mutex> preloadLock(preload_mutex_);
+    if (areCachedCountsReady()) return;
+
+    std::unordered_set<std::string> existingBins;
+    if (DIR* dp = opendir(TSNX_RETRO_DATA_DIR)) {
+        struct dirent* ep;
+        while ((ep = readdir(dp)) != nullptr) {
+            std::string name = ep->d_name;
+            static constexpr const char kSuffix[] = "_games.bin";
+            static constexpr size_t kSuffixLen = sizeof(kSuffix) - 1;
+            if (name.size() > kSuffixLen &&
+                name.compare(name.size() - kSuffixLen, kSuffixLen, kSuffix) == 0) {
+                existingBins.insert(std::move(name));
+            }
+        }
+        closedir(dp);
+    }
+
+    std::vector<std::pair<std::string, int>> computed;
+    computed.reserve(consoles_.size());
+    for (const auto& c : consoles_) {
+        std::string binName = c.id + "_games.bin";
+        int cnt = -1;
+        if (existingBins.count(binName) > 0) {
+            cnt = readBinGameCount(getConsoleBinPath(c.id));
+        }
+        computed.emplace_back(c.id, cnt);
+    }
+
+    std::lock_guard<std::mutex> lock(counts_mutex_);
+    for (const auto& kv : computed) {
+        auto it = cached_counts_.find(kv.first);
+        if (it == cached_counts_.end() || it->second < 0) {
+            cached_counts_[kv.first] = kv.second;
+        }
+    }
+    counts_dir_scanned_ = true;
+}
+
+bool RetroCatalogManager::areCachedCountsReady() const {
+    std::lock_guard<std::mutex> lock(counts_mutex_);
+    return counts_dir_scanned_;
+}
+
+int RetroCatalogManager::getCachedTotalGamesCountFast() const {
+    std::lock_guard<std::mutex> lock(counts_mutex_);
+    int total = 0;
+    for (const auto& c : consoles_) {
+        auto it = cached_counts_.find(c.id);
+        if (it != cached_counts_.end() && it->second > 0) total += it->second;
+    }
+    return total;
 }
 
 int RetroCatalogManager::getTotalCachedGamesCount() {
-    int total = 0;
-    for (const auto& c : consoles_) {
-        int cnt = getCachedGameCount(c.id);
-        if (cnt > 0) total += cnt;
+    if (!areCachedCountsReady()) {
+        preloadCachedCounts();
     }
-    return total;
+    return getCachedTotalGamesCountFast();
 }
 
 bool RetroCatalogManager::downloadConsoleCatalog(const std::string& console_id,
@@ -419,7 +482,10 @@ bool RetroCatalogManager::loadConsoleGames(const std::string& console_id,
     if (hasBin && (!hasJson || stBin.st_mtime >= stJson.st_mtime)) {
         if (progress_cb) progress_cb(0.3f, "Загрузка из бинарного кэша...");
         if (loadGamesFromBinaryFile(binPath, out_games) && !out_games.empty()) {
-            cached_counts_[console_id] = static_cast<int>(out_games.size());
+            {
+                std::lock_guard<std::mutex> lock(counts_mutex_);
+                cached_counts_[console_id] = static_cast<int>(out_games.size());
+            }
             if (progress_cb) progress_cb(1.0f, "Готово");
             util::logLine("RetroCatalog: loaded " + std::to_string(out_games.size()) + " games for " + console_id + " from bin");
             return true;
@@ -440,7 +506,10 @@ bool RetroCatalogManager::loadConsoleGames(const std::string& console_id,
         if (!out_games.empty()) {
             if (progress_cb) progress_cb(0.95f, "Сохранение быстрого кэша...");
             saveGamesToBinaryFile(binPath, out_games);
-            cached_counts_[console_id] = static_cast<int>(out_games.size());
+            {
+                std::lock_guard<std::mutex> lock(counts_mutex_);
+                cached_counts_[console_id] = static_cast<int>(out_games.size());
+            }
             if (progress_cb) progress_cb(1.0f, "Готово");
             util::logLine("RetroCatalog: parsed and cached " + std::to_string(out_games.size()) + " games for " + console_id);
             return true;
@@ -509,7 +578,10 @@ bool RetroCatalogManager::refreshConsoleCatalog(const std::string& console_id,
     // Save binary cache
     if (progress_cb) progress_cb(0.90f, "Обновление быстрого кэша...");
     saveGamesToBinaryFile(finalBin, parsedGames);
-    cached_counts_[console_id] = static_cast<int>(parsedGames.size());
+    {
+        std::lock_guard<std::mutex> lock(counts_mutex_);
+        cached_counts_[console_id] = static_cast<int>(parsedGames.size());
+    }
 
     out_games = std::move(parsedGames);
     if (progress_cb) progress_cb(1.0f, "Каталог успешно обновлен");

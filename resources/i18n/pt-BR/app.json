@@ -127,7 +127,10 @@
         "section_genres": "COLEÇÕES TEMÁTICAS E DE GÊNERO",
         "new_releases_count": "novidades",
         "fresh_games": "Jogos recentes",
-        "badge_collection": "Coleção"
+        "badge_collection": "Coleção",
+        "open_all": "Abrir tudo",
+        "preview_heading": "Jogos nesta seção",
+        "section_genres_short": "POR GÊNERO"
     },
     "favorites": {
         "title": "Favoritos",
@@ -571,6 +574,9 @@
         "title": "Configurações",
         "language": "Idioma da interface",
         "lang_auto": "Auto (Sistema)",
+        "catalog_language": "Idioma do catálogo",
+        "catalog_lang_auto": "Auto (Interface)",
+        "catalog_lang_custom_url_note": "URL personalizada do catálogo ativa — o idioma do catálogo é ignorado.",
         "lang_ru": "Русский",
         "lang_en": "English",
         "lang_es": "Español",
@@ -805,7 +811,9 @@
         "sec_catalog_update": "Catálogo de jogos",
         "sound_effects_desc": "Sons de botões, navegação e alertas",
         "retro_folder_auto": "Automático (Tico, Vita3K, Cemu)",
-        "retro_folder_hint": "Automático: os jogos vão para as pastas do Tico (sdmc:/tico/roms/<console>), PS Vita para o Vita3K, Wii U para o Cemu. Pasta personalizada: <pasta>/<console>/ — adicione-a no Tico em Configurações › Geral › Pastas de jogos."
+        "retro_folder_hint": "Automático: os jogos vão para as pastas do Tico (sdmc:/tico/roms/<console>), PS Vita para o Vita3K, Wii U para o Cemu. Pasta personalizada: <pasta>/<console>/ — adicione-a no Tico em Configurações › Geral › Pastas de jogos.",
+        "use_builtin_keyboard": "Teclado integrado",
+        "use_builtin_keyboard_hint": "Usar o teclado virtual integrado em vez do teclado do sistema Nintendo Switch (ajuda em firmwares onde o teclado do sistema reinicia o console)."
     },
     "applet": {
         "title": "Modo Applet detectado",
@@ -1305,6 +1313,12 @@
         "uninstall_btn": "Remover port",
         "uninstall_confirm": "Remover {0}? Os arquivos ({1}) e o atalho serão apagados.",
         "uninstall_done": "Port removido, arquivos apagados: {0}",
+        "uninstall_progress_title": "Removendo: {0}",
+        "uninstall_stage_preparing": "Preparando lista de arquivos...",
+        "uninstall_stage_files": "Apagando arquivos: {0} / {1}",
+        "uninstall_stage_dirs": "Removendo pastas vazias: {0} / {1}",
+        "uninstall_stage_forwarders": "Removendo atalhos...",
+        "uninstall_busy": "Outro port já está sendo removido",
         "not_installed": "O port não está instalado",
         "installed_btn": "Port instalado",
         "variant_ru": "Versão russa (RUS)",
@@ -1599,5 +1613,19 @@
         "badge_portable": "Portable",
         "stats_hint": "Catálogo: {} jogos",
         "stats_hint_update": "[-] Atualizar"
+    },
+    "keyboard": {
+        "space": "Espaço",
+        "clear": "Limpar",
+        "ok": "Concluir",
+        "cancel": "Cancelar",
+        "hint_type": "Digitar",
+        "hint_delete": "Apagar",
+        "hint_space": "Espaço",
+        "hint_shift": "Shift",
+        "hint_layout": "Idioma",
+        "hint_done": "Concluir",
+        "hint_cancel": "Cancelar",
+        "placeholder": "Digite o texto..."
     }
 }
