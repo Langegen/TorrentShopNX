@@ -34,6 +34,7 @@
 #include <engine/engine.h>
 
 #ifdef __SWITCH__
+#include <switch.h>
 extern std::recursive_mutex g_switch_service_mutex;
 #endif
 
@@ -517,6 +518,7 @@ static void fileCopyWorker(datasource::IDataSource* source,
                            const std::string& retro_console_id,
                            bool is_pc,
                            bool no_install,
+                           const std::optional<hbp::Candidate>& hbp_update,
                            const std::shared_ptr<std::atomic<bool>>& cancel,
                            const std::shared_ptr<std::atomic<bool>>& pause,
                            const std::shared_ptr<FileDownloadState>& st) {
@@ -591,6 +593,47 @@ static void fileCopyWorker(datasource::IDataSource* source,
         for (int i = 0; i < n; ++i) {
             target_indices.push_back(files[i].index);
         }
+    }
+
+    std::string hbp_token;
+    if (hbp_update) {
+        if (!no_install || is_homebrew || is_pc || !retro_console_id.empty() ||
+            target_indices.size() != 1 || target_indices.front() < 0 || target_indices.front() >= n) {
+            st->error = "invalid hacBrewPackLZ handoff mode";
+            st->failed = true;
+            return;
+        }
+        const auto& selected = files[target_indices.front()];
+        const auto actual = selected.size > 0
+            ? hbp::candidate(title_id, selected.path, static_cast<uint64_t>(selected.size))
+            : std::nullopt;
+        if (selected.index != target_indices.front() || !actual || !(*actual == *hbp_update)) {
+            st->error = "download metadata no longer matches the selected update";
+            st->failed = true;
+            return;
+        }
+#ifdef __SWITCH__
+        uint8_t bytes[16];
+        randomGet(bytes, sizeof(bytes));
+        constexpr char hex[] = "0123456789abcdef";
+        for (auto byte : bytes) {
+            hbp_token += hex[byte >> 4];
+            hbp_token += hex[byte & 15];
+        }
+        std::error_code ec;
+        const std::filesystem::path root(hbp::inbox);
+        std::filesystem::create_directories(root, ec);
+        release_base = root / hbp_token;
+        if (ec || !std::filesystem::create_directory(release_base, ec) || ec) {
+            st->error = "cannot reserve an empty hacBrewPackLZ inbox directory";
+            st->failed = true;
+            return;
+        }
+#else
+        st->error = "hacBrewPackLZ handoff is available only on Switch";
+        st->failed = true;
+        return;
+#endif
     }
 
     catalog::retro::LayoutPlan retro_plan;
@@ -1114,7 +1157,7 @@ static void fileCopyWorker(datasource::IDataSource* source,
                 }
             }
         } else {
-            file_dest = plainFileDest(dest_rel);
+            file_dest = hbp_update ? (release_base / (hbp_update->payload + ".part")).string() : plainFileDest(dest_rel);
         }
         if (first_dest.empty()) first_dest = file_dest;
 
@@ -1251,6 +1294,32 @@ static void fileCopyWorker(datasource::IDataSource* source,
             source->notifyStreamingComplete(false);
             break;
         }
+    }
+
+    if (hbp_update) {
+        std::error_code ec;
+        const auto partial = release_base / (hbp_update->payload + ".part");
+        const auto payload = release_base / hbp_update->payload;
+        const auto stop = [&] { return cancel->load() || g_appExiting.load(); };
+        if (all_ok && !stop() && !first_dest.empty()) {
+            std::filesystem::rename(partial, payload, ec);
+            if (!ec && hbp::publish(release_base, *hbp_update, stop)) {
+                st->dest = payload.string();
+                st->hbp_ready_token = hbp_token;
+                st->written.store(total_size);
+                st->done = true;
+                return;
+            }
+        }
+        if (st->error.empty()) st->error = stop() ? "download cancelled" : "could not publish hacBrewPackLZ handoff";
+        st->failed = true;
+        // Remove only this run's owned temporary artifacts. A ready job is
+        // never deleted here, and is independent of the transient downloads UI.
+        std::filesystem::remove(partial, ec);
+        std::filesystem::remove(payload, ec);
+        std::filesystem::remove(release_base / "request.txt.part", ec);
+        std::filesystem::remove(release_base, ec);
+        return;
     }
 
     if (all_ok && !cancel->load()) {
@@ -3183,13 +3252,14 @@ void DownloadManager::handleFileDownload(size_t index,
         const std::string retro_cid = item.retro_console_id;
         const bool is_pc = item.is_pc;
         const bool no_inst = item.no_install;
+        const auto hbp_update = item.hbp_update;
         const std::string title_id = item.title_id;
         const std::string cover_url = item.cover_url;
         const std::string topic_id = item.topic_id;
 
         item.file_dl_worker = std::make_shared<std::future<void>>(
-            std::async(std::launch::async, [source, hash, magnet, title, title_id, cover_url, topic_id, idx, sel_files, is_hb, retro_cid, is_pc, no_inst, cancel, pause, st]() {
-                fileCopyWorker(source, hash, magnet, title, title_id, cover_url, topic_id, idx, sel_files, is_hb, retro_cid, is_pc, no_inst, cancel, pause, st);
+            std::async(std::launch::async, [source, hash, magnet, title, title_id, cover_url, topic_id, idx, sel_files, is_hb, retro_cid, is_pc, no_inst, hbp_update, cancel, pause, st]() {
+                fileCopyWorker(source, hash, magnet, title, title_id, cover_url, topic_id, idx, sel_files, is_hb, retro_cid, is_pc, no_inst, hbp_update, cancel, pause, st);
             }));
         item.file_dl_dispatched = true;
         util::logLine("download: file download started hash=" + hash +
@@ -3270,6 +3340,7 @@ void DownloadManager::handleFileDownload(size_t index,
         if (!item.file_dl_state->dest.empty()) item.file_dl_dest = item.file_dl_state->dest;
         std::lock_guard<std::mutex> lk(item.file_dl_state->msg_mutex);
         item.retro_result_key = item.file_dl_state->result_key;
+        item.hbp_ready_token = item.file_dl_state->hbp_ready_token;
     }
     releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
     checkAndNotifyReleaseComplete(queue_, item);
@@ -3504,6 +3575,7 @@ bool DownloadManager::startDownload(size_t index) {
     if (item.file_dl_cancel) item.file_dl_cancel->store(false);
     item.file_dl_state.reset();
     item.file_dl_dest.clear();
+    item.hbp_ready_token.clear();
 
     if (local_mode_only) {
         item.torrent_hash = local_hash;
@@ -4580,6 +4652,7 @@ bool DownloadManager::cancelDownload(size_t index) {
     item.file_dl_dispatched = false;
     item.file_dl_state.reset();
     item.file_dl_dest.clear();
+    item.hbp_ready_token.clear();
     item.port_install_dispatched = false;
     item.port_install_state.reset();
 
@@ -4667,6 +4740,7 @@ void DownloadManager::resetItemForQueue(DownloadItem& item) {
     item.file_dl_dispatched = false;
     item.file_dl_state.reset();
     item.file_dl_dest.clear();
+    item.hbp_ready_token.clear();
     item.port_install_dispatched = false;
     item.port_install_state.reset();
     item.open_done.reset();

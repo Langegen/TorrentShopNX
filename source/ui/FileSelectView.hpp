@@ -47,6 +47,8 @@ private:
     Game game_;
     std::string retro_console_id_;
     bool noInstall_ = false;
+    size_t hbpSelection() const;
+    void queueHbpUpdate();
     bool isFolderHierarchyMode() const { return !retro_console_id_.empty() || isHomebrewGame(game_); }
     std::vector<torrent::TorrentFileInfo> files_;
     std::vector<bool> selected_;
@@ -105,6 +107,7 @@ private:
     BRLS_BIND(brls::Label,          spaceStatusText,     "spaceStatusText");
     BRLS_BIND(brls::Label,          secondarySpaceText,  "secondarySpaceText");
     BRLS_BIND(brls::Button,         btnDownload,         "btnDownload");
+    BRLS_BIND(brls::Button,         btnHbpUpdate,        "btnHbpUpdate");
     BRLS_BIND(brls::Button,         btnToggleAll,        "btnToggleAll");
 
     // Embedded NanoVG / Borealis widgets

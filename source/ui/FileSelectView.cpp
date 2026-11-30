@@ -857,6 +857,12 @@ void FileSelectView::onContentAvailable() {
             return true;
         });
     }
+    if (btnHbpUpdate) {
+        btnHbpUpdate->registerClickAction([this](brls::View*) {
+            queueHbpUpdate();
+            return true;
+        });
+    }
     if (btnToggleAll) {
         btnToggleAll->registerClickAction([this](brls::View*) {
             toggleAllSelection();
@@ -919,6 +925,7 @@ void FileSelectView::onContentAvailable() {
 
 void FileSelectView::setLeftState(LeftState state) {
     leftState_ = state;
+    if (btnHbpUpdate && state != LeftState::List) btnHbpUpdate->setVisibility(brls::Visibility::GONE);
 
     if (loadingStateBox) {
         loadingStateBox->setVisibility(state == LeftState::Loading ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
@@ -2395,6 +2402,11 @@ void FileSelectView::updateSummaryUi() {
         }
     }
 
+    if (btnHbpUpdate) {
+        btnHbpUpdate->setVisibility(hbpSelection() < files_.size()
+            ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+    }
+
     bool anySelected = (selCount > 0);
     if (btnToggleAll) {
         btnToggleAll->setText(anySelected ? "app/fileselect/deselect_all"_i18n : "app/fileselect/select_all"_i18n);
@@ -2404,6 +2416,57 @@ void FileSelectView::updateSummaryUi() {
         cv->updateActionHint(brls::ControllerButton::BUTTON_X,
                              anySelected ? "app/fileselect/deselect_all"_i18n : "app/fileselect/select_all"_i18n);
     }
+}
+
+size_t FileSelectView::hbpSelection() const {
+#ifdef __SWITCH__
+    if (isFolderHierarchyMode() || isPcGame(game_) || leftState_ != LeftState::List) return files_.size();
+    size_t selected = files_.size();
+    for (size_t i = 0; i < files_.size() && i < selected_.size(); ++i) {
+        if (!selected_[i]) continue;
+        if (selected < files_.size()) return files_.size();
+        selected = i;
+    }
+    if (selected < files_.size()) {
+        const auto& file = files_[selected];
+        if (file.index >= 0 && file.size > 0 &&
+            download::hbp::candidate(game_.title_id, file.name, static_cast<uint64_t>(file.size)))
+            return selected;
+    }
+#endif
+    return files_.size();
+}
+
+void FileSelectView::queueHbpUpdate() {
+    const auto i = hbpSelection();
+    if (i == files_.size()) {
+        brls::Application::notify("app/hbp_handoff/invalid_selection"_i18n);
+        return;
+    }
+    const auto& file = files_[i];
+    auto patch = download::hbp::candidate(game_.title_id, file.name, static_cast<uint64_t>(file.size));
+    if (!patch) return;
+    if (sdOk_ && sdFree_ >= 0 && patch->size > static_cast<uint64_t>(sdFree_)) {
+        brls::Application::notify("app/hbp_handoff/no_space"_i18n);
+        return;
+    }
+    if (patch->size > util::kFat32MaxFileSize && util::isSdCardFat32()) {
+        brls::Application::notify("app/downloads/error_fat32_limit"_i18n);
+        return;
+    }
+    Game requestGame = game_;
+    requestGame.title = cleanTitle(game_.title);
+    requestGame.topic_id += "_hbp_" + std::to_string(file.index);
+    const std::string group = requestGame.topic_id; // Independent completed row, never bundled with installs.
+    const auto comp = util::classifyDownloadComponent(file.name, game_.title);
+    ui::DownloadManager::instance().addDownload(requestGame, {file.index}, file.index, file.name,
+        "", group, requestGame.title, comp.label, comp.cleanName, comp.type, patch->size,
+        /*no_install=*/true, std::move(patch));
+    brls::sync([] {
+        brls::Application::popActivity(brls::TransitionAnimation::NONE, [] {
+            brls::Application::pushActivity(new ui::DownloadsView());
+        });
+    });
 }
 
 void FileSelectView::updateTotalSize() {

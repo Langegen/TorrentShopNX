@@ -1,4 +1,12 @@
 {
+    "hbp_handoff": {
+        "stage": "下載並交給壓縮工具",
+        "open": "開啟壓縮工具",
+        "invalid_selection": "請選擇一個遊戲 ID 相符且版本明確的更新套件。",
+        "no_request": "此交接已不在待處理佇列。",
+        "no_space": "SD 卡空間不足，無法儲存此補丁。",
+        "manual": "補丁已儲存到 {0}。請手動開啟壓縮工具檢查並確認。"
+    },
     "menu": {
         "catalog": "遊戲目錄",
         "remote_add": "遠端新增",
