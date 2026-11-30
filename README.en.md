@@ -8,6 +8,7 @@
 
 [![Download Latest Release](https://img.shields.io/badge/Download-Latest_Release-2ea44f?style=for-the-badge&logo=nintendo-switch&logoColor=white)](https://github.com/Langegen/TorrentShopNX/releases/latest)
 [![Switch to Russian](https://img.shields.io/badge/Language-Русский-0969da?style=for-the-badge&logo=googletranslate&logoColor=white)](README.md)
+[![简体中文](https://img.shields.io/badge/Language-Simplified_Chinese-de2910?style=for-the-badge&logo=googletranslate&logoColor=white)](README.zh-CN.md)
 
 [![GitHub Release](https://img.shields.io/github/v/release/Langegen/TorrentShopNX?color=blue&label=Release)](https://github.com/Langegen/TorrentShopNX/releases/latest)
 [![GitHub Downloads](https://img.shields.io/github/downloads/Langegen/TorrentShopNX/total?color=success&label=Downloads)](https://github.com/Langegen/TorrentShopNX/releases)
@@ -15,7 +16,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Nintendo%20Switch-e60012?logo=nintendoswitch&logoColor=white)](https://github.com/Langegen/TorrentShopNX)
 [![UI Engine](https://img.shields.io/badge/UI-Borealis-8a2be2)](https://github.com/natinusala/borealis)
 
-[🇷🇺 Русский](README.md) | **🇬🇧 English**
+[🇷🇺 Русский](README.md) | **🇬🇧 English** | [🇨🇳 简体中文](README.zh-CN.md)
 
 ---
 </div>
