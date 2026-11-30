@@ -1,4 +1,12 @@
 {
+    "hbp_handoff": {
+        "stage": "Prepara per hacBrewPackLZ",
+        "open": "Apri hacBrewPackLZ",
+        "invalid_selection": "Seleziona un aggiornamento con ID del gioco corrispondente e versione precisa.",
+        "no_request": "Questo trasferimento non è più in attesa.",
+        "no_space": "Spazio insufficiente sulla scheda SD per preparare questo aggiornamento.",
+        "manual": "Aggiornamento salvato in {0}. Apri hacBrewPackLZ manualmente per verificarlo."
+    },
     "menu": {
         "catalog": "Catalogo",
         "remote_add": "Aggiungi",

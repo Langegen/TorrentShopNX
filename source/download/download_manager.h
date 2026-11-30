@@ -19,6 +19,7 @@
 #include "../datasource/custom_engine_client.h"
 #include "../utils/switch_utils.h"
 #include "../utils/extraction_journal.h"
+#include "hbp_update_handoff.hpp"
 #include <set>
 
 namespace download {
@@ -47,6 +48,7 @@ struct FileDownloadState {
     std::string stage_label;
     std::string error;
     std::string dest;              // итоговый путь на диске
+    std::string hbp_ready_token;   // published only after a verified handoff is ready
     std::string result_key;        // ретро-игры: i18n-ключ итога ("готово в Tico", "установите в Vita3K")
     unsigned long long size = 0;   // размер исходного файла
 };
@@ -204,6 +206,8 @@ struct DownloadItem {
     bool is_homebrew = false;   // Homebrew/порт: скачивается как файл(ы) в downloads/ без установки
     bool is_pc = false;         // ПК игра: скачивается в sdmc:/pc_games/<раздача>/
     bool no_install = false;    // Режим «Скачать без установки»: сохранение NSPs/NSZs на SD-карту
+    std::optional<hbp::Candidate> hbp_update;
+    std::string hbp_ready_token;
     std::string retro_console_id;
     std::string retro_result_key;   // i18n key of the finished retro download
 

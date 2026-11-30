@@ -1,4 +1,12 @@
 {
+    "hbp_handoff": {
+        "stage": "Stage for hacBrewPackLZ",
+        "open": "Open hacBrewPackLZ",
+        "invalid_selection": "Select one update with a matching game ID and exact version.",
+        "no_request": "This handoff is no longer waiting.",
+        "no_space": "Not enough free space on the SD card to stage this update.",
+        "manual": "Patch staged at {0}. Open hacBrewPackLZ manually to review it."
+    },
     "menu": {
         "catalog": "Catalog",
         "remote_add": "Add",

@@ -1,4 +1,12 @@
 {
+    "hbp_handoff": {
+        "stage": "下载并交给压缩工具",
+        "open": "打开压缩工具",
+        "invalid_selection": "请选择一个游戏 ID 匹配且版本明确的更新包。",
+        "no_request": "该任务已不在待处理队列。",
+        "no_space": "SD 卡空间不足，无法保存此补丁。",
+        "manual": "补丁已保存至 {0}。请手动打开压缩工具查看并确认。"
+    },
     "menu": {
         "catalog": "游戏目录",
         "remote_add": "远程添加",
