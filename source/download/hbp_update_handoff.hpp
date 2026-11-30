@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../utils/hash_utils.h"
-#include <array>
 #include <charconv>
 #include <cstdint>
 #include <filesystem>
@@ -9,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace download::hbp {
 inline constexpr const char* inbox = "sdmc:/switch/hbp-update-inbox";
@@ -102,7 +102,7 @@ inline bool publish(const std::filesystem::path& job, const Candidate& patch, Ca
     if (!in) return false;
     util::Sha256 digest;
     uint64_t read = 0;
-    std::array<char, 64 * 1024> buffer;
+    std::vector<char> buffer(64 * 1024); // Switch workers have a small stack.
     while (!cancelled() && in) {
         in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         const auto count = in.gcount();
