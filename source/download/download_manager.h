@@ -103,6 +103,8 @@ struct DownloadItem {
     // Skipping a release or moving it up changes only this, never the item's
     // index in the queue (the UI and the progress thread keep indices).
     int64_t queue_seq = 0;
+    bool restored_from_persistence = false;
+    bool resume_requested = false;
     // The release was moved to the end of the queue because it was too slow.
     // A release is moved this way only once.
     bool slow_skipped = false;
@@ -137,6 +139,16 @@ struct DownloadItem {
     bool sdk_mismatch = false;
     util::SdkVersion game_sdk;
     util::SdkVersion console_sdk;
+    bool game_staged = false;
+    bool game_stage_dispatched = false;
+    int game_stage_file_index = -1;
+    std::string game_stage_file_name;
+    std::string game_stage_path;
+    std::shared_ptr<FileDownloadState> game_stage_state;
+    std::shared_ptr<std::future<void>> game_stage_worker;
+    std::shared_ptr<datasource::IDataSource> game_stage_source;
+    std::shared_ptr<datasource::IDataSource> game_install_source;
+    std::chrono::steady_clock::time_point game_metadata_wait_started{};
 
     // Асинхронный зонд списка файлов (локальный движок). probeFiles() получает
     // метаданные (анонс + DHT, до десятков секунд), поэтому идёт в своём
@@ -204,6 +216,7 @@ struct DownloadItem {
     bool is_homebrew = false;   // Homebrew/порт: скачивается как файл(ы) в downloads/ без установки
     bool is_pc = false;         // ПК игра: скачивается в sdmc:/pc_games/<раздача>/
     bool no_install = false;    // Режим «Скачать без установки»: сохранение NSPs/NSZs на SD-карту
+    bool resume_enabled = true; // Save a complete package before install so the download can resume after exit
     std::string retro_console_id;
     std::string retro_result_key;   // i18n key of the finished retro download
 
@@ -251,7 +264,7 @@ public:
     void startNextDownload();
     void trackProgress();
     void shutdown();
-    bool cancelDownload(size_t index);
+    bool cancelDownload(size_t index, bool preserve_game_stage = false);
     bool retryDownload(size_t index);
     bool deleteFromQueue(size_t index);
     bool pauseDownload(size_t index);
@@ -299,6 +312,7 @@ private:
     void trackProgressLocked(bool list_refreshed);
     // Starts the background probeFiles() for a local-engine item.
     void startLocalProbe(DownloadItem& item);
+    bool startGameStage(size_t index, int file_index, const std::string& file_name, uint64_t file_size);
 
     void ensureStreamConsumer(DownloadItem& item);
     void stopStreamConsumer(int torrent_id);
@@ -315,6 +329,7 @@ private:
     // Moves the release of `index` behind every waiting item. Active items of
     // the release are stopped. `slow`: done by the slow-release check.
     bool requeueRelease(size_t index, bool slow);
+    bool hasOtherActiveWork(size_t index = static_cast<size_t>(-1)) const;
     // Clears what a run left on the item so it can start again from the queue.
     void resetItemForQueue(DownloadItem& item);
     // Moves the active item's release to the end of the queue when the time

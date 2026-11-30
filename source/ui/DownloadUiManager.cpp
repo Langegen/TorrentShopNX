@@ -1,11 +1,14 @@
 #include "DownloadUiManager.hpp"
 #include <fstream>
 #include <algorithm>
+#include <filesystem>
+#include <cstdio>
 #include <borealis.hpp>
 #include <borealis/extern/nlohmann/json.hpp>
 #include "../utils/log.h"
 #include "../utils/perf_stats.h"
 #include "../utils/app_paths.h"
+#include "../utils/file_ops.h"
 #include "../utils/string_utils.h"
 #include "../config/config.h"
 
@@ -14,6 +17,50 @@
 #include "../net/http_client.h"
 
 namespace ui {
+
+namespace {
+
+using json = nlohmann::json;
+
+const char* downloadStateName(download::DownloadState state) {
+    switch (state) {
+        case download::DownloadState::Queued: return "queued";
+        case download::DownloadState::Downloading: return "downloading";
+        case download::DownloadState::StreamPreparing: return "stream_preparing";
+        case download::DownloadState::StreamInstalling: return "stream_installing";
+        case download::DownloadState::Installing: return "installing";
+        case download::DownloadState::Completed: return "completed";
+        case download::DownloadState::Cancelled: return "cancelled";
+        case download::DownloadState::Failed: return "failed";
+        case download::DownloadState::Paused: return "paused";
+    }
+    return "queued";
+}
+
+download::DownloadState parseDownloadState(const std::string& state) {
+    if (state == "paused") return download::DownloadState::Paused;
+    if (state == "completed") return download::DownloadState::Completed;
+    if (state == "cancelled") return download::DownloadState::Cancelled;
+    if (state == "failed") return download::DownloadState::Failed;
+    return download::DownloadState::Queued;
+}
+
+template <typename T>
+T jsonValue(const json& object, const char* key, T fallback) {
+    try {
+        if (object.contains(key)) return object.at(key).get<T>();
+    } catch (...) {}
+    return fallback;
+}
+
+bool isManagedStagePath(const std::string& path) {
+    if (path.empty()) return false;
+    const auto expected_parent =
+        (std::filesystem::path(TSNX_DATA_DIR) / "game_installs").lexically_normal();
+    return std::filesystem::path(path).lexically_normal().parent_path() == expected_parent;
+}
+
+} // namespace
 
 void DownloadManager::init() {
     auto& cfg = config::ConfigManager::instance();
@@ -28,6 +75,7 @@ void DownloadManager::init() {
     }
 
     impl_.setProgressCallback([this]() {
+        saveDownloads();
         triggerCallback();
     });
 
@@ -40,7 +88,9 @@ void DownloadManager::init() {
 }
 
 void DownloadManager::shutdown() {
+    saveDownloads();
     impl_.shutdown();
+    saveDownloads();
 }
 
 bool DownloadManager::hasActiveDownload(const std::string& topic_id, const std::string& magnet, int forced_file_index) const {
@@ -81,7 +131,7 @@ bool DownloadManager::hasActiveDownload(const std::string& topic_id, const std::
 
 void DownloadManager::addDownload(const Game& game, const std::vector<int>& selected_files, int forced_file_index, const std::string& forced_stream_name, const std::string& retro_console_id,
                                  const std::string& group_id, const std::string& group_title, const std::string& component_label, const std::string& component_name, int component_type,
-                                 unsigned long long initial_file_size, bool no_install) {
+                                 unsigned long long initial_file_size, bool no_install, bool resume_enabled) {
     if (hasActiveDownload(game.topic_id, game.magnet, forced_file_index)) {
         util::logLine("download_ui: game " + game.title + " (topic_id=" + game.topic_id + ") is already in download queue, ignoring duplicate");
         brls::Application::notify("app/downloads/already_in_queue"_i18n);
@@ -105,6 +155,7 @@ void DownloadManager::addDownload(const Game& game, const std::vector<int>& sele
         item.is_homebrew = isHomebrewGame(game);
         item.is_pc = is_pc;
         item.no_install = no_install;
+        item.resume_enabled = resume_enabled;
         item.retro_console_id = retro_console_id;
 
         item.download_total_bytes = initial_file_size;
@@ -311,13 +362,266 @@ bool DownloadManager::hasActiveDownloads() const {
 }
 
 void DownloadManager::saveDownloads() {
-    // No-op: downloads are only kept in-memory for the current session
+    std::lock_guard<std::recursive_mutex> queue_lock(impl_.queueMutex());
+    json root;
+    root["version"] = 1;
+    root["downloads"] = json::array();
+
+    std::vector<const download::DownloadItem*> ordered;
+    ordered.reserve(impl_.queue().size());
+    for (const auto& item : impl_.queue()) ordered.push_back(&item);
+    std::stable_sort(ordered.begin(), ordered.end(), [](const auto* a, const auto* b) {
+        return a->queue_seq < b->queue_seq;
+    });
+
+    for (const auto* item : ordered) {
+        unsigned long long saved_total = item->download_total_bytes;
+        unsigned long long saved_bytes = item->bytes_downloaded;
+        if (item->game_stage_state) {
+            const auto total = item->game_stage_state->total.load();
+            if (total > 0) saved_total = total;
+            saved_bytes = item->game_stage_state->written.load();
+        } else if (item->file_dl_state) {
+            const auto total = item->file_dl_state->total.load();
+            if (total > 0) saved_total = total;
+            saved_bytes = item->file_dl_state->written.load();
+        }
+        json saved = {
+            {"title", item->title},
+            {"magnet", item->magnet},
+            {"forced_file_index", item->forced_file_index},
+            {"forced_stream_name", item->forced_stream_name},
+            {"state", downloadStateName(item->state)},
+            {"queue_seq", item->queue_seq},
+            {"topic_id", item->topic_id},
+            {"title_id", item->title_id},
+            {"selected_files", item->selected_files},
+            {"cover_url", item->cover_url},
+            {"group_id", item->group_id},
+            {"group_title", item->group_title},
+            {"component_label", item->component_label},
+            {"component_name", item->component_name},
+            {"component_type", item->component_type},
+            {"download_total_bytes", saved_total},
+            {"bytes_downloaded", saved_bytes},
+            {"install_total", item->install_total},
+            {"is_homebrew", item->is_homebrew},
+            {"is_pc", item->is_pc},
+            {"no_install", item->no_install},
+            {"resume_enabled", item->resume_enabled},
+            {"retro_console_id", item->retro_console_id},
+            {"is_port_auto_install", item->is_port_auto_install},
+            {"port_include_optional", item->port_include_optional},
+            {"selected_variant_index", item->selected_variant_index},
+            {"game_stage_file_index", item->game_stage_file_index},
+            {"game_stage_file_name", item->game_stage_file_name},
+            {"game_stage_path", item->game_stage_path},
+            {"game_staged", item->game_staged},
+            {"error_message", item->error_message}
+        };
+        root["downloads"].push_back(std::move(saved));
+    }
+
+    const std::string snapshot = root.dump(2);
+    std::lock_guard<std::mutex> persistence_lock(persistence_mutex_);
+    if (snapshot == last_saved_downloads_) return;
+
+    const std::string path = std::string(TSNX_DATA_DIR) + "/downloads.json";
+    const std::string temp_path = path + ".tmp";
+    const std::string backup_path = path + ".bak";
+    if (!util::safeCreateDirectories(TSNX_DATA_DIR)) {
+        util::logLine("download_ui: cannot create download-state directory");
+        return;
+    }
+
+    {
+        std::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            util::logLine("download_ui: cannot write download-state temporary file");
+            return;
+        }
+        out.write(snapshot.data(), static_cast<std::streamsize>(snapshot.size()));
+        out.flush();
+        if (!out) {
+            util::logLine("download_ui: failed to flush download-state temporary file");
+            return;
+        }
+    }
+
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec) && !ec) {
+        std::filesystem::remove(backup_path, ec);
+        ec.clear();
+        std::filesystem::rename(path, backup_path, ec);
+        if (ec) {
+            util::logLine("download_ui: cannot rotate prior download-state file: " + ec.message());
+            return;
+        }
+    }
+
+    ec.clear();
+    std::filesystem::rename(temp_path, path, ec);
+    if (ec) {
+        std::error_code restore_ec;
+        if (std::filesystem::exists(backup_path, restore_ec) && !restore_ec) {
+            std::filesystem::rename(backup_path, path, restore_ec);
+        }
+        util::logLine("download_ui: cannot commit download-state file: " + ec.message());
+        return;
+    }
+
+    std::filesystem::remove(backup_path, ec);
+    last_saved_downloads_ = snapshot;
 }
 
 void DownloadManager::loadDownloads() {
-    // Clean up old downloads.json file if present (pre-reorg layout)
-    std::remove(TSNX_BASE_DIR "/downloads.json");
-    std::remove(TSNX_DATA_DIR "/downloads.json");
+    const std::string path = std::string(TSNX_DATA_DIR) + "/downloads.json";
+    const std::vector<std::string> candidates = {
+        path + ".tmp",
+        path,
+        path + ".bak",
+        std::string(TSNX_BASE_DIR) + "/downloads.json"
+    };
+
+    json root;
+    bool loaded = false;
+    for (const auto& candidate : candidates) {
+        std::ifstream in(candidate, std::ios::binary);
+        if (!in) continue;
+        try {
+            json parsed;
+            in >> parsed;
+            if (!parsed.is_object() || !parsed.contains("downloads") ||
+                !parsed["downloads"].is_array()) {
+                continue;
+            }
+            root = std::move(parsed);
+            loaded = true;
+            break;
+        } catch (const std::exception& e) {
+            util::logLine("download_ui: ignoring invalid state file " + candidate + ": " + e.what());
+        }
+    }
+    if (!loaded) return;
+
+    std::vector<json> saved_items;
+    for (const auto& saved : root["downloads"]) {
+        if (saved.is_object()) saved_items.push_back(saved);
+    }
+    std::stable_sort(saved_items.begin(), saved_items.end(), [](const json& a, const json& b) {
+        return jsonValue<int64_t>(a, "queue_seq", 0) < jsonValue<int64_t>(b, "queue_seq", 0);
+    });
+
+    size_t restored = 0;
+    {
+        std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
+        for (const auto& saved : saved_items) {
+            const std::string title = jsonValue<std::string>(saved, "title", "");
+            const std::string magnet = jsonValue<std::string>(saved, "magnet", "");
+            if (title.empty() || magnet.empty()) continue;
+
+            const bool is_port = jsonValue<bool>(saved, "is_port_auto_install", false);
+            const int forced_file_index = jsonValue<int>(saved, "forced_file_index", -1);
+            const std::string forced_stream_name =
+                jsonValue<std::string>(saved, "forced_stream_name", "");
+            const bool is_homebrew = jsonValue<bool>(saved, "is_homebrew", false);
+            const bool is_pc = jsonValue<bool>(saved, "is_pc", false);
+            const bool no_install = jsonValue<bool>(saved, "no_install", false);
+            const bool resume_enabled = jsonValue<bool>(saved, "resume_enabled", true);
+            const std::string retro_console_id =
+                jsonValue<std::string>(saved, "retro_console_id", "");
+            const int variant = jsonValue<int>(saved, "selected_variant_index", 0);
+            const bool with_optional = jsonValue<bool>(saved, "port_include_optional", false);
+
+            size_t index = is_port
+                ? impl_.addPortInstall(title, magnet, nullptr, variant, with_optional)
+                : impl_.addToQueue(title, magnet, forced_file_index, forced_stream_name,
+                                   is_homebrew, retro_console_id, is_pc, no_install);
+            auto& item = impl_.queueMutable()[index];
+            item.state = parseDownloadState(jsonValue<std::string>(saved, "state", "queued"));
+            if (item.state != download::DownloadState::Paused &&
+                item.state != download::DownloadState::Completed &&
+                item.state != download::DownloadState::Cancelled &&
+                item.state != download::DownloadState::Failed) {
+                item.state = download::DownloadState::Queued;
+            }
+            item.restored_from_persistence = true;
+            item.topic_id = jsonValue<std::string>(saved, "topic_id", "");
+            item.title_id = jsonValue<std::string>(saved, "title_id", "");
+            item.cover_url = jsonValue<std::string>(saved, "cover_url", "");
+            item.group_id = jsonValue<std::string>(saved, "group_id", "");
+            item.group_title = jsonValue<std::string>(saved, "group_title", "");
+            item.component_label = jsonValue<std::string>(saved, "component_label", "");
+            item.component_name = jsonValue<std::string>(saved, "component_name", "");
+            item.component_type = jsonValue<int>(saved, "component_type", 0);
+            item.download_total_bytes =
+                jsonValue<unsigned long long>(saved, "download_total_bytes", 0);
+            item.bytes_downloaded =
+                jsonValue<unsigned long long>(saved, "bytes_downloaded", 0);
+            if (item.download_total_bytes > 0) {
+                item.progress = std::clamp(
+                    static_cast<float>(static_cast<double>(item.bytes_downloaded) /
+                                       static_cast<double>(item.download_total_bytes)),
+                    0.0f, 1.0f);
+            }
+            item.install_total = jsonValue<unsigned long long>(saved, "install_total", 0);
+            item.error_message = jsonValue<std::string>(saved, "error_message", "");
+            item.is_port_auto_install = is_port;
+            item.port_include_optional = with_optional;
+            item.selected_variant_index = variant;
+            item.resume_enabled = resume_enabled;
+
+            try {
+                if (saved.contains("selected_files") && saved["selected_files"].is_array()) {
+                    item.selected_files = saved["selected_files"].get<std::vector<int>>();
+                }
+            } catch (...) {
+                item.selected_files.clear();
+            }
+
+            item.game_stage_file_index =
+                jsonValue<int>(saved, "game_stage_file_index", -1);
+            item.game_stage_file_name =
+                jsonValue<std::string>(saved, "game_stage_file_name", "");
+            item.preload_file_index = item.game_stage_file_index;
+            item.preload_stream_name = item.game_stage_file_name;
+            const std::string stage_path =
+                jsonValue<std::string>(saved, "game_stage_path", "");
+            if (isManagedStagePath(stage_path)) {
+                item.game_stage_path = stage_path;
+                item.bytes_downloaded = 0;
+                item.progress = 0.0f;
+                std::error_code stage_ec;
+                item.game_staged = std::filesystem::exists(stage_path, stage_ec) && !stage_ec &&
+                    std::filesystem::file_size(stage_path, stage_ec) == item.download_total_bytes &&
+                    !stage_ec;
+                if (item.game_staged) {
+                    item.bytes_downloaded = item.download_total_bytes;
+                    item.progress = 1.0f;
+                } else if (item.download_total_bytes > 0) {
+                    const std::string part_path = stage_path + ".part";
+                    stage_ec.clear();
+                    if (std::filesystem::exists(part_path, stage_ec) && !stage_ec) {
+                        uint64_t partial = std::filesystem::file_size(part_path, stage_ec);
+                        if (!stage_ec && partial <= item.download_total_bytes) {
+                            constexpr uint64_t kChunk = 2ULL * 1024 * 1024;
+                            partial = (partial / kChunk) * kChunk;
+                            item.bytes_downloaded = partial;
+                            item.progress = static_cast<float>(
+                                static_cast<double>(partial) /
+                                static_cast<double>(item.download_total_bytes));
+                        }
+                    }
+                }
+            }
+            ++restored;
+        }
+    }
+
+    if (restored > 0) {
+        util::logLine("download_ui: restored " + std::to_string(restored) + " download tasks");
+        impl_.startNextDownload();
+    }
 }
 
 } // namespace ui

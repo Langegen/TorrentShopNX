@@ -1,4 +1,6 @@
 #include "download_manager.h"
+#include "game_stage_utils.h"
+#include "queue_policy.h"
 
 #include <sys/stat.h>
 #include <cstdio>
@@ -116,12 +118,29 @@ namespace download {
 
 static std::string normalizeTorrentLink(std::string link);
 static std::string extractBtihHash(std::string magnet);
+static std::string itemTorrentHash(const DownloadItem& item);
 
 static bool isTransferActive(download::DownloadState state) {
     return state == download::DownloadState::Downloading ||
            state == download::DownloadState::StreamPreparing ||
            state == download::DownloadState::StreamInstalling ||
            state == download::DownloadState::Installing;
+}
+
+static void resumePausedItem(download::DownloadItem& item) {
+    if (item.cancel_flag) item.cancel_flag->store(false);
+    if (item.file_dl_cancel) item.file_dl_cancel->store(false);
+    if (item.file_dl_pause) item.file_dl_pause->store(false);
+    if (item.port_install_cancel) item.port_install_cancel->store(false);
+    if (item.port_install_pause) item.port_install_pause->store(false);
+    if (item.hybrid_installer) item.hybrid_installer->setPaused(false);
+    if (!item.torrent_hash.empty())
+        tsnx_engine_resume_torrent(nullptr, item.torrent_hash.c_str());
+    item.resume_requested = false;
+    item.start_time = std::chrono::steady_clock::now();
+    item.state = item.hybrid_installer && item.auto_hybrid_started
+        ? download::DownloadState::StreamInstalling
+        : download::DownloadState::Downloading;
 }
 
 // Корневая папка downloads/ (куда сохраняются не-игровые файлы и Homebrew).
@@ -364,6 +383,138 @@ static inline int fseek64(FILE* f, int64_t offset, int origin) {
 #else
     return fseeko(f, static_cast<off_t>(offset), origin);
 #endif
+}
+
+static std::filesystem::path gameStageDirectory() {
+    return std::filesystem::path(TSNX_DATA_DIR) / "game_installs";
+}
+
+static void gameStageWorker(datasource::IDataSource* source,
+                            const std::string& hash,
+                            int file_index,
+                            uint64_t expected_size,
+                            const std::string& part_path,
+                            const std::string& final_path,
+                            const std::shared_ptr<std::atomic<bool>>& cancel,
+                            const std::shared_ptr<std::atomic<bool>>& pause,
+                            const std::shared_ptr<download::FileDownloadState>& state) {
+    auto fail = [&](const std::string& message) {
+        state->failed.store(true);
+        state->error = message;
+        state->done.store(true);
+        util::logLine("download: game staging failed hash=" + hash +
+                      " file_index=" + std::to_string(file_index) +
+                      " error=" + message);
+    };
+
+    if (!source || hash.empty() || file_index < 0 || expected_size == 0) {
+        fail("invalid game staging request");
+        return;
+    }
+
+    source->setSchedulerEnabled(true);
+    source->setCancelFlag(cancel.get());
+    if (cancel->load()) {
+        source->notifyStreamingComplete(false);
+        fail("game download cancelled");
+        return;
+    }
+    if (!source->open(hash, file_index)) {
+        source->notifyStreamingComplete(false);
+        fail("failed to open game package stream");
+        return;
+    }
+
+    const uint64_t source_size = source->totalSize();
+    if (source_size > 0 && source_size != expected_size) {
+        source->notifyStreamingComplete(false);
+        fail("game package size changed");
+        return;
+    }
+
+    state->total.store(expected_size);
+    tsnx_ensure_parent_dirs(part_path.c_str());
+    util::prepareBigFile(part_path, expected_size);
+
+    static constexpr uint64_t kChunk = 2 * 1024 * 1024;
+    std::error_code ec;
+    uint64_t existing_size = std::filesystem::exists(part_path, ec)
+        ? std::filesystem::file_size(part_path, ec) : 0;
+    if (ec || existing_size > expected_size) {
+        std::filesystem::remove(part_path, ec);
+        existing_size = 0;
+    }
+    uint64_t offset = download::gameStageResumeOffset(existing_size, expected_size);
+
+    FILE* file = std::fopen(part_path.c_str(), offset > 0 ? "r+b" : "wb");
+    if (!file || fseek64(file, static_cast<int64_t>(offset), SEEK_SET) != 0) {
+        if (file) std::fclose(file);
+        source->notifyStreamingComplete(false);
+        fail("cannot open game staging file");
+        return;
+    }
+
+    state->written.store(offset);
+    {
+        std::lock_guard<std::mutex> lock(state->msg_mutex);
+        state->stage_label = brls::getStr("app/downloads/state_connecting_peers");
+    }
+
+    std::vector<unsigned char> buffer(static_cast<size_t>(kChunk));
+    bool ok = true;
+    while (offset < expected_size && !cancel->load() && !g_appExiting.load()) {
+        if (pause && pause->load()) {
+            std::fflush(file);
+            while (pause->load() && !cancel->load() && !g_appExiting.load()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            if (cancel->load() || g_appExiting.load()) break;
+        }
+
+        const size_t want = static_cast<size_t>(std::min<uint64_t>(kChunk, expected_size - offset));
+        const size_t got = source->read(offset, buffer.data(), want);
+        if (got == 0) {
+            if (cancel->load() || g_appExiting.load()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            continue;
+        }
+        if (std::fwrite(buffer.data(), 1, got, file) != got) {
+            ok = false;
+            state->error = "disk write failed while staging game";
+            break;
+        }
+        if (std::fflush(file) != 0) {
+            ok = false;
+            state->error = "disk flush failed while staging game";
+            break;
+        }
+        offset += got;
+        state->written.store(offset);
+    }
+
+    if (std::fclose(file) != 0 && ok) {
+        ok = false;
+        state->error = "disk write failed while staging game";
+    }
+    ok = ok && offset == expected_size && !cancel->load() && !g_appExiting.load();
+    source->notifyStreamingComplete(ok);
+
+    if (ok) {
+        std::filesystem::remove(final_path, ec);
+        ec.clear();
+        std::filesystem::rename(part_path, final_path, ec);
+        if (ec) {
+            fail("cannot finalize staged game package: " + ec.message());
+            return;
+        }
+        state->dest = final_path;
+        std::lock_guard<std::mutex> lock(state->msg_mutex);
+        state->stage_label.clear();
+    } else if (state->error.empty()) {
+        state->error = cancel->load() ? "game download cancelled" : "game download interrupted";
+    }
+    if (!ok) state->failed.store(true);
+    state->done.store(true);
 }
 
 // Проверяет, является ли относительный путь файла модом/русификатором Atmosphere (LayeredFS).
@@ -1168,6 +1319,8 @@ static void fileCopyWorker(datasource::IDataSource* source,
                 if (f) std::fclose(f);
                 f = nullptr;
                 offset = 0;
+                std::error_code remove_ec;
+                std::filesystem::remove(file_dest, remove_ec);
             }
         }
         if (!f) {
@@ -1237,8 +1390,10 @@ static void fileCopyWorker(datasource::IDataSource* source,
             if (cancel->load() || g_appExiting.load()) {
                 st->failed = true;
                 st->error = "download cancelled";
-                std::error_code e2;
-                std::filesystem::remove(file_dest, e2);
+                if (!g_appExiting.load()) {
+                    std::error_code e2;
+                    std::filesystem::remove(file_dest, e2);
+                }
             } else if (!file_ok) {
                 st->failed = true;
                 if (st->error.empty()) st->error = "disk write failed";
@@ -2376,6 +2531,8 @@ void DownloadManager::shutdown() {
         if (item.hybrid_installer) {
             item.hybrid_installer->cancel();
         }
+        if (item.game_install_source) item.game_install_source->close();
+        if (item.game_stage_source) item.game_stage_source->close();
     }
 
     has_open_pending_.store(false);
@@ -2403,9 +2560,12 @@ void DownloadManager::shutdown() {
         if (item.file_dl_worker) {
             item.file_dl_worker.reset();
         }
+        if (item.game_stage_worker) item.game_stage_worker.reset();
         if (item.port_install_worker) {
             item.port_install_worker.reset();
         }
+        item.game_install_source.reset();
+        item.game_stage_source.reset();
         item.file_dl_dispatched = false;
         item.file_dl_state.reset();
         item.port_install_dispatched = false;
@@ -3431,6 +3591,11 @@ bool DownloadManager::startDownload(size_t index) {
     if (index >= queue_.size()) return false;
     auto& item = queue_[index];
     if (item.state != DownloadState::Queued) return false;
+    if (hasOtherActiveWork(index)) {
+        util::logLine("download: start deferred while another transfer owns the download slot");
+        return false;
+    }
+    item.restored_from_persistence = false;
 
     if (item.stream_consumer_started && item.torrent_id >= 0) {
         stopStreamConsumer(item.torrent_id);
@@ -3535,6 +3700,27 @@ bool DownloadManager::startDownload(size_t index) {
 
 void DownloadManager::startNextDownload() {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+    if (hasOtherActiveWork()) return;
+    std::vector<size_t> resume_waiting;
+    for (size_t i = 0; i < queue_.size(); ++i) {
+        if (queue_[i].state == DownloadState::Paused && queue_[i].resume_requested)
+            resume_waiting.push_back(i);
+    }
+    if (!resume_waiting.empty()) {
+        std::stable_sort(resume_waiting.begin(), resume_waiting.end(),
+                         [this](size_t a, size_t b) {
+                             return queue_[a].queue_seq < queue_[b].queue_seq;
+                         });
+        for (size_t i : resume_waiting) {
+            if (hasOtherActiveWork(i)) continue;
+            auto& item = queue_[i];
+            resumePausedItem(item);
+            util::logLine("download: resumed queued task index=" +
+                          std::to_string(i) + " title=" + item.title);
+            return;
+        }
+    }
+
     std::vector<size_t> waiting;
     for (size_t i = 0; i < queue_.size(); ++i) {
         if (queue_[i].state == DownloadState::Queued) waiting.push_back(i);
@@ -3544,6 +3730,10 @@ void DownloadManager::startNextDownload() {
     });
     for (size_t i : waiting) {
         if (queue_[i].state != DownloadState::Queued) continue;
+        if (queue_[i].game_staged) {
+            if (startHybridInstall(i)) return;
+            continue;
+        }
         if (startDownload(i)) return;
     }
 }
@@ -3580,6 +3770,7 @@ void DownloadManager::trackProgress() {
 }
 
 void DownloadManager::trackProgressLocked(bool list_refreshed) {
+    reapRetiredWorkers();
     auto now = std::chrono::steady_clock::now();
     bool refreshed_torrent_list = false;
     const bool is_local_client = (isLocalBackend());
@@ -3620,6 +3811,45 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
         const bool downloading_active =
             (item.state == DownloadState::Downloading || item.state == DownloadState::StreamInstalling);
         float hybrid_speed_kbps = -1.0f;
+
+        if (item.game_stage_state && item.game_stage_dispatched) {
+            item.download_total_bytes = item.game_stage_state->total.load();
+            item.bytes_downloaded = item.game_stage_state->written.load();
+            if (item.download_total_bytes > 0) {
+                item.progress = std::clamp(
+                    static_cast<float>(static_cast<double>(item.bytes_downloaded) /
+                                       static_cast<double>(item.download_total_bytes)),
+                    0.0f, 1.0f);
+            }
+            std::lock_guard<std::mutex> stage_lock(item.game_stage_state->msg_mutex);
+            item.install_stage_label = item.game_stage_state->stage_label;
+        } else if (item.game_staged) {
+            item.bytes_downloaded = item.download_total_bytes;
+            item.progress = 1.0f;
+        }
+
+        if (item.game_stage_dispatched) {
+            for (const auto& t : list) {
+                const bool match = (!item.torrent_hash.empty() && !t.hash.empty() &&
+                                    equalsIgnoreCase(item.torrent_hash, t.hash)) ||
+                                   (item.torrent_id >= 0 && t.id == item.torrent_id);
+                if (!match) continue;
+                item.seeds = t.seeds;
+                item.peers = t.peers;
+                item.known_peers = t.known_peers;
+                item.dht = t.dht;
+                if (refreshed_torrent_list ||
+                    item.speed_sample_at.time_since_epoch().count() == 0) {
+                    item.download_speed_kbps = smoothDownloadSpeedKbps(
+                        item.download_speed_kbps, t.download_speed_kbps,
+                        item.speed_sample_at, now);
+                    item.speed_sample_at = now;
+                }
+                break;
+            }
+            if (item.state != DownloadState::Paused) startHybridInstall(i);
+            continue;
+        }
 
         if (!downloading_active && item.stream_consumer_started && item.torrent_id >= 0) {
             stopStreamConsumer(item.torrent_id);
@@ -3691,15 +3921,17 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
             float dl_p = item.hybrid_installer->downloadProgress();
             if (!(dl_p >= 0.0f)) dl_p = 0.0f;
             if (dl_p > 1.0f) dl_p = 1.0f;
-            item.progress = dl_p;
+            item.progress = item.game_staged ? 1.0f : dl_p;
             hybrid_speed_kbps = static_cast<float>(item.hybrid_installer->downloadSpeedKbps());
             if (!(hybrid_speed_kbps >= 0.0f)) hybrid_speed_kbps = 0.0f;
             item.install_written = item.hybrid_installer->bytesInstalled();
             item.install_total = item.hybrid_installer->totalBytes();
             uint64_t cur_dl_bytes = item.hybrid_installer->bytesDownloaded();
             uint64_t cur_dl_total = item.hybrid_installer->downloadTotalBytes();
-            if (cur_dl_bytes > item.bytes_downloaded) item.bytes_downloaded = cur_dl_bytes;
-            if (cur_dl_total > 0) item.download_total_bytes = cur_dl_total;
+            if (!item.game_staged) {
+                if (cur_dl_bytes > item.bytes_downloaded) item.bytes_downloaded = cur_dl_bytes;
+                if (cur_dl_total > 0) item.download_total_bytes = cur_dl_total;
+            }
 
             if (item.hybrid_installer->hasSdkMismatch()) {
                 item.sdk_mismatch = true;
@@ -3711,6 +3943,8 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
                 if (item.hybrid_installer->hasError()) {
                     item.state = DownloadState::Failed;
                     item.error_message = item.hybrid_installer->errorMessage();
+                    if (item.game_install_source) item.game_install_source->close();
+                    item.game_install_source.reset();
                     item.download_speed_kbps = 0.0f;
                     item.speed_sample_at = std::chrono::steady_clock::time_point{};
                     if (item.finish_time.time_since_epoch().count() == 0) {
@@ -3737,8 +3971,10 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
                         uint64_t dl_bytes = item.hybrid_installer->bytesDownloaded();
                         uint64_t dl_total = item.hybrid_installer->downloadTotalBytes();
                         uint64_t inst_total = item.hybrid_installer->totalBytes();
-                        if (dl_bytes > 0) item.bytes_downloaded = dl_bytes;
-                        if (dl_total > 0) item.download_total_bytes = dl_total;
+                        if (!item.game_staged) {
+                            if (dl_bytes > 0) item.bytes_downloaded = dl_bytes;
+                            if (dl_total > 0) item.download_total_bytes = dl_total;
+                        }
                         else if (item.download_total_bytes == 0 && inst_total > 0) item.download_total_bytes = inst_total;
                         if (item.bytes_downloaded == 0 && item.download_total_bytes > 0) item.bytes_downloaded = item.download_total_bytes;
                         if (item.install_total == 0) item.install_total = (inst_total > 0) ? inst_total : item.download_total_bytes;
@@ -3748,6 +3984,25 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
                     }
                     item.install_written = item.install_total;
                     copyDownloadedOtherFiles(item);
+                    if (item.game_staged) {
+                        const std::string staged_path = item.game_stage_path;
+                        std::error_code stage_ec;
+                        std::filesystem::remove(staged_path, stage_ec);
+                        if (stage_ec) {
+                            util::logLine("download: installed game but could not remove staged package: " +
+                                          stage_ec.message());
+                        } else {
+                            item.game_staged = false;
+                        }
+                        std::error_code part_ec;
+                        std::filesystem::remove(staged_path + ".part", part_ec);
+                        if (part_ec) {
+                            util::logLine("download: could not remove partial game stage: " +
+                                          part_ec.message());
+                        }
+                    }
+                    if (item.game_install_source) item.game_install_source->close();
+                    item.game_install_source.reset();
                     item.download_speed_kbps = 0.0f;
                     item.speed_sample_at = std::chrono::steady_clock::time_point{};
                     if (item.finish_time.time_since_epoch().count() == 0) {
@@ -3893,7 +4148,7 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
                 if (active_transfer) {
                     // If hybrid installer is active, its downloadProgress() is already the overall progress.
                     // Otherwise, use the engine's per-torrent completion.
-                    if (!item.hybrid_installer) {
+                    if (!item.hybrid_installer && !item.game_stage_dispatched) {
                         item.progress = t.percent_done;
                     }
 
@@ -4112,6 +4367,7 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
     bool has_active = false;
     bool has_queued = false;
     bool has_paused = false;
+    bool has_resume_requested = false;
     for (const auto& item : queue_) {
         if (isTransferActive(item.state)) {
             has_active = true;
@@ -4119,10 +4375,12 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
             has_queued = true;
         } else if (item.state == DownloadState::Paused) {
             has_paused = true;
+            has_resume_requested = has_resume_requested || item.resume_requested;
         }
     }
 
-    if (!has_active && !has_paused && has_queued) {
+    if (download::shouldStartNextDownload(
+            has_active, has_queued, has_paused, has_resume_requested)) {
         startNextDownload();
         has_active = hasActiveTransfers();
     }
@@ -4135,6 +4393,36 @@ bool DownloadManager::hasActiveTransfers() const {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
     for (const auto& item : queue_) {
         if (isTransferActive(item.state)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DownloadManager::hasOtherActiveWork(size_t index) const {
+    for (const auto& worker : retired_port_workers_) {
+        if (worker.future &&
+            worker.future->wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            return true;
+        }
+    }
+
+    const std::string candidate_hash = index < queue_.size()
+        ? itemTorrentHash(queue_[index]) : std::string();
+    for (size_t i = 0; i < queue_.size(); ++i) {
+        if (i == index) continue;
+        const auto& item = queue_[i];
+        if (isTransferActive(item.state)) return true;
+        if (item.state != DownloadState::Paused) continue;
+        if (index >= queue_.size()) continue;
+
+        if (item.game_stage_dispatched) {
+            const std::string paused_hash = itemTorrentHash(item);
+            if (candidate_hash.empty() || equalsIgnoreCase(candidate_hash, paused_hash))
+                return true;
+        } else if (item.file_dl_dispatched || item.port_install_dispatched ||
+                   item.stream_consumer_started || item.hybrid_installer ||
+                   item.open_future || item.start_future) {
             return true;
         }
     }
@@ -4172,6 +4460,180 @@ void DownloadManager::startLocalProbe(DownloadItem& item) {
     }
 }
 
+bool DownloadManager::startGameStage(size_t index,
+                                    int file_index,
+                                    const std::string& file_name,
+                                    uint64_t file_size) {
+    std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+    if (index >= queue_.size()) return false;
+    auto& item = queue_[index];
+    if (item.game_staged) return true;
+
+    if (item.game_stage_dispatched) {
+        if (!item.game_stage_worker ||
+            item.game_stage_worker->wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            return false;
+        }
+
+        try {
+            item.game_stage_worker->get();
+        } catch (const std::exception& e) {
+            item.error_message = std::string("game staging failed: ") + e.what();
+            item.state = DownloadState::Failed;
+            item.game_stage_dispatched = false;
+            if (item.game_stage_source) item.game_stage_source->close();
+            item.game_stage_source.reset();
+            return false;
+        } catch (...) {
+            item.error_message = "game staging failed";
+            item.state = DownloadState::Failed;
+            item.game_stage_dispatched = false;
+            if (item.game_stage_source) item.game_stage_source->close();
+            item.game_stage_source.reset();
+            return false;
+        }
+        item.game_stage_worker.reset();
+        item.game_stage_dispatched = false;
+        item.game_stage_source.reset();
+        if (!item.game_stage_state || item.game_stage_state->failed.load()) {
+            item.error_message = item.game_stage_state && !item.game_stage_state->error.empty()
+                ? item.game_stage_state->error : "game staging failed";
+            item.state = DownloadState::Failed;
+            return false;
+        }
+        item.game_staged = true;
+        item.game_stage_path = item.game_stage_state->dest;
+        item.bytes_downloaded = item.download_total_bytes;
+        item.progress = 1.0f;
+        item.state = DownloadState::Downloading;
+        util::logLine("download: game package staged: " + item.game_stage_path);
+        return true;
+    }
+
+    if (file_index < 0 || file_size == 0) {
+        item.state = DownloadState::Failed;
+        item.error_message = "game package size is unavailable";
+        return false;
+    }
+    if (item.torrent_hash.empty()) {
+        item.torrent_hash = extractBtihHash(normalizeTorrentLink(item.magnet));
+    }
+    if (item.torrent_hash.empty()) {
+        item.state = DownloadState::Failed;
+        item.error_message = "torrent hash is unavailable";
+        return false;
+    }
+
+    std::string safe_hash;
+    safe_hash.reserve(item.torrent_hash.size());
+    for (unsigned char c : item.torrent_hash) {
+        if (std::isalnum(c)) safe_hash.push_back(static_cast<char>(std::tolower(c)));
+    }
+    if (safe_hash.empty()) {
+        item.state = DownloadState::Failed;
+        item.error_message = "torrent hash is invalid";
+        return false;
+    }
+
+    const std::string extension = std::filesystem::path(file_name).extension().string();
+    const std::string base_name = safe_hash + "_" + std::to_string(file_index) + extension;
+    std::error_code ec;
+    const std::string stage_dir = gameStageDirectory().string();
+    if (!util::safeCreateDirectories(stage_dir) ||
+        !std::filesystem::is_directory(gameStageDirectory(), ec) || ec) {
+        item.state = DownloadState::Failed;
+        item.error_message = "cannot create game staging directory";
+        return false;
+    }
+
+    const std::string final_path = (gameStageDirectory() / base_name).string();
+    const std::string part_path = final_path + ".part";
+    item.game_stage_file_index = file_index;
+    item.game_stage_file_name = file_name;
+    item.game_stage_path = final_path;
+    item.download_total_bytes = file_size;
+    item.install_total = file_size;
+    if (std::filesystem::exists(final_path, ec) && !ec) {
+        const uint64_t existing = std::filesystem::file_size(final_path, ec);
+        if (!ec && existing == file_size) {
+            item.game_staged = true;
+            item.bytes_downloaded = file_size;
+            item.progress = 1.0f;
+            return true;
+        }
+        std::filesystem::remove(final_path, ec);
+    }
+
+    uint64_t partial_size = 0;
+    ec.clear();
+    if (std::filesystem::exists(part_path, ec) && !ec) {
+        partial_size = std::filesystem::file_size(part_path, ec);
+        if (ec || partial_size > file_size) partial_size = 0;
+    }
+    partial_size = download::gameStageResumeOffset(partial_size, file_size);
+    item.download_total_bytes = file_size;
+    item.install_total = file_size;
+    item.bytes_downloaded = partial_size;
+    item.progress = static_cast<float>(
+        static_cast<double>(partial_size) / static_cast<double>(file_size));
+    constexpr uint64_t kStageReserve = 64ULL * 1024 * 1024;
+    uint64_t required_space = file_size - partial_size;
+    const std::string install_location = config::ConfigManager::instance().getInstallLocation();
+    if (install_location == "sd") {
+        required_space += file_size + kStageReserve;
+    } else {
+        required_space += kStageReserve;
+    }
+    int64_t sd_free = 0;
+    if (!util::getStorageFreeSpace(1, sd_free) || sd_free < 0 ||
+        static_cast<uint64_t>(sd_free) < required_space) {
+        item.state = DownloadState::Failed;
+        item.error_message = "not enough SD space to stage the game package";
+        return false;
+    }
+
+    auto source = ds_manager_.createSource();
+    if (!source) {
+        item.state = DownloadState::Failed;
+        item.error_message = "Data source is unavailable";
+        return false;
+    }
+    if (!item.cancel_flag) item.cancel_flag = std::make_shared<std::atomic<bool>>(false);
+    if (!item.file_dl_pause) item.file_dl_pause = std::make_shared<std::atomic<bool>>(false);
+    item.cancel_flag->store(false);
+    item.file_dl_pause->store(false);
+    item.game_stage_state = std::make_shared<FileDownloadState>();
+    item.game_stage_state->total.store(file_size);
+    item.game_stage_state->written.store(partial_size);
+    item.game_stage_source = source;
+    item.game_stage_worker = std::make_shared<std::future<void>>();
+    source->setTorrentContext(item.torrent_hash, normalizeTorrentLink(item.magnet), "");
+    const auto cancel = item.cancel_flag;
+    const auto pause = item.file_dl_pause;
+    const auto state = item.game_stage_state;
+    try {
+        *item.game_stage_worker = std::async(std::launch::async,
+            [source, hash = item.torrent_hash, file_index, file_size, part_path, final_path,
+             cancel, pause, state]() {
+                gameStageWorker(source.get(), hash, file_index, file_size, part_path, final_path,
+                                cancel, pause, state);
+            });
+    } catch (const std::exception& e) {
+        source->close();
+        item.game_stage_source.reset();
+        item.game_stage_worker.reset();
+        item.game_stage_state.reset();
+        item.state = DownloadState::Failed;
+        item.error_message = std::string("could not start game download: ") + e.what();
+        return false;
+    }
+
+    item.game_stage_dispatched = true;
+    item.game_staged = false;
+    util::logLine("download: staging game package at " + final_path);
+    return false;
+}
+
 bool DownloadManager::startHybridInstall(size_t index) {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
     if (index >= queue_.size()) return false;
@@ -4181,7 +4643,10 @@ bool DownloadManager::startHybridInstall(size_t index) {
     }
 
     if (item.state == DownloadState::Queued) {
-        if (!startDownload(index)) {
+        item.restored_from_persistence = false;
+        if (item.game_staged) {
+            item.state = DownloadState::Downloading;
+        } else if (!startDownload(index)) {
             return false;
         }
     }
@@ -4193,6 +4658,18 @@ bool DownloadManager::startHybridInstall(size_t index) {
                       std::to_string(static_cast<int>(item.state)));
         return false;
     }
+    if (item.game_stage_dispatched) {
+        return startGameStage(index, item.game_stage_file_index,
+                              item.game_stage_file_name, item.download_total_bytes);
+    }
+
+    auto metadataTimedOut = [&]() {
+        const auto now = std::chrono::steady_clock::now();
+        if (item.game_metadata_wait_started.time_since_epoch().count() == 0) {
+            item.game_metadata_wait_started = now;
+        }
+        return now - item.game_metadata_wait_started >= std::chrono::minutes(2);
+    };
 
     if (item.hybrid_installer && !item.hybrid_installer->isFinished() &&
         item.state != DownloadState::StreamPreparing) {
@@ -4213,8 +4690,10 @@ bool DownloadManager::startHybridInstall(size_t index) {
                                      torrent_ != nullptr &&
                                      torrent_->isServerReachable());
 
-    int install_file_index = item.preload_file_index;
-    std::string install_stream_name = item.preload_stream_name;
+    int install_file_index = item.game_staged
+        ? item.game_stage_file_index : item.preload_file_index;
+    std::string install_stream_name = item.game_staged
+        ? item.game_stage_file_name : item.preload_stream_name;
     if (install_file_index < 0) {
         if (item.forced_file_index >= 0) {
             install_file_index = item.forced_file_index;
@@ -4223,10 +4702,16 @@ bool DownloadManager::startHybridInstall(size_t index) {
             if (has_remote_torrent) {
                 std::vector<torrent::TorrentFileInfo> files;
                 if (!torrent_->getTorrentFiles(item.torrent_id, files) || files.empty()) {
+                    if (metadataTimedOut()) {
+                        item.state = DownloadState::Failed;
+                        item.error_message = "timed out while resolving game package metadata";
+                    }
                     return false;
                 }
+                item.game_metadata_wait_started = {};
                 if (!chooseInstallFile(files, install_file_index, install_stream_name)) {
-                    util::logLine("download: no installable NSP/NSZ/XCI file found in torrent");
+                    item.state = DownloadState::Failed;
+                    item.error_message = "no installable NSP/NSZ/XCI file found in torrent";
                     return false;
                 }
             } else if (isLocalBackend()) {
@@ -4250,9 +4735,15 @@ bool DownloadManager::startHybridInstall(size_t index) {
                 if (!job->ok || job->files.empty()) {
                     util::logLine("download: local probeFiles failed in hybrid start: " + job->error);
                     has_open_pending_.store(false);
+                    if (metadataTimedOut()) {
+                        item.state = DownloadState::Failed;
+                        item.error_message = "timed out while resolving game package metadata";
+                        return false;
+                    }
                     item.probe_retry_at = std::chrono::steady_clock::now() + std::chrono::seconds(5);
                     return false;
                 }
+                item.game_metadata_wait_started = {};
                 std::vector<datasource::CustomEngineFileInfo> local_files = std::move(job->files);
                 std::vector<torrent::TorrentFileInfo> files;
                 files.reserve(local_files.size());
@@ -4265,7 +4756,8 @@ bool DownloadManager::startHybridInstall(size_t index) {
                     files.push_back(std::move(tf));
                 }
                 if (!chooseInstallFile(files, install_file_index, install_stream_name)) {
-                    util::logLine("download: no installable NSP/NSZ/XCI file found in local torrent");
+                    item.state = DownloadState::Failed;
+                    item.error_message = "no installable NSP/NSZ/XCI file found in local torrent";
                     return false;
                 }
             } else {
@@ -4282,7 +4774,82 @@ bool DownloadManager::startHybridInstall(size_t index) {
         item.preload_stream_name = install_stream_name;
     }
 
-    if (!item.preload_started) {
+    uint64_t install_file_size = 0;
+    if (!item.game_staged) {
+        std::vector<torrent::TorrentFileInfo> files;
+        bool got_files = isLocalBackend()
+            ? customEngineGetFiles(item.torrent_hash, files)
+            : (torrent_ && item.torrent_id >= 0 && torrent_->getTorrentFiles(item.torrent_id, files));
+        if (got_files) item.game_metadata_wait_started = {};
+
+        if (!got_files && !isLocalBackend() && !metadataTimedOut()) return false;
+
+        if (!got_files && isLocalBackend()) {
+            if (!item.probe_job) {
+                if (item.probe_retry_at.time_since_epoch().count() != 0 &&
+                    std::chrono::steady_clock::now() < item.probe_retry_at) {
+                    return false;
+                }
+                startLocalProbe(item);
+                return false;
+            }
+            if (!item.probe_job->done.load(std::memory_order_acquire)) return false;
+            auto job = std::move(item.probe_job);
+            item.probe_job.reset();
+            if (!job->ok) {
+                if (!metadataTimedOut()) return false;
+                if (item.install_total > 0) {
+                    install_file_size = item.install_total;
+                    got_files = false;
+                } else {
+                    item.state = DownloadState::Failed;
+                    item.error_message = "timed out while resolving game package metadata";
+                    return false;
+                }
+                util::logLine("download: using selected package size after metadata probe timeout");
+            } else {
+                item.game_metadata_wait_started = {};
+            }
+            if (job->ok) {
+                files.reserve(job->files.size());
+                for (const auto& local_file : job->files) {
+                    torrent::TorrentFileInfo file;
+                    file.index = local_file.index;
+                    file.name = local_file.path;
+                    file.size = local_file.size;
+                    file.wanted = true;
+                    files.push_back(std::move(file));
+                }
+                got_files = !files.empty();
+            }
+        }
+
+        if (!got_files) {
+            if (item.install_total > 0) {
+                install_file_size = item.install_total;
+            } else {
+                item.state = DownloadState::Failed;
+                item.error_message = "game package size could not be determined";
+                return false;
+            }
+        } else {
+            auto file = std::find_if(files.begin(), files.end(), [install_file_index](const auto& f) {
+                return f.index == install_file_index;
+            });
+            if (file != files.end()) install_file_size = file->size;
+        }
+        if (install_file_size == 0) install_file_size = item.install_total;
+        if (install_file_size == 0) {
+            item.state = DownloadState::Failed;
+            item.error_message = "game package size is unavailable";
+            return false;
+        }
+        item.download_total_bytes = install_file_size;
+        item.install_total = install_file_size;
+    }
+
+    if (!item.resume_enabled && !item.game_staged &&
+        !item.game_stage_dispatched && !item.preload_started) {
         if (has_remote_torrent) {
             if (torrent_->preloadTorrentFile(item.torrent_id, install_file_index, install_stream_name)) {
                 item.preload_started = true;
@@ -4298,12 +4865,28 @@ bool DownloadManager::startHybridInstall(size_t index) {
         }
     }
 
-    if (item.stream_consumer_started && item.torrent_id >= 0) {
+    if (!item.game_staged && item.stream_consumer_started && item.torrent_id >= 0) {
         stopStreamConsumer(item.torrent_id);
         item.stream_consumer_started = false;
     }
 
-    auto* source = ds_manager_.getSource();
+    if (item.resume_enabled && !item.game_staged) {
+        const bool staged = startGameStage(index, install_file_index, install_stream_name, install_file_size);
+        if (!staged || !item.game_staged) return item.state != DownloadState::Failed;
+    }
+
+    if (!item.game_install_source) {
+        if (item.resume_enabled) {
+            item.game_install_source = std::make_shared<datasource::FileDataSource>(item.game_stage_path);
+        } else {
+            item.game_install_source = ds_manager_.createSource();
+            if (item.game_install_source) {
+                item.game_install_source->setTorrentContext(
+                    item.torrent_hash, normalizeTorrentLink(item.magnet), "");
+            }
+        }
+    }
+    auto* source = item.game_install_source.get();
     if (!source) {
         util::logLine("download: data source is unavailable");
         return false;
@@ -4317,7 +4900,9 @@ bool DownloadManager::startHybridInstall(size_t index) {
         source->setTorrentContext(item.torrent_hash, normalizeTorrentLink(item.magnet), "");
 
         item.state = DownloadState::StreamPreparing;
-        util::logLine("download: starting async open for hybrid hash=" + item.torrent_hash +
+        util::logLine(std::string("download: starting async ") +
+                      (item.resume_enabled ? "staged" : "streaming") +
+                      " install open hash=" + item.torrent_hash +
                       " index=" + std::to_string(install_file_index));
         has_open_pending_.store(true);
         
@@ -4440,6 +5025,19 @@ bool DownloadManager::startHybridInstall(size_t index) {
         } else if (loc == "sd") {
             config.storage_target = installer::StorageTarget::SdCard;
             config.storage = NcmStorageId_SdCard;
+            if (item.game_staged) {
+                s64 sd_free = 0;
+                const uint64_t needed = source->totalSize();
+                const uint64_t required = needed + 64ULL * 1024 * 1024;
+                if (util::getStorageFreeSpace(1, sd_free) &&
+                    (sd_free < 0 || static_cast<uint64_t>(sd_free) < required)) {
+                    item.error_message = "not enough SD space for staged package and installation";
+                    source->close();
+                    item.game_install_source.reset();
+                    item.state = DownloadState::Failed;
+                    return false;
+                }
+            }
         } else if (loc == "nand") {
             config.storage_target = installer::StorageTarget::Nand;
             config.storage = NcmStorageId_BuiltInUser;
@@ -4470,9 +5068,12 @@ bool DownloadManager::startHybridInstall(size_t index) {
                         config.storage = NcmStorageId_BuiltInUser;
                         picked = true;
                     } else if (hasBaseOn(NcmStorageId_SdCard) && static_cast<s64>(needed) <= sdFree) {
-                        config.storage_target = installer::StorageTarget::SdCard;
-                        config.storage = NcmStorageId_SdCard;
-                        picked = true;
+                        const uint64_t staged_need = needed + 64ULL * 1024 * 1024;
+                        if (!item.game_staged || static_cast<uint64_t>(sdFree) >= staged_need) {
+                            config.storage_target = installer::StorageTarget::SdCard;
+                            config.storage = NcmStorageId_SdCard;
+                            picked = true;
+                        }
                     }
                     ncmExit();
                 }
@@ -4481,6 +5082,19 @@ bool DownloadManager::startHybridInstall(size_t index) {
                 if (static_cast<s64>(needed) <= sdFree) {
                     config.storage_target = installer::StorageTarget::SdCard;
                     config.storage = NcmStorageId_SdCard;
+                    const uint64_t staged_need = needed + 64ULL * 1024 * 1024;
+                    if (item.game_staged && static_cast<uint64_t>(sdFree) < staged_need) {
+                        if (static_cast<s64>(needed) <= nandFree) {
+                            config.storage_target = installer::StorageTarget::Nand;
+                            config.storage = NcmStorageId_BuiltInUser;
+                        } else {
+                            item.error_message = "not enough SD space for staged package and installation";
+                            item.game_install_source->close();
+                            item.game_install_source.reset();
+                            item.state = DownloadState::Failed;
+                            return false;
+                        }
+                    }
                 } else if (static_cast<s64>(needed) <= nandFree) {
                     config.storage_target = installer::StorageTarget::Nand;
                     config.storage = NcmStorageId_BuiltInUser;
@@ -4509,7 +5123,7 @@ bool DownloadManager::startHybridInstall(size_t index) {
     return true;
 }
 
-bool DownloadManager::cancelDownload(size_t index) {
+bool DownloadManager::cancelDownload(size_t index, bool preserve_game_stage) {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
     if (index >= queue_.size()) return false;
     auto& item = queue_[index];
@@ -4544,17 +5158,19 @@ bool DownloadManager::cancelDownload(size_t index) {
         item.hybrid_installer->cancel();
         item.hybrid_installer.reset();
     }
+    if (item.game_install_source) item.game_install_source->close();
 
     // Close the local engine's stream BEFORE joining the futures ONLY if this item
     // was actively downloading/installing. Cancelling a queued or paused item must
     // NOT close the active data source of another running download!
-    if (isLocalBackend() && is_active_item) {
+    if (isLocalBackend() && is_active_item && !item.game_stage_dispatched) {
         if (auto* source = ds_manager_.getSource()) {
             source->close();
             util::logLine("download: closed local data source after cancel hash=" +
                           item.torrent_hash);
         }
     }
+    if (item.game_stage_source && is_active_item) item.game_stage_source->close();
 
     if (item.open_future) {
         item.open_future.reset();
@@ -4576,10 +5192,27 @@ bool DownloadManager::cancelDownload(size_t index) {
     if (item.file_dl_worker) {
         item.file_dl_worker.reset();
     }
+    if (item.game_stage_worker) {
+        item.game_stage_worker.reset();
+    }
     retirePortWorker(item);   // never wait for the port worker under queue_mutex_
     item.file_dl_dispatched = false;
     item.file_dl_state.reset();
     item.file_dl_dest.clear();
+    if (!preserve_game_stage && !item.game_stage_path.empty()) {
+        download::removeGameStageFiles(item.game_stage_path);
+    }
+    item.game_install_source.reset();
+    item.game_stage_source.reset();
+    item.game_stage_state.reset();
+    item.game_stage_worker.reset();
+    item.game_stage_dispatched = false;
+    item.game_staged = false;
+    if (!preserve_game_stage) {
+        item.game_stage_file_index = -1;
+        item.game_stage_file_name.clear();
+        item.game_stage_path.clear();
+    }
     item.port_install_dispatched = false;
     item.port_install_state.reset();
 
@@ -4597,6 +5230,7 @@ bool DownloadManager::cancelDownload(size_t index) {
         releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
     }
     item.state = DownloadState::Cancelled;
+    item.resume_requested = false;
     item.download_speed_kbps = 0.0f;
     item.speed_sample_at = std::chrono::steady_clock::time_point{};
     if (item.finish_time.time_since_epoch().count() == 0) {
@@ -4623,8 +5257,12 @@ bool DownloadManager::retryDownload(size_t index) {
 
     util::logLine("download: retry triggered for index=" + std::to_string(index) + " (" + item.title + ")");
 
-    if (!hasActiveTransfers()) {
-        startDownload(index);
+    if (!hasOtherActiveWork(index)) {
+        if (item.game_staged) {
+            startHybridInstall(index);
+        } else {
+            startDownload(index);
+        }
     }
     return true;
 }
@@ -4647,6 +5285,13 @@ void DownloadManager::resetItemForQueue(DownloadItem& item) {
         item.hybrid_installer->cancel();
         item.hybrid_installer.reset();
     }
+    if (item.game_install_source) item.game_install_source->close();
+    item.game_install_source.reset();
+    if (item.game_stage_source) item.game_stage_source->close();
+    item.game_stage_source.reset();
+    if (item.game_stage_worker) item.game_stage_worker.reset();
+    item.game_stage_dispatched = false;
+    item.game_stage_state.reset();
     if (item.open_future) {
         item.open_future.reset();
     }
@@ -4673,11 +5318,30 @@ void DownloadManager::resetItemForQueue(DownloadItem& item) {
     item.open_success.reset();
 
     item.error_message.clear();
+    item.resume_requested = false;
     item.progress = 0.0f;
     item.install_progress = 0.0f;
     item.download_speed_kbps = 0.0f;
     item.speed_sample_at = std::chrono::steady_clock::time_point{};
     item.bytes_downloaded = 0;
+    if (item.game_staged) {
+        item.bytes_downloaded = item.download_total_bytes;
+        item.progress = 1.0f;
+    } else if (item.resume_enabled && !item.game_stage_path.empty() &&
+               item.download_total_bytes > 0) {
+        std::error_code ec;
+        const std::string part_path = item.game_stage_path + ".part";
+        if (std::filesystem::exists(part_path, ec) && !ec) {
+            const uint64_t size = std::filesystem::file_size(part_path, ec);
+            if (!ec) {
+                item.bytes_downloaded =
+                    download::gameStageResumeOffset(size, item.download_total_bytes);
+                item.progress = static_cast<float>(
+                    static_cast<double>(item.bytes_downloaded) /
+                    static_cast<double>(item.download_total_bytes));
+            }
+        }
+    }
     item.stream_prep_eng_init = false;
     item.stream_prep_last_eng_bytes = 0;
     item.stream_raw_bytes = 0;
@@ -4727,10 +5391,12 @@ bool DownloadManager::hasRetiredWorker(const std::string& hash) {
 bool DownloadManager::deleteFromQueue(size_t index) {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
     if (index >= queue_.size()) return false;
+    const std::string game_stage_path = queue_[index].game_stage_path;
     const bool failed_port = queue_[index].is_port_auto_install &&
                              queue_[index].state == DownloadState::Failed;
     auto resume = queue_[index].port_resume;
     cancelDownload(index);
+    download::removeGameStageFiles(game_stage_path);
     queue_.erase(queue_.begin() + index);
     if (failed_port && resume) {
         // A failed install left files for "Retry"; removing the item removes them
@@ -4781,6 +5447,7 @@ bool DownloadManager::pauseDownload(size_t index) {
         item.start_time = std::chrono::steady_clock::time_point{};
 
         item.state = DownloadState::Paused;
+        item.resume_requested = false;
         item.download_speed_kbps = 0.0f;
         util::logLine("download: paused index=" + std::to_string(index) + " title=" + item.title);
         return true;
@@ -4793,33 +5460,24 @@ bool DownloadManager::resumeDownload(size_t index) {
     if (index >= queue_.size()) return false;
     auto& item = queue_[index];
     if (item.state == DownloadState::Paused || item.state == DownloadState::Installing) {
-        if (item.cancel_flag) {
-            item.cancel_flag->store(false);
+        if (item.restored_from_persistence) {
+            item.state = DownloadState::Queued;
+            item.restored_from_persistence = false;
+            item.start_time = std::chrono::steady_clock::now();
+            startNextDownload();
+            util::logLine("download: restored paused task resumed index=" +
+                          std::to_string(index) + " title=" + item.title);
+            return true;
         }
-        if (item.file_dl_cancel) {
-            item.file_dl_cancel->store(false);
+
+        if (hasOtherActiveWork(index)) {
+            item.resume_requested = true;
+            util::logLine("download: resume queued until the active transfer finishes, index=" +
+                          std::to_string(index));
+            return true;
         }
-        if (item.file_dl_pause) {
-            item.file_dl_pause->store(false);
-        }
-        if (item.port_install_cancel) {
-            item.port_install_cancel->store(false);
-        }
-        if (item.port_install_pause) {
-            item.port_install_pause->store(false);
-        }
-        if (item.hybrid_installer) {
-            item.hybrid_installer->setPaused(false);
-        }
-        if (!item.torrent_hash.empty()) {
-            tsnx_engine_resume_torrent(nullptr, item.torrent_hash.c_str());
-        }
-        item.start_time = std::chrono::steady_clock::now();
-        if (item.hybrid_installer && item.auto_hybrid_started) {
-            item.state = DownloadState::StreamInstalling;
-        } else {
-            item.state = DownloadState::Downloading;
-        }
+
+        resumePausedItem(item);
         util::logLine("download: resumed index=" + std::to_string(index) + " title=" + item.title);
         return true;
     }
@@ -4894,7 +5552,7 @@ bool DownloadManager::requeueRelease(size_t index, bool slow) {
     for (size_t j : members) {
         auto& item = queue_[j];
         if (item.state == DownloadState::Queued) continue;
-        cancelDownload(j);
+        cancelDownload(j, true);
         resetItemForQueue(item);
     }
 
