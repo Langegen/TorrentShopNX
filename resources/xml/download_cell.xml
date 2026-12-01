@@ -108,6 +108,12 @@
                 horizontalAlign="right"
                 singleLine="true" />
             <brls:Label
+                id="modeText"
+                fontSize="12"
+                textColor="#AAAAAA"
+                horizontalAlign="right"
+                singleLine="true" />
+            <brls:Label
                 id="expandHint"
                 fontSize="14"
                 textColor="#00C8F5"

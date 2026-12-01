@@ -422,6 +422,54 @@
 
                     </brls:Box>
 
+                    <!-- Switch mode: Resume / stream install -->
+                    <brls:Box
+                        id="resumeToggleRow"
+                        width="auto"
+                        height="auto"
+                        axis="row"
+                        alignItems="center"
+                        justifyContent="spaceBetween"
+                        marginTop="8"
+                        paddingTop="9"
+                        paddingRight="12"
+                        paddingBottom="9"
+                        paddingLeft="12"
+                        cornerRadius="8"
+                        focusable="true">
+
+                        <brls:Box
+                            width="auto"
+                            height="auto"
+                            axis="column"
+                            grow="1.0"
+                            shrink="1.0"
+                            marginRight="8">
+                            <brls:Label
+                                id="resumeLabel"
+                                text="@i18n/app/fileselect/resume_install_toggle"
+                                fontSize="15"
+                                singleLine="true" />
+                            <brls:Label
+                                id="resumeDescription"
+                                text="@i18n/app/fileselect/resume_install_desc"
+                                fontSize="12"
+                                lineHeight="1.10"
+                                maxLines="2"
+                                marginTop="4"
+                                autoAnimate="false" />
+                        </brls:Box>
+
+                        <brls:Box
+                            id="resumeSwitchSlot"
+                            width="40px"
+                            height="22px"
+                            shrink="0.0"
+                            alignItems="center"
+                            justifyContent="center" />
+
+                    </brls:Box>
+
                     <!-- Fixed Target Path (Retro / Homebrew / PC) -->
                     <brls:Box
                         id="targetPathBox"
