@@ -2,6 +2,7 @@
 
 #include <borealis.hpp>
 #include "../GameData.hpp"
+#include "../catalog/library_update_status.hpp"
 
 #include <atomic>
 #include <ctime>
@@ -11,14 +12,6 @@
 #include <string>
 
 namespace ui {
-
-enum class GameUpdateStatus {
-    UpToDate,
-    UpdateAvailable,
-    UpdateIgnored,
-    NotInstalled,   // record only: base game and update are on a missing SD card or archived
-    Unknown
-};
 
 struct InstalledComponent {
     enum class Type {

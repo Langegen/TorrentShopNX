@@ -296,12 +296,15 @@ static bool deleteGameMods(uint64_t titleId, const std::string& modPath) {
 // Version columns and update status of a game from its best catalog release
 // (releases[0]). Only releases found by title ID count. "Ignored" and "not
 // installed" are applied on top by the caller.
-static void applyCatalogVersion(LibraryItem& item) {
+static void applyCatalogVersion(LibraryItem& item, bool catalogAvailable) {
     std::string cur = catalog::versionLabel(item.installedDisplayVersion, item.installedPatchVersion);
     item.currentVersion = cur.empty() ? "—" : cur;
     item.latestVersion = "—";
-    item.status = GameUpdateStatus::Unknown;
-    if (!item.matchedByTitleId || item.releases.empty()) return;
+    if (!catalogAvailable || !item.matchedByTitleId || item.releases.empty()) {
+        item.status = classifyLibraryUpdate(catalogAvailable, !item.releases.empty(),
+                                            item.matchedByTitleId, catalog::VersionCmp::Unknown);
+        return;
+    }
     // The version of this game in the release: a multi-game release has one
     // per game (Coffee Talk 1.47, Episode 2 1.2).
     const catalog::TitleVersion best =
@@ -309,12 +312,8 @@ static void applyCatalogVersion(LibraryItem& item) {
                                       item.installedDisplayVersion, item.installedPatchVersion);
     std::string latest = catalog::versionLabel(best);
     if (!latest.empty()) item.latestVersion = latest;
-    switch (catalog::compareRelease(best, item.installedDisplayVersion, item.installedPatchVersion)) {
-        case catalog::VersionCmp::Newer: item.status = GameUpdateStatus::UpdateAvailable; break;
-        case catalog::VersionCmp::Same:
-        case catalog::VersionCmp::Older: item.status = GameUpdateStatus::UpToDate; break;
-        case catalog::VersionCmp::Unknown: break;
-    }
+    item.status = classifyLibraryUpdate(true, true, true,
+        catalog::compareRelease(best, item.installedDisplayVersion, item.installedPatchVersion));
 }
 
 #ifdef __SWITCH__
@@ -1856,7 +1855,7 @@ void LibraryView::scanForUpdates() {
             // Versions and status from the catalog, then the overrides
             for (size_t k = before; k < displayItems.size(); ++k) {
                 LibraryItem& item = displayItems[k];
-                applyCatalogVersion(item);
+                applyCatalogVersion(item, !catalog->empty());
                 if (isIgnored) item.status = GameUpdateStatus::UpdateIgnored;
                 // Only a record is left (e.g. installed to another SD card):
                 // the NACP version is from the missing install and there is
@@ -1910,7 +1909,7 @@ void LibraryView::scanForUpdates() {
         for (auto& it : displayItems) {
             if (isCancelled()) return;
             if (!it.isPort && ((it.titleId >> 56) == 0x05)) {
-                if (it.status == GameUpdateStatus::Unknown || it.game.title_id.empty()) {
+                if (isUnverifiedLibraryUpdate(it.status) || it.game.title_id.empty()) {
                     it.isPort = true;
                     if (it.portVariant.empty()) {
                         it.portVariant = "Port / Homebrew";
@@ -2388,7 +2387,7 @@ void LibraryView::showComponentManager(const LibraryItem& item, int currentSecti
                                     }
                                     if (itm.totalSizeBytes >= comp.sizeBytes) itm.totalSizeBytes -= comp.sizeBytes;
                                     else itm.totalSizeBytes = itm.appSizeBytes + itm.patchSizeBytes + itm.dlcSizeBytes + itm.modsSizeBytes;
-                                    applyCatalogVersion(itm);
+                                    applyCatalogVersion(itm, !getCatalogSnapshot()->empty());
                                     break;
                                 }
                             }
@@ -2680,7 +2679,18 @@ brls::RecyclerCell* LibraryView::LibraryDataSource::cellForRow(brls::RecyclerFra
             cell->statusBadge->setTextColor(nvgRGB(255, 255, 255));
             cell->statusBox->setBackgroundColor(nvgRGB(76, 175, 80)); // Green
         } else {
-            cell->statusBadge->setText("app/library/badge_unknown"_i18n);
+            switch (item.status) {
+                case GameUpdateStatus::CatalogUnavailable:
+                    cell->statusBadge->setText("app/library/badge_catalog_unavailable"_i18n); break;
+                case GameUpdateStatus::NotInCatalog:
+                    cell->statusBadge->setText("app/library/badge_not_in_catalog"_i18n); break;
+                case GameUpdateStatus::NameMatchOnly:
+                    cell->statusBadge->setText("app/library/badge_name_match_only"_i18n); break;
+                case GameUpdateStatus::VersionUnavailable:
+                    cell->statusBadge->setText("app/library/badge_version_unavailable"_i18n); break;
+                default:
+                    cell->statusBadge->setText("app/library/badge_unknown"_i18n); break;
+            }
             cell->statusBadge->setTextColor(nvgRGB(255, 255, 255));
             cell->statusBox->setBackgroundColor(nvgRGB(120, 120, 120)); // Gray: no version data
         }
