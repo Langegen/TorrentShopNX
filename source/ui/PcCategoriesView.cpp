@@ -6,8 +6,10 @@
 #include "style/UiTokens.hpp"
 #include "../config/config.h"
 #include "../utils/log.h"
+#include <algorithm>
 #include <vector>
 #include <string>
+#include <unordered_map>
 
 namespace ui {
 
@@ -53,6 +55,69 @@ NVGcolor getSubforumColor(const catalog::PcSubforum& sf) {
     if (sf.parent == "Экшены" || sf.slug.find("action") != std::string::npos) return nvgRGB(216, 27, 96);
     if (sf.slug == "collections") return nvgRGB(245, 124, 0);
     return ThemeManager::instance().getAccentColor();
+}
+
+std::string getSubforumName(const catalog::PcSubforum& sf) {
+    static const std::unordered_map<std::string, std::string> categoryKeys = {
+        {"962", "app/genres/racing"},
+        {"2118", "app/pc/category_collections"},
+        {"127", "app/genres/arcade"},
+        {"959", "app/pc/category_early_access"},
+        {"2204", "app/genres/puzzle"},
+        {"635", "app/pc/new_games"},
+        {"2115", "app/pc/category_online"},
+        {"53", "app/pc/sec_quests"},
+        {"52", "app/genres/rpg"},
+        {"54", "app/genres/simulation"},
+        {"2187", "app/genres/sports"},
+        {"50", "app/genres/horror"},
+        {"1008", "app/genres/hidden_objects"},
+        {"2226", "app/pc/category_strategy_tbs"},
+        {"51", "app/pc/category_strategy_rts"},
+        {"647", "app/pc/category_action_fps"},
+        {"646", "app/pc/category_action_tps"},
+        {"2227", "app/genres/racing"},
+        {"2385", "app/genres/puzzle"},
+        {"1007", "app/genres/arcade"},
+        {"2225", "app/pc/sec_quests"},
+        {"2410", "app/genres/rpg"},
+        {"2206", "app/genres/simulation"},
+        {"2205", "app/pc/sec_strategies"},
+        {"1310", "app/genres/action"},
+        {"649", "app/pc/category_erotic"}
+    };
+
+    auto key = categoryKeys.find(sf.id);
+    if (key == categoryKeys.end()) {
+        std::string fallback = sf.slug.empty() ? sf.id : sf.slug;
+        std::replace(fallback.begin(), fallback.end(), '-', ' ');
+        return fallback;
+    }
+
+    std::string name = brls::getStr(key->second);
+    if (name == key->second) {
+        name = sf.slug.empty() ? sf.id : sf.slug;
+        std::replace(name.begin(), name.end(), '-', ' ');
+    }
+    if (sf.is_retro) {
+        name = brls::getStr("app/pc/retro_prefix") + ": " + name;
+    }
+    return name;
+}
+
+std::string getSubforumParent(const catalog::PcSubforum& sf) {
+    if (sf.parent.empty()) return "";
+    if (sf.is_retro) return brls::getStr("app/pc/retro_parent");
+
+    static const std::unordered_map<std::string, std::string> parentKeys = {
+        {"2226", "app/pc/sec_strategies"},
+        {"51", "app/pc/sec_strategies"},
+        {"647", "app/pc/sec_actions"},
+        {"646", "app/pc/sec_actions"},
+        {"1008", "app/pc/sec_quests"}
+    };
+    auto key = parentKeys.find(sf.id);
+    return key == parentKeys.end() ? "" : brls::getStr(key->second);
 }
 
 } // namespace
@@ -296,9 +361,9 @@ void PcCategoriesView::rebuildGrid() {
 
     auto makeCategoryCard = [](const catalog::PcSubforum& sf) -> CollectionCard* {
         std::string countStr = brls::getStr("app/pc/games_count", std::to_string(sf.games_count));
-        std::string desc = !sf.parent.empty() ? sf.parent : "";
+        std::string desc = getSubforumParent(sf);
         std::string id = sf.id;
-        std::string name = sf.name;
+        std::string name = getSubforumName(sf);
 
         return new CollectionCard(
             sf.slug,

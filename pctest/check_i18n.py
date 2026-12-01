@@ -53,6 +53,9 @@ for f in all_files:
     for m in re.finditer(r'"(app/[^"]+)"(?:_i18n|\))', content):
         k = m.group(1)
         found_keys.add((k, f))
+    for table in re.finditer(r'(?:categoryKeys|parentKeys)\s*=\s*\{([^}]*)\}', content, re.DOTALL):
+        for k in re.findall(r'"(app/[^"]+)"', table.group(1)):
+            found_keys.add((k, f))
     for m in re.finditer(r'@i18n/(app/[^"\s>]+)', content):
         k = m.group(1)
         found_keys.add((k, f))

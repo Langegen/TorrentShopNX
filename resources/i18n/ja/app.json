@@ -1608,7 +1608,17 @@
         "badge_pc": "PC",
         "badge_portable": "ポータブル",
         "stats_hint": "カタログ：{} 本",
-        "stats_hint_update": "[-] 更新"
+        "stats_hint_update": "[-] 更新",
+        "category_collections": "ゲームアンソロジー・コレクション",
+        "category_early_access": "デモ版・早期アクセス",
+        "category_online": "オンラインゲーム",
+        "category_strategy_tbs": "ターン制ストラテジー",
+        "category_strategy_rts": "リアルタイムストラテジー",
+        "category_action_fps": "一人称アクション",
+        "category_action_tps": "三人称アクション",
+        "category_erotic": "成人向けゲーム",
+        "retro_prefix": "レトロ",
+        "retro_parent": "レトロPC"
     },
     "keyboard": {
         "space": "スペース",

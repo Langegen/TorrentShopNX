@@ -1608,7 +1608,17 @@
         "badge_pc": "حاسوب",
         "badge_portable": "نسخة محمولة",
         "stats_hint": "الكتالوج: {} لعبة",
-        "stats_hint_update": "[-] تحديث"
+        "stats_hint_update": "[-] تحديث",
+        "category_collections": "مختارات ومجموعات الألعاب",
+        "category_early_access": "نسخ تجريبية ووصول مبكر",
+        "category_online": "ألعاب عبر الإنترنت",
+        "category_strategy_tbs": "استراتيجية تناوب الأدوار",
+        "category_strategy_rts": "استراتيجية الوقت الحقيقي",
+        "category_action_fps": "ألعاب حركة بمنظور الشخص الأول",
+        "category_action_tps": "ألعاب حركة بمنظور الشخص الثالث",
+        "category_erotic": "ألعاب إيروتيكية",
+        "retro_prefix": "كلاسيكي",
+        "retro_parent": "ألعاب PC كلاسيكية"
     },
     "keyboard": {
         "space": "مسافة",

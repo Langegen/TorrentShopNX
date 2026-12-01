@@ -1608,7 +1608,17 @@
         "badge_pc": "PC",
         "badge_portable": "免安裝版",
         "stats_hint": "總計：{} 款遊戲",
-        "stats_hint_update": "[-] 更新"
+        "stats_hint_update": "[-] 更新",
+        "category_collections": "遊戲選集與合輯",
+        "category_early_access": "試玩版與搶先體驗",
+        "category_online": "線上遊戲",
+        "category_strategy_tbs": "回合制策略",
+        "category_strategy_rts": "即時戰略",
+        "category_action_fps": "第一人稱動作遊戲",
+        "category_action_tps": "第三人稱動作遊戲",
+        "category_erotic": "成人遊戲",
+        "retro_prefix": "懷舊",
+        "retro_parent": "懷舊 PC"
     },
     "keyboard": {
         "space": "空白鍵",

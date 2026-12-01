@@ -1608,7 +1608,17 @@
         "badge_pc": "PC",
         "badge_portable": "Portable",
         "stats_hint": "Catálogo: {} juegos",
-        "stats_hint_update": "[-] Actualizar"
+        "stats_hint_update": "[-] Actualizar",
+        "category_collections": "Antologías y colecciones de juegos",
+        "category_early_access": "Demos y acceso anticipado",
+        "category_online": "Juegos en línea",
+        "category_strategy_tbs": "Estrategia por turnos",
+        "category_strategy_rts": "Estrategia en tiempo real",
+        "category_action_fps": "Acción en primera persona",
+        "category_action_tps": "Acción en tercera persona",
+        "category_erotic": "Juegos eróticos",
+        "retro_prefix": "Retro",
+        "retro_parent": "PC retro"
     },
     "keyboard": {
         "space": "Espacio",

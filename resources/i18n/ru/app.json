@@ -1608,7 +1608,17 @@
         "badge_pc": "PC",
         "badge_portable": "Portable",
         "stats_hint": "База: {} игр",
-        "stats_hint_update": "[-] Обновить"
+        "stats_hint_update": "[-] Обновить",
+        "category_collections": "Антологии и сборники игр",
+        "category_early_access": "Демо и ранний доступ",
+        "category_online": "Онлайн-игры",
+        "category_strategy_tbs": "Пошаговые стратегии",
+        "category_strategy_rts": "Стратегии в реальном времени",
+        "category_action_fps": "Шутеры от первого лица",
+        "category_action_tps": "Экшены от третьего лица",
+        "category_erotic": "Эротические игры",
+        "retro_prefix": "Ретро",
+        "retro_parent": "Ретро-ПК"
     },
     "keyboard": {
         "space": "Пробел",

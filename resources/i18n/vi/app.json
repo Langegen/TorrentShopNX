@@ -1608,7 +1608,17 @@
         "badge_pc": "PC",
         "badge_portable": "Portable",
         "stats_hint": "Danh mục: {} game",
-        "stats_hint_update": "[-] Cập nhật"
+        "stats_hint_update": "[-] Cập nhật",
+        "category_collections": "Tuyển tập và bộ sưu tập trò chơi",
+        "category_early_access": "Bản demo và truy cập sớm",
+        "category_online": "Game trực tuyến",
+        "category_strategy_tbs": "Chiến thuật theo lượt",
+        "category_strategy_rts": "Chiến thuật thời gian thực",
+        "category_action_fps": "Hành động góc nhìn thứ nhất",
+        "category_action_tps": "Hành động góc nhìn thứ ba",
+        "category_erotic": "Trò chơi khiêu dâm",
+        "retro_prefix": "Hoài cổ",
+        "retro_parent": "PC hoài cổ"
     },
     "keyboard": {
         "space": "Dấu cách",

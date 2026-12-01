@@ -1608,7 +1608,17 @@
         "badge_pc": "PC",
         "badge_portable": "Hordozható",
         "stats_hint": "Katalógus: {} játék",
-        "stats_hint_update": "[-] Frissítés"
+        "stats_hint_update": "[-] Frissítés",
+        "category_collections": "Játékantológiák és gyűjtemények",
+        "category_early_access": "Demók és korai hozzáférés",
+        "category_online": "Online játékok",
+        "category_strategy_tbs": "Körökre osztott stratégia",
+        "category_strategy_rts": "Valós idejű stratégia",
+        "category_action_fps": "Belső nézetű akciójátékok",
+        "category_action_tps": "Külső nézetű akciójátékok",
+        "category_erotic": "Erotikus játékok",
+        "retro_prefix": "Retro",
+        "retro_parent": "Retro PC"
     },
     "keyboard": {
         "space": "Szóköz",

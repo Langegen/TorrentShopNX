@@ -1608,7 +1608,17 @@
         "badge_pc": "PC",
         "badge_portable": "免安装版",
         "stats_hint": "总计：{} 款游戏",
-        "stats_hint_update": "[-] 更新"
+        "stats_hint_update": "[-] 更新",
+        "category_collections": "游戏合集与选集",
+        "category_early_access": "演示版与抢先体验",
+        "category_online": "在线游戏",
+        "category_strategy_tbs": "回合制策略",
+        "category_strategy_rts": "即时战略",
+        "category_action_fps": "第一人称动作游戏",
+        "category_action_tps": "第三人称动作游戏",
+        "category_erotic": "成人游戏",
+        "retro_prefix": "怀旧",
+        "retro_parent": "怀旧 PC"
     },
     "keyboard": {
         "space": "空格",
