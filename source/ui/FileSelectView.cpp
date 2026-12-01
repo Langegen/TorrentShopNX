@@ -706,8 +706,11 @@ FileSelectView::~FileSelectView() {
     net::ImageDownloader::instance().resume();
     // Abort a still-running probe and drop its torrent (unless a download has
     // adopted it) so the engine does not keep it around forever.
-    datasource::CustomEngineClient::instance().cancelProbe();
-    datasource::CustomEngineClient::instance().releaseProbeTorrent();
+    auto& dm = ui::DownloadManager::instance().getImpl();
+    dm.cancelProbe();
+    if (dm.dataSourceManager().mode() != datasource::DataSourceMode::Remote) {
+        datasource::CustomEngineClient::instance().releaseProbeTorrent();
+    }
 }
 
 void FileSelectView::onContentAvailable() {
@@ -989,6 +992,9 @@ void FileSelectView::updateHeaderMeta() {
 
 void FileSelectView::scheduleProbeStatusPoll(std::shared_ptr<std::atomic<bool>> alive,
                                              std::shared_ptr<std::atomic<bool>> running) {
+    if (ui::DownloadManager::instance().getImpl().dataSourceManager().mode() == datasource::DataSourceMode::Remote) {
+        return;
+    }
     brls::delay(1000, [this, alive, running]() {
         if (!alive->load() || !running->load() || g_appExiting.load()) return;
         brls::async([this, alive, running]() {

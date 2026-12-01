@@ -307,18 +307,35 @@ static SRes DataSourceInStream_Read(ISeekInStreamPtr pp, void *buf, size_t *size
     }
 
     size_t got = 0;
+    int remote_failures = 0;
     while (!got && !g_appExiting.load()) {
         if (p->cancelToken && p->cancelToken->load()) return SZ_ERROR_FAIL;
         if (p->pauseToken && p->pauseToken->load()) {
+            remote_failures = 0;
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
         }
 
         got = p->source->read(p->currentOffset, buf, want);
         if (got == 0) {
+            if (p->source->type() == datasource::SourceType::Remote) {
+                if (p->source->lastReadFailure() == datasource::ReadFailureKind::NotFound404) {
+                    util::logLine("sevenzip: remote source returned 404 at offset=" +
+                                  std::to_string(p->currentOffset));
+                    return SZ_ERROR_READ;
+                }
+                ++remote_failures;
+                if (remote_failures >= 3) {
+                    util::logLine("sevenzip: remote read failed after " +
+                                  std::to_string(remote_failures) + " attempts at offset=" +
+                                  std::to_string(p->currentOffset));
+                    return SZ_ERROR_READ;
+                }
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             continue;
         }
+        remote_failures = 0;
     }
 
     if (got > 0) {

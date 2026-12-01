@@ -204,15 +204,18 @@ struct DownloadItem {
     bool priorities_set = false;
     std::string cover_url;
 
-    // Скачивание не-игрового файла (простое копирование файла в downloads/,
-    // только локальный движок). Состояние живёт в фоновом воркере; progress-тред
+    // Скачивание не-игрового файла (простое копирование файла в downloads/).
+    // Состояние живёт в фоновом воркере; progress-тред
     // только опрашивает будущее и атомарный прогресс.
     bool file_dl_dispatched = false;
     std::shared_ptr<std::future<void>> file_dl_worker;
     std::shared_ptr<std::atomic<bool>> file_dl_cancel = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<std::atomic<bool>> file_dl_pause = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<FileDownloadState> file_dl_state;
+    std::shared_ptr<datasource::IDataSource> file_dl_source;
     std::string file_dl_dest;   // итоговый путь (для логов/UI)
+    unsigned long long dl_speed_last_bytes = 0;
+    std::chrono::steady_clock::time_point dl_speed_last_at{};
     bool is_homebrew = false;   // Homebrew/порт: скачивается как файл(ы) в downloads/ без установки
     bool is_pc = false;         // ПК игра: скачивается в sdmc:/pc_games/<раздача>/
     bool no_install = false;    // Режим «Скачать без установки»: сохранение NSPs/NSZs на SD-карту
@@ -232,6 +235,7 @@ struct DownloadItem {
     std::shared_ptr<std::atomic<bool>> port_install_cancel = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<std::atomic<bool>> port_install_pause = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<PortInstallProgressState> port_install_state;
+    std::shared_ptr<datasource::IDataSource> port_install_source;
     std::shared_ptr<PortInstallResume> port_resume = std::make_shared<PortInstallResume>();
 
     // Группировка и классификация компонентов раздачи
@@ -285,6 +289,8 @@ public:
     bool probeTorrentFiles(const std::string& magnet,
                            std::vector<torrent::TorrentFileInfo>& out_files,
                            std::string* out_error = nullptr);
+    void cancelProbe();
+    void refreshRemoteServer();
     bool hasActiveTransfers() const;
 
     /// Начать гибридную установку для указанного элемента очереди
@@ -360,6 +366,7 @@ private:
 
     torrent::TorrentManager* getTorrent();
     bool isLocalBackend() const;
+    void releaseRemoteTorrentIfUnneeded(size_t self_index, DownloadItem& item);
 
     std::thread progress_thread_;
     std::atomic<bool> progress_thread_running_{false};
@@ -369,6 +376,9 @@ private:
     std::mutex progress_cv_mutex_;
     std::condition_variable progress_cv_;
     std::atomic<bool> has_open_pending_{false};  // true while any item is in StreamPreparing
+    std::atomic<uint64_t> remote_probe_cancel_seq_{0};
+    std::mutex remote_probe_mtx_;
+    std::vector<std::weak_ptr<std::atomic<bool>>> remote_probe_cancels_;
 };
 
 int installFilePriority(const std::string& name);

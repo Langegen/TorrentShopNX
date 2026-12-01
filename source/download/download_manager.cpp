@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <functional>
+#include <unordered_map>
 
 #include "../config/config.h"
 #include "../datasource/custom_engine_client.h"
@@ -127,14 +129,14 @@ static bool isTransferActive(download::DownloadState state) {
            state == download::DownloadState::Installing;
 }
 
-static void resumePausedItem(download::DownloadItem& item) {
+static void resumePausedItem(download::DownloadItem& item, bool local_backend) {
     if (item.cancel_flag) item.cancel_flag->store(false);
     if (item.file_dl_cancel) item.file_dl_cancel->store(false);
     if (item.file_dl_pause) item.file_dl_pause->store(false);
     if (item.port_install_cancel) item.port_install_cancel->store(false);
     if (item.port_install_pause) item.port_install_pause->store(false);
     if (item.hybrid_installer) item.hybrid_installer->setPaused(false);
-    if (!item.torrent_hash.empty())
+    if (local_backend && !item.torrent_hash.empty())
         tsnx_engine_resume_torrent(nullptr, item.torrent_hash.c_str());
     item.resume_requested = false;
     item.start_time = std::chrono::steady_clock::now();
@@ -385,6 +387,79 @@ static inline int fseek64(FILE* f, int64_t offset, int origin) {
 #endif
 }
 
+static bool isFatalRemoteRead(datasource::IDataSource* source,
+                              int& remote_failures,
+                              std::string& out_err) {
+    if (!source || source->type() != datasource::SourceType::Remote) {
+        return false;
+    }
+    if (source->lastReadFailure() == datasource::ReadFailureKind::NotFound404) {
+        out_err = "TorrServer returned 404 (file not found)";
+        return true;
+    }
+    ++remote_failures;
+    if (remote_failures >= 3) {
+        out_err = "TorrServer read failed (timeout or unreachable)";
+        return true;
+    }
+    return false;
+}
+
+static bool resolveWorkerFiles(bool is_local_backend,
+                               const std::string& remote_url,
+                               const std::string& hash,
+                               const std::string& magnet,
+                               const std::shared_ptr<std::atomic<bool>>& cancel,
+                               const std::shared_ptr<std::atomic<bool>>& pause,
+                               const std::function<void(const std::string&)>& set_stage,
+                               std::vector<torrent::TorrentFileInfo>& out_files,
+                               std::string& out_error) {
+    out_files.clear();
+    out_error.clear();
+
+    if (is_local_backend) {
+        tsnx_engine* eng = datasource::CustomEngineClient::instance().sharedEngine();
+        if (!eng) {
+            out_error = "custom engine not available";
+            return false;
+        }
+        if (!tsnx_engine_has_torrent(eng, hash.c_str())) {
+            if (set_stage) set_stage(brls::getStr("app/downloads/state_resolving_meta"));
+            char out_hash[TSNX_MAX_HASH_LEN + 1] = {0};
+            if (!tsnx_engine_add_magnet_ex(eng, magnet.c_str(), -1, true,
+                                           reinterpret_cast<const volatile bool*>(cancel.get()),
+                                           out_hash, sizeof(out_hash))) {
+                const char* eng_err = tsnx_engine_get_last_error(eng);
+                out_error = (eng_err && eng_err[0]) ? std::string(eng_err) : std::string("failed to add torrent");
+                return false;
+            }
+        }
+        int total_files = tsnx_engine_get_file_count(eng, hash.c_str());
+        if (total_files <= 0) total_files = 256;
+        std::vector<tsnx_file_info> raw_files(total_files);
+        int n = tsnx_engine_get_files(eng, hash.c_str(), raw_files.data(), total_files);
+        if (n <= 0) {
+            out_error = "cannot resolve torrent file info";
+            return false;
+        }
+        out_files.reserve(static_cast<size_t>(n));
+        for (int i = 0; i < n; ++i) {
+            torrent::TorrentFileInfo tf;
+            tf.index = raw_files[i].index;
+            tf.name = raw_files[i].path;
+            tf.size = raw_files[i].size;
+            tf.wanted = raw_files[i].wanted;
+            out_files.push_back(std::move(tf));
+        }
+        return !out_files.empty();
+    }
+
+    if (set_stage) set_stage(brls::getStr("app/downloads/state_resolving_meta"));
+    return torrent::TorrentManager::fetchFilesFromServer(
+        remote_url, magnet, hash, out_files,
+        cancel.get(), pause.get(), 120, &out_error, true);
+}
+
 static std::filesystem::path gameStageDirectory() {
     return std::filesystem::path(TSNX_DATA_DIR) / "game_installs";
 }
@@ -465,8 +540,10 @@ static void gameStageWorker(datasource::IDataSource* source,
 
     std::vector<unsigned char> buffer(static_cast<size_t>(kChunk));
     bool ok = true;
+    int remote_failures = 0;
     while (offset < expected_size && !cancel->load() && !g_appExiting.load()) {
         if (pause && pause->load()) {
+            remote_failures = 0;
             std::fflush(file);
             while (pause->load() && !cancel->load() && !g_appExiting.load()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -478,9 +555,16 @@ static void gameStageWorker(datasource::IDataSource* source,
         const size_t got = source->read(offset, buffer.data(), want);
         if (got == 0) {
             if (cancel->load() || g_appExiting.load()) break;
+            std::string read_err;
+            if (isFatalRemoteRead(source, remote_failures, read_err)) {
+                ok = false;
+                state->error = read_err;
+                break;
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             continue;
         }
+        remote_failures = 0;
         {
             std::lock_guard<std::mutex> lock(state->msg_mutex);
             if (!state->stage_label.empty()) state->stage_label.clear();
@@ -657,7 +741,9 @@ static bool resolveAtmosphereModDest(const std::string& rel_path,
 // Фоновое копирование не-игровых файлов, модов/русификаторов и Homebrew/портов.
 // Моды и русификаторы Nintendo Switch устанавливаются напрямую в atmosphere/contents/<title_id>/;
 // остальные файлы сохраняются в downloads/<имя_раздачи>/ с контролем длины пути.
-static void fileCopyWorker(datasource::IDataSource* source,
+static void fileCopyWorker(std::shared_ptr<datasource::IDataSource> source,
+                           bool is_local_backend,
+                           const std::string& remote_url,
                            const std::string& hash,
                            const std::string& magnet,
                            const std::string& release_title,
@@ -665,6 +751,7 @@ static void fileCopyWorker(datasource::IDataSource* source,
                            const std::string& cover_url,
                            const std::string& topic_id,
                            int file_index,
+                           const std::string& forced_stream_name,
                            const std::vector<int>& selected_files,
                            bool is_homebrew,
                            const std::string& retro_console_id,
@@ -679,38 +766,31 @@ static void fileCopyWorker(datasource::IDataSource* source,
         return;
     }
 
-    tsnx_engine* eng = datasource::CustomEngineClient::instance().sharedEngine();
-    if (!eng) {
+    auto setStageLabel = [&](const std::string& label) {
+        std::lock_guard<std::mutex> lk(st->msg_mutex);
+        st->stage_label = label;
+    };
+
+    std::vector<torrent::TorrentFileInfo> files;
+    std::string resolve_err;
+    if (!resolveWorkerFiles(is_local_backend, remote_url, hash, magnet, cancel, pause,
+                            setStageLabel, files, resolve_err)) {
         st->failed = true;
-        st->error = "custom engine not available";
+        st->error = resolve_err.empty() ? std::string("cannot resolve torrent file info") : resolve_err;
         return;
     }
+    setStageLabel("");
 
-    if (!tsnx_engine_has_torrent(eng, hash.c_str())) {
-        {
-            std::lock_guard<std::mutex> lk(st->msg_mutex);
-            st->stage_label = brls::getStr("app/downloads/state_resolving_meta");
-        }
-        char out_hash[TSNX_MAX_HASH_LEN + 1] = {0};
-        if (!tsnx_engine_add_magnet_ex(eng, magnet.c_str(), -1, true,
-                                       reinterpret_cast<const volatile bool*>(cancel.get()),
-                                       out_hash, sizeof(out_hash))) {
-            const char* eng_err = tsnx_engine_get_last_error(eng);
-            st->failed = true;
-            st->error = (eng_err && eng_err[0]) ? std::string(eng_err) : std::string("failed to add torrent");
-            return;
-        }
+    std::unordered_map<int, size_t> file_by_index;
+    file_by_index.reserve(files.size());
+    for (size_t i = 0; i < files.size(); ++i) {
+        file_by_index[files[i].index] = i;
     }
-
-    int total_files = tsnx_engine_get_file_count(eng, hash.c_str());
-    if (total_files <= 0) total_files = 256;
-    std::vector<tsnx_file_info> files(total_files);
-    int n = tsnx_engine_get_files(eng, hash.c_str(), files.data(), total_files);
-    if (n <= 0) {
-        st->failed = true;
-        st->error = "cannot resolve torrent file info";
-        return;
-    }
+    auto findFile = [&](int idx) -> const torrent::TorrentFileInfo* {
+        auto it = file_by_index.find(idx);
+        if (it == file_by_index.end()) return nullptr;
+        return &files[it->second];
+    };
 
     // Папка раздачи: для ретро-игр - папка консоли (Tico / Vita3K / Cemu), раскладку
     // файлов внутри неё задаёт catalog::retro::planLayout; для остального - downloads/<раздача>.
@@ -732,17 +812,30 @@ static void fileCopyWorker(datasource::IDataSource* source,
         release_base = downloadsBaseDir() / release_folder;
     }
 
+    auto resolveIndexByName = [&](int idx) -> int {
+        if (forced_stream_name.empty()) return idx;
+        const auto* cur = findFile(idx);
+        if (cur && cur->name == forced_stream_name) return idx;
+        for (const auto& f : files) {
+            if (f.name == forced_stream_name) return f.index;
+        }
+        return idx;
+    };
+
     // Определяем список индексов файлов для скачивания
     std::vector<int> target_indices;
     if (!selected_files.empty()) {
         target_indices = selected_files;
+        if (target_indices.size() == 1 && !forced_stream_name.empty()) {
+            target_indices[0] = resolveIndexByName(target_indices[0]);
+        }
     } else if (file_index >= 0 && !is_homebrew) {
-        target_indices.push_back(file_index);
+        target_indices.push_back(resolveIndexByName(file_index));
     } else {
         // Все файлы раздачи
-        target_indices.reserve(n);
-        for (int i = 0; i < n; ++i) {
-            target_indices.push_back(files[i].index);
+        target_indices.reserve(files.size());
+        for (const auto& f : files) {
+            target_indices.push_back(f.index);
         }
     }
 
@@ -750,8 +843,8 @@ static void fileCopyWorker(datasource::IDataSource* source,
     if (retro_info) {
         std::vector<catalog::retro::TorrentFileRef> refs;
         for (int idx : target_indices) {
-            if (idx >= 0 && idx < n) {
-                refs.push_back({idx, files[idx].path, static_cast<uint64_t>(files[idx].size)});
+            if (const auto* f = findFile(idx)) {
+                refs.push_back({idx, f->name, static_cast<uint64_t>(f->size)});
             }
         }
         retro_plan = catalog::retro::planLayout(*retro_info, release_title, refs, retro_naming);
@@ -830,8 +923,8 @@ static void fileCopyWorker(datasource::IDataSource* source,
 
     uint64_t total_size = 0;
     for (int idx : target_indices) {
-        if (idx >= 0 && idx < n) {
-            total_size += static_cast<uint64_t>(files[idx].size);
+        if (const auto* f = findFile(idx)) {
+            total_size += static_cast<uint64_t>(f->size);
         }
     }
     st->size = total_size;
@@ -881,21 +974,26 @@ static void fileCopyWorker(datasource::IDataSource* source,
         };
         std::map<std::string, RetroStream> sets;
         for (int idx : target_indices) {
-            if (idx < 0 || idx >= n) continue;
-            const std::string path = files[idx].path;
+            const auto* f = findFile(idx);
+            if (!f) continue;
+            const std::string& path = f->name;
             if (!catalog::retro::isArchiveName(*retro_info, std::filesystem::path(path).filename().string())) continue;
             RetroStream& rs = sets[catalog::retro::archiveSetKey(path)];
             rs.volumes.push_back(idx);
-            rs.size += static_cast<uint64_t>(files[idx].size);
+            rs.size += static_cast<uint64_t>(f->size);
         }
 
         auto openSet = [&](const RetroStream& rs, std::unique_ptr<datasource::ConcatDataSource>& concat) -> datasource::IDataSource* {
             concat.reset();
-            datasource::IDataSource* src = source;
+            datasource::IDataSource* src = source.get();
             if (rs.volumes.size() > 1) {
                 std::vector<datasource::ConcatDataSource::Volume> vols;
-                for (int vi : rs.volumes) vols.push_back({vi, static_cast<uint64_t>(files[vi].size)});
-                concat = std::make_unique<datasource::ConcatDataSource>(source, hash, vols);
+                for (int vi : rs.volumes) {
+                    const auto* vf = findFile(vi);
+                    if (!vf) return nullptr;
+                    vols.push_back({vi, static_cast<uint64_t>(vf->size)});
+                }
+                concat = std::make_unique<datasource::ConcatDataSource>(source.get(), hash, vols);
                 src = concat.get();
             }
             source->setSchedulerEnabled(true);
@@ -906,13 +1004,23 @@ static void fileCopyWorker(datasource::IDataSource* source,
 
         // Тома по порядку и папка назначения; false - архив скачивается как обычный файл.
         auto prepareSet = [&](RetroStream& rs) -> bool {
+            if (rs.volumes.empty()) return false;
             std::sort(rs.volumes.begin(), rs.volumes.end(), [&](int a, int b) {
-                return catalog::retro::archiveVolumeNumber(std::filesystem::path(files[a].path).filename().string()) <
-                       catalog::retro::archiveVolumeNumber(std::filesystem::path(files[b].path).filename().string());
+                const auto* fa = findFile(a);
+                const auto* fb = findFile(b);
+                const std::string na = fa ? std::filesystem::path(fa->name).filename().string() : std::string();
+                const std::string nb = fb ? std::filesystem::path(fb->name).filename().string() : std::string();
+                return catalog::retro::archiveVolumeNumber(na) < catalog::retro::archiveVolumeNumber(nb);
             });
-            rs.first_path = files[rs.volumes.front()].path;
+            const auto* first_f = findFile(rs.volumes.front());
+            if (!first_f) return false;
+            rs.first_path = first_f->name;
             std::vector<std::string> names;
-            for (int vi : rs.volumes) names.push_back(std::filesystem::path(files[vi].path).filename().string());
+            for (int vi : rs.volumes) {
+                const auto* vf = findFile(vi);
+                if (!vf) return false;
+                names.push_back(std::filesystem::path(vf->name).filename().string());
+            }
             if (!catalog::retro::isStreamableArchiveSet(names)) return false;
             auto dest = retro_plan.dest_rel.find(rs.first_path);
             if (dest == retro_plan.dest_rel.end()) return false;
@@ -1036,8 +1144,10 @@ static void fileCopyWorker(datasource::IDataSource* source,
         auto saveKeptArchive = [&](RetroStream& rs) -> SetResult {
             if (rs.volumes.size() != 1) return SetResult::Fallback;
             const int idx = rs.volumes.front();
+            const auto* kf = findFile(idx);
+            if (!kf) return SetResult::Fallback;
             const uint64_t size = rs.size;
-            const std::string dest = plainFileDest(resolveDestRel(files[idx].path));
+            const std::string dest = plainFileDest(resolveDestRel(kf->name));
 
             std::error_code ec;
             const uint64_t have = std::filesystem::exists(dest, ec) ? std::filesystem::file_size(dest, ec) : 0;
@@ -1062,34 +1172,53 @@ static void fileCopyWorker(datasource::IDataSource* source,
             }
 
             static constexpr size_t kChunk = 2 * 1024 * 1024;
-            std::vector<unsigned char> buf(static_cast<size_t>(std::min<uint64_t>(kChunk, size)));
+            std::vector<unsigned char> buf(static_cast<size_t>(std::max<uint64_t>(1, std::min<uint64_t>(kChunk, size))));
             uint64_t offset = 0;
             bool write_ok = true;
+            bool disk_write_error = false;
+            int remote_failures = 0;
             while (offset < size && !cancel->load() && !g_appExiting.load()) {
                 if (pause && pause->load()) {
+                    remote_failures = 0;
                     std::this_thread::sleep_for(std::chrono::milliseconds(50));
                     continue;
                 }
                 const size_t want = static_cast<size_t>(std::min<uint64_t>(buf.size(), size - offset));
                 const size_t got = src->read(offset, buf.data(), want);
                 if (got == 0) {
+                    if (cancel->load() || g_appExiting.load()) break;
+                    std::string read_err;
+                    if (isFatalRemoteRead(src, remote_failures, read_err)) {
+                        write_ok = false;
+                        st->error = read_err;
+                        break;
+                    }
                     std::this_thread::sleep_for(std::chrono::milliseconds(20));
                     continue;
                 }
+                remote_failures = 0;
                 if (std::fwrite(buf.data(), 1, got, f) != got) {
                     write_ok = false;
+                    disk_write_error = true;
                     break;
                 }
                 offset += got;
                 st->written.store(cumulative_written + offset);
             }
-            std::fclose(f);
+            if (std::fclose(f) != 0 && write_ok) {
+                write_ok = false;
+                disk_write_error = true;
+            }
             src->notifyStreamingComplete(write_ok && offset >= size);
 
             if (cancel->load() || g_appExiting.load() || !write_ok) {
-                std::filesystem::remove(dest, ec);
+                if (cancel->load() || g_appExiting.load() || disk_write_error) {
+                    std::filesystem::remove(dest, ec);
+                }
                 st->failed = true;
-                st->error = write_ok ? "download cancelled" : "disk write failed";
+                if (st->error.empty()) {
+                    st->error = disk_write_error ? "disk write failed" : "download cancelled";
+                }
                 return SetResult::Abort;
             }
             cumulative_written += size;
@@ -1121,7 +1250,9 @@ static void fileCopyWorker(datasource::IDataSource* source,
                     streamed.insert(rs->volumes.begin(), rs->volumes.end());
                 }
                 for (int idx : target_indices) {
-                    if (idx >= 0 && idx < n && !streamed.count(idx)) need += static_cast<uint64_t>(files[idx].size);
+                    if (!streamed.count(idx)) {
+                        if (const auto* f = findFile(idx)) need += static_cast<uint64_t>(f->size);
+                    }
                 }
                 need += need / 50 + kSpaceReserve;
                 if (!ensureSpace(need)) return;
@@ -1138,7 +1269,7 @@ static void fileCopyWorker(datasource::IDataSource* source,
             // хотя бы сжатое, а точно - перед каждым архивом.
             uint64_t need = 0;
             for (int idx : target_indices) {
-                if (idx >= 0 && idx < n) need += static_cast<uint64_t>(files[idx].size);
+                if (const auto* f = findFile(idx)) need += static_cast<uint64_t>(f->size);
             }
             if (!ensureSpace(need + need / 50 + kSpaceReserve)) return;
 
@@ -1172,8 +1303,8 @@ static void fileCopyWorker(datasource::IDataSource* source,
 
     std::string effective_tid = title_id;
     if (effective_tid.empty()) {
-        for (int i = 0; i < n; ++i) {
-            uint64_t tid = util::parseTitleIdFromFileName(files[i].path);
+        for (const auto& f : files) {
+            uint64_t tid = util::parseTitleIdFromFileName(f.name);
             if (tid != 0) {
                 char buf[32];
                 std::snprintf(buf, sizeof(buf), "%016llX", (unsigned long long)tid);
@@ -1213,10 +1344,11 @@ static void fileCopyWorker(datasource::IDataSource* source,
             all_ok = false;
             break;
         }
-        if (idx < 0 || idx >= n) continue;
+        const auto* tf = findFile(idx);
+        if (!tf) continue;
 
-        uint64_t file_size = static_cast<uint64_t>(files[idx].size);
-        std::string rel_path = files[idx].path;
+        uint64_t file_size = static_cast<uint64_t>(tf->size);
+        std::string rel_path = tf->name;
 
         if (no_install && file_size > util::kFat32MaxFileSize && util::isSdCardFat32()) {
             st->failed = true;
@@ -1353,9 +1485,13 @@ static void fileCopyWorker(datasource::IDataSource* source,
         std::setvbuf(f, reinterpret_cast<char*>(stdio_buf.get()), _IOFBF, kChunk);
         unsigned char* const buf_data = file_buf.get();
         bool file_ok = true;
+        bool disk_write_error = false;
+        bool not_found_error = false;
+        int remote_failures = 0;
 
         while (offset < file_size && !cancel->load() && !g_appExiting.load()) {
             if (pause && pause->load()) {
+                remote_failures = 0;
                 std::fflush(f);
                 while (pause->load() && !cancel->load() && !g_appExiting.load()) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -1368,15 +1504,24 @@ static void fileCopyWorker(datasource::IDataSource* source,
             if (got == 0) {
                 if (cancel->load() || g_appExiting.load()) break;
                 if (pause && pause->load()) continue;
+                std::string read_err;
+                if (isFatalRemoteRead(source.get(), remote_failures, read_err)) {
+                    file_ok = false;
+                    not_found_error = (source->lastReadFailure() == datasource::ReadFailureKind::NotFound404);
+                    st->error = read_err;
+                    break;
+                }
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
                 continue;
             }
+            remote_failures = 0;
             {
                 std::lock_guard<std::mutex> lk(st->msg_mutex);
                 if (!st->stage_label.empty()) st->stage_label.clear();
             }
             if (std::fwrite(buf_data, 1, got, f) != got) {
                 file_ok = false;
+                disk_write_error = true;
                 st->error = "disk write failed";
                 break;
             }
@@ -1388,6 +1533,7 @@ static void fileCopyWorker(datasource::IDataSource* source,
         // is where the write fails.
         if (std::fclose(f) != 0 && file_ok) {
             file_ok = false;
+            disk_write_error = true;
             st->error = "disk write failed";
         }
 
@@ -1405,8 +1551,10 @@ static void fileCopyWorker(datasource::IDataSource* source,
             } else if (!file_ok) {
                 st->failed = true;
                 if (st->error.empty()) st->error = "disk write failed";
-                std::error_code e2;
-                std::filesystem::remove(file_dest, e2);
+                if (disk_write_error || not_found_error) {
+                    std::error_code e2;
+                    std::filesystem::remove(file_dest, e2);
+                }
             } else {
                 st->failed = true;
                 if (st->error.empty()) st->error = "download failed";
@@ -1421,8 +1569,9 @@ static void fileCopyWorker(datasource::IDataSource* source,
         if (retro_console_id.empty() && !is_homebrew && !is_pc && !no_install) {
             for (int idx : target_indices) {
                 if (cancel->load() || g_appExiting.load()) break;
-                if (idx < 0 || idx >= n) continue;
-                std::string rel_path = files[idx].path;
+                const auto* tf = findFile(idx);
+                if (!tf) continue;
+                std::string rel_path = tf->name;
                 std::filesystem::path dest_rel = resolveDestRel(rel_path);
                 std::string file_dest = (release_base / dest_rel).string();
 
@@ -1637,7 +1786,9 @@ static std::string resolvePlatformPath(const std::string& path) {
 // 3. Удаление временных архивов для экономии места на карте памяти
 // 4. Скачивание loose/overlay файлов (обновлений .nro, русификаторов) в sdmc:/switch/<game>/
 // 5. Скачивание и установка forwarder NSP через HybridNspInstaller в ОС Switch
-static void portInstallWorker(datasource::IDataSource* source,
+static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
+                              bool is_local_backend,
+                              const std::string& remote_url,
                               const std::string& hash,
                               const std::string& magnet,
                               const std::string& release_title,
@@ -1655,64 +1806,44 @@ static void portInstallWorker(datasource::IDataSource* source,
         return;
     }
 
-    tsnx_engine* eng = datasource::CustomEngineClient::instance().sharedEngine();
-    if (!eng) {
-        st->failed = true;
-        st->error = "app/ports/error_engine"_i18n;
-        return;
-    }
+    auto setStageLabel = [&](const std::string& label) {
+        std::lock_guard<std::mutex> lk(st->msg_mutex);
+        st->stage_label = label;
+    };
 
-    if (!tsnx_engine_has_torrent(eng, hash.c_str())) {
-        char out_hash[TSNX_MAX_HASH_LEN + 1] = {0};
-        if (!tsnx_engine_add_magnet_ex(eng, magnet.c_str(), -1, true,
-                                       reinterpret_cast<const volatile bool*>(cancel.get()),
-                                       out_hash, sizeof(out_hash))) {
-            st->failed = true;
-            st->error = "app/detail/auto_install_probe_failed"_i18n;
-            return;
-        }
-    }
-
-    int total_files = tsnx_engine_get_file_count(eng, hash.c_str());
-    if (total_files <= 0) {
+    std::vector<torrent::TorrentFileInfo> tfiles;
+    std::string resolve_err;
+    if (!resolveWorkerFiles(is_local_backend, remote_url, hash, magnet, cancel, pause,
+                            setStageLabel, tfiles, resolve_err)) {
         st->failed = true;
-        st->error = "app/detail/auto_install_probe_failed"_i18n;
+        st->error = is_local_backend
+            ? "app/detail/auto_install_probe_failed"_i18n
+            : (resolve_err.empty() ? "app/detail/auto_install_probe_failed"_i18n : resolve_err);
         return;
     }
-    std::vector<tsnx_file_info> files(total_files);
-    int n = tsnx_engine_get_files(eng, hash.c_str(), files.data(), total_files);
-    if (n <= 0) {
-        st->failed = true;
-        st->error = "app/detail/auto_install_probe_failed"_i18n;
-        return;
-    }
-    files.resize(static_cast<size_t>(n));
-    // Below files[idx] is addressed by the torrent file index: keep them in that order.
-    std::sort(files.begin(), files.end(), [](const tsnx_file_info& a, const tsnx_file_info& b) {
+    std::sort(tfiles.begin(), tfiles.end(), [](const torrent::TorrentFileInfo& a, const torrent::TorrentFileInfo& b) {
         return a.index < b.index;
     });
-    for (int i = 0; i < n; ++i) {
-        if (files[i].index != i) {
-            st->failed = true;
-            st->error = "app/detail/auto_install_probe_failed"_i18n;
-            util::logLine("port_installer: file #" + std::to_string(i) + " has index " + std::to_string(files[i].index));
-            return;
-        }
-    }
     if (!resume) resume = std::make_shared<PortInstallResume>();
 
-    std::vector<torrent::TorrentFileInfo> tfiles(n);
-    for (int i = 0; i < n; ++i) {
-        tfiles[i].index = files[i].index;
-        tfiles[i].name = files[i].path;
-        tfiles[i].size = files[i].size;
-        tfiles[i].wanted = true;
+    std::unordered_map<int, size_t> file_by_index;
+    file_by_index.reserve(tfiles.size());
+    for (size_t i = 0; i < tfiles.size(); ++i) {
+        file_by_index[tfiles[i].index] = i;
     }
+    auto findFile = [&](int idx) -> const torrent::TorrentFileInfo* {
+        auto it = file_by_index.find(idx);
+        if (it == file_by_index.end()) return nullptr;
+        return &tfiles[it->second];
+    };
+
     // The file list in the format of pctest/port_fixtures (grep port_file | cut -f2-).
-    for (int i = 0; i < n && i < 2000; ++i) {
-        util::logLine("port_file\t" + std::to_string(files[i].size) + "\t" + files[i].path);
+    for (size_t i = 0; i < tfiles.size() && i < 2000; ++i) {
+        util::logLine("port_file\t" + std::to_string(tfiles[i].size) + "\t" + tfiles[i].name);
     }
-    if (n > 2000) util::logLine("port_file: " + std::to_string(n - 2000) + " more files not logged");
+    if (tfiles.size() > 2000) {
+        util::logLine("port_file: " + std::to_string(tfiles.size() - 2000) + " more files not logged");
+    }
 
     if (!plan) {
         {
@@ -1807,8 +1938,8 @@ static void portInstallWorker(datasource::IDataSource* source,
 
     uint64_t total_dl_bytes = 0;
     for (int idx : target_indices) {
-        if (idx >= 0 && idx < n) {
-            total_dl_bytes += static_cast<uint64_t>(files[idx].size);
+        if (const auto* f = findFile(idx)) {
+            total_dl_bytes += static_cast<uint64_t>(f->size);
         }
     }
     st->dl_total.store(total_dl_bytes);
@@ -1816,9 +1947,13 @@ static void portInstallWorker(datasource::IDataSource* source,
     st->dl_progress.store(0.0f);
 
     // Настраиваем приоритеты в движке
-    for (int i = 0; i < n; ++i) {
-        bool wanted = (std::find(target_indices.begin(), target_indices.end(), files[i].index) != target_indices.end());
-        tsnx_engine_set_file_wanted(eng, hash.c_str(), files[i].index, wanted);
+    if (is_local_backend) {
+        if (tsnx_engine* eng = datasource::CustomEngineClient::instance().existingEngine()) {
+            for (const auto& tf : tfiles) {
+                bool wanted = (std::find(target_indices.begin(), target_indices.end(), tf.index) != target_indices.end());
+                tsnx_engine_set_file_wanted(eng, hash.c_str(), tf.index, wanted);
+            }
+        }
     }
 
     // Порядок: архивы, затем отдельные файлы поверх них (общие, потом файлы версии), затем ярлыки.
@@ -1838,8 +1973,9 @@ static void portInstallWorker(datasource::IDataSource* source,
     // Потоковое скачивание отдельного файла из раздачи по индексу
     auto streamDownloadFile = [&](int file_idx, const std::string& target_path,
                                   uint64_t& cumulative_written, uint64_t total_size) -> bool {
-        if (file_idx < 0 || file_idx >= n) return false;
-        uint64_t file_size = static_cast<uint64_t>(files[file_idx].size);
+        const auto* tf = findFile(file_idx);
+        if (!tf) return false;
+        uint64_t file_size = static_cast<uint64_t>(tf->size);
         std::string resolved_dest = resolvePlatformPath(target_path);
 
         {
@@ -1865,7 +2001,7 @@ static void portInstallWorker(datasource::IDataSource* source,
         source->setSchedulerEnabled(true);
         source->setCancelFlag(cancel.get());
         if (cancel->load() || !source->open(hash, file_idx)) {
-            st->error = brls::getStr("app/ports/error_open_stream", std::string(files[file_idx].path));
+            st->error = brls::getStr("app/ports/error_open_stream", tf->name);
             return false;
         }
 
@@ -1915,9 +2051,13 @@ static void portInstallWorker(datasource::IDataSource* source,
         std::setvbuf(f, reinterpret_cast<char*>(fbuf.data()), _IOFBF, kChunk);
         std::vector<unsigned char> buf(kChunk);
         bool ok = true;
+        bool disk_write_error = false;
+        bool not_found_error = false;
+        int remote_failures = 0;
 
         while (offset < file_size && !cancel->load() && !g_appExiting.load()) {
             if (pause && pause->load()) {
+                remote_failures = 0;
                 std::fflush(f);
                 while (pause->load() && !cancel->load() && !g_appExiting.load()) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -1930,11 +2070,20 @@ static void portInstallWorker(datasource::IDataSource* source,
             if (got == 0) {
                 if (cancel->load() || g_appExiting.load()) break;
                 if (pause && pause->load()) continue;
+                std::string read_err;
+                if (isFatalRemoteRead(source.get(), remote_failures, read_err)) {
+                    ok = false;
+                    not_found_error = (source->lastReadFailure() == datasource::ReadFailureKind::NotFound404);
+                    st->error = read_err;
+                    break;
+                }
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
                 continue;
             }
+            remote_failures = 0;
             if (std::fwrite(buf.data(), 1, got, f) != got) {
                 ok = false;
+                disk_write_error = true;
                 st->error = brls::getStr("app/ports/error_write", resolved_dest);
                 break;
             }
@@ -1948,7 +2097,11 @@ static void portInstallWorker(datasource::IDataSource* source,
                 st->dl_progress.store(p);
             }
         }
-        std::fclose(f);
+        if (std::fclose(f) != 0 && ok) {
+            ok = false;
+            disk_write_error = true;
+            st->error = brls::getStr("app/ports/error_write", resolved_dest);
+        }
 
         if (ok && offset >= file_size) {
             source->notifyStreamingComplete(true);
@@ -1960,7 +2113,7 @@ static void portInstallWorker(datasource::IDataSource* source,
                 std::error_code ec;
                 std::filesystem::remove(resolved_dest, ec);
                 if (st->error.empty()) st->error = "app/ports/error_cancelled"_i18n;
-            } else if (!ok) {
+            } else if (!ok && (disk_write_error || not_found_error)) {
                 std::error_code ec;
                 std::filesystem::remove(resolved_dest, ec);
             }
@@ -1975,14 +2128,15 @@ static void portInstallWorker(datasource::IDataSource* source,
         std::vector<datasource::ConcatDataSource::Volume> volumes;
         arch_size = 0;
         for (int vi : (a.volume_indices.empty() ? std::vector<int>{a.file_index} : a.volume_indices)) {
-            uint64_t vsz = (vi >= 0 && vi < n) ? static_cast<uint64_t>(files[vi].size) : 0;
+            const auto* vf = findFile(vi);
+            uint64_t vsz = vf ? static_cast<uint64_t>(vf->size) : 0;
             volumes.push_back({vi, vsz});
             arch_size += vsz;
         }
         concat.reset();
-        datasource::IDataSource* s = source;
+        datasource::IDataSource* s = source.get();
         if (volumes.size() > 1) {
-            concat = std::make_unique<datasource::ConcatDataSource>(source, hash, volumes);
+            concat = std::make_unique<datasource::ConcatDataSource>(source.get(), hash, volumes);
             s = concat.get();
         }
         source->setSchedulerEnabled(true);
@@ -2046,10 +2200,10 @@ static void portInstallWorker(datasource::IDataSource* source,
             need += a.uncompressed_size > 0 ? a.uncompressed_size : static_cast<uint64_t>(a.compressed_size);
         }
         for (int idx : loose_indices) {
-            if (idx >= 0 && idx < n) need += static_cast<uint64_t>(files[idx].size);
+            if (const auto* f = findFile(idx)) need += static_cast<uint64_t>(f->size);
         }
         for (int idx : forwarder_indices) {
-            if (idx >= 0 && idx < n) need += static_cast<uint64_t>(files[idx].size);
+            if (const auto* f = findFile(idx)) need += static_cast<uint64_t>(f->size);
         }
         need += need / 50 + 64ULL * 1024 * 1024;
         int64_t sd_free = 0;
@@ -2225,9 +2379,10 @@ static void portInstallWorker(datasource::IDataSource* source,
             const std::string resolved = resolvePlatformPath(dit->second);
             if (resume->done_files.count(idx)) {
                 std::error_code ec;
-                if (std::filesystem::exists(resolved, ec) &&
-                    std::filesystem::file_size(resolved, ec) == static_cast<uint64_t>(files[idx].size)) {
-                    overall_dl_written += static_cast<uint64_t>(files[idx].size);
+                const auto* lf = findFile(idx);
+                if (lf && std::filesystem::exists(resolved, ec) &&
+                    std::filesystem::file_size(resolved, ec) == static_cast<uint64_t>(lf->size)) {
+                    overall_dl_written += static_cast<uint64_t>(lf->size);
                     continue;   // retry: already copied
                 }
                 resume->done_files.erase(idx);
@@ -2254,8 +2409,9 @@ static void portInstallWorker(datasource::IDataSource* source,
     for (int forwarder_nsp_idx : forwarder_indices) {
         if (cancel->load() || st->failed.load()) break;
         const int current_stage = std::min(stage_num, total_stages);
-        const std::string nsp_name = (forwarder_nsp_idx >= 0 && forwarder_nsp_idx < n)
-            ? std::filesystem::path(files[forwarder_nsp_idx].path).filename().string()
+        const auto* fw_file = findFile(forwarder_nsp_idx);
+        const std::string nsp_name = fw_file
+            ? std::filesystem::path(fw_file->name).filename().string()
             : plan->forwarder_nsp_name;
 
         {
@@ -2511,7 +2667,7 @@ DownloadManager::~DownloadManager() {
 
 void DownloadManager::shutdown() {
     g_appExiting.store(true);
-    datasource::CustomEngineClient::instance().cancelProbe();
+    cancelProbe();
 
     if (progress_thread_running_.load()) {
         progress_thread_running_.store(false);
@@ -2522,6 +2678,7 @@ void DownloadManager::shutdown() {
     }
 
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+    const bool local_backend = isLocalBackend();
 
     for (auto& item : queue_) {
         if (item.cancel_flag) {
@@ -2544,15 +2701,21 @@ void DownloadManager::shutdown() {
         }
         if (item.game_install_source) item.game_install_source->close();
         if (item.game_stage_source) item.game_stage_source->close();
+        if (local_backend) {
+            if (item.file_dl_source) item.file_dl_source->close();
+            if (item.port_install_source) item.port_install_source->close();
+        }
     }
 
     has_open_pending_.store(false);
 
     stopAllStreamConsumers();
 
-    datasource::IDataSource* source = ds_manager_.getSource();
-    if (source) {
-        source->close();
+    if (local_backend) {
+        datasource::IDataSource* source = ds_manager_.getSource();
+        if (source) {
+            source->close();
+        }
     }
 
     // source->close() выше разблокирует заблокированные в source->read() воркеры
@@ -2574,6 +2737,14 @@ void DownloadManager::shutdown() {
         if (item.game_stage_worker) item.game_stage_worker.reset();
         if (item.port_install_worker) {
             item.port_install_worker.reset();
+        }
+        if (item.file_dl_source) {
+            item.file_dl_source->close();
+            item.file_dl_source.reset();
+        }
+        if (item.port_install_source) {
+            item.port_install_source->close();
+            item.port_install_source.reset();
         }
         if (item.game_stage_state) {
             const auto total = item.game_stage_state->total.load();
@@ -2969,7 +3140,7 @@ public:
 };
 
 static void removeTorrentNow(const std::string& hash) {
-    tsnx_engine* eng = datasource::CustomEngineClient::instance().sharedEngine();
+    tsnx_engine* eng = datasource::CustomEngineClient::instance().existingEngine();
     if (eng) {
         tsnx_engine_remove_torrent(eng, hash.c_str());
     }
@@ -3330,6 +3501,53 @@ void DownloadManager::stopAllStreamConsumers() {
     }
 }
 
+void DownloadManager::cancelProbe() {
+    datasource::CustomEngineClient::instance().cancelProbe();
+    remote_probe_cancel_seq_.fetch_add(1);
+    std::lock_guard<std::mutex> lock(remote_probe_mtx_);
+    for (auto it = remote_probe_cancels_.begin(); it != remote_probe_cancels_.end();) {
+        if (auto flag = it->lock()) {
+            flag->store(true);
+            ++it;
+        } else {
+            it = remote_probe_cancels_.erase(it);
+        }
+    }
+}
+
+void DownloadManager::refreshRemoteServer() {
+    if (!torrent_) return;
+    const std::string desired_url = ds_manager_.remoteUrl();
+    if (!desired_url.empty()) {
+        const std::string prev = torrent_->getServerUrl();
+        torrent_->setServerUrl(desired_url);
+        if (torrent_->getServerUrl() == prev) {
+            torrent_->refreshReachability();
+        }
+    } else {
+        torrent_->refreshReachability();
+    }
+}
+
+void DownloadManager::releaseRemoteTorrentIfUnneeded(size_t self_index, DownloadItem& item) {
+    const std::string hash = itemTorrentHash(item);
+    if (!torrent_) {
+        item.torrent_id = -1;
+        return;
+    }
+    if (!hash.empty() && torrentStillNeeded(queue_, self_index, hash)) {
+        util::logLine("download: keeping remote torrent active for another queued item, hash=" + hash);
+        item.torrent_id = -1;
+        return;
+    }
+    if (item.torrent_id >= 0) {
+        torrent_->cancelTorrent(item.torrent_id);
+        item.torrent_id = -1;
+    } else if (!hash.empty()) {
+        torrent_->removeTorrentByHash(hash);
+    }
+}
+
 void DownloadManager::handleFileDownload(size_t index,
                                          const std::vector<torrent::TorrentInfo>& list,
                                          std::chrono::steady_clock::time_point now) {
@@ -3337,27 +3555,56 @@ void DownloadManager::handleFileDownload(size_t index,
     auto& item = queue_[index];
     if (item.state == DownloadState::Paused || item.state == DownloadState::Failed) return;
 
+    const bool local_backend = isLocalBackend();
+    const unsigned long long cur_written = item.file_dl_state ? item.file_dl_state->written.load() : 0ULL;
+    double measured_kbps = -1.0;
+    if (item.file_dl_dispatched && item.file_dl_state) {
+        if (item.dl_speed_last_at.time_since_epoch().count() == 0 || cur_written < item.dl_speed_last_bytes) {
+            item.dl_speed_last_at = now;
+            item.dl_speed_last_bytes = cur_written;
+        } else {
+            const double dt = std::chrono::duration<double>(now - item.dl_speed_last_at).count();
+            if (dt >= 0.5) {
+                measured_kbps = static_cast<double>(cur_written - item.dl_speed_last_bytes) / 1024.0 / dt;
+                item.dl_speed_last_at = now;
+                item.dl_speed_last_bytes = cur_written;
+            }
+        }
+    }
+
     // Живая сетевая статистика из списка торрентов движка (тот же сглаживатель,
     // что и в обычном пути), чтобы UI показывал скорость/пиров и для файла.
+    bool matched = false;
     if (!item.torrent_hash.empty()) {
         for (const auto& t : list) {
             if (!equalsIgnoreCase(item.torrent_hash, t.hash)) continue;
+            matched = true;
             item.seeds = t.seeds;
             item.peers = t.peers;
             item.known_peers = t.known_peers;
             item.dht = t.dht;
-            if (t.download_speed_kbps >= 0.0f) {
+            float sampled = t.download_speed_kbps;
+            if (!local_backend && measured_kbps >= 0.0) {
+                sampled = std::max(sampled, static_cast<float>(measured_kbps));
+            }
+            if (sampled >= 0.0f) {
                 item.download_speed_kbps = smoothDownloadSpeedKbps(item.download_speed_kbps,
-                                                                   t.download_speed_kbps,
+                                                                   sampled,
                                                                    item.speed_sample_at, now);
             }
             item.speed_sample_at = now;
             break;
         }
     }
+    if (!matched && !local_backend && measured_kbps >= 0.0) {
+        item.download_speed_kbps = smoothDownloadSpeedKbps(item.download_speed_kbps,
+                                                           static_cast<float>(measured_kbps),
+                                                           item.speed_sample_at, now);
+        item.speed_sample_at = now;
+    }
 
     if (!item.file_dl_dispatched) {
-        auto* source = ds_manager_.getSource();
+        auto source = ds_manager_.createSource();
         if (!source) {
             item.state = DownloadState::Failed;
             item.error_message = "Data source is unavailable";
@@ -3368,13 +3615,16 @@ void DownloadManager::handleFileDownload(size_t index,
         if (item.file_dl_pause) item.file_dl_pause->store(false);
 
         source->setTorrentContext(item.torrent_hash, normalizeTorrentLink(item.magnet), "");
+        item.file_dl_source = source;
         auto cancel = item.file_dl_cancel;
         auto pause = item.file_dl_pause;
         auto st = item.file_dl_state = std::make_shared<FileDownloadState>();
+        const std::string remote_url = ds_manager_.remoteUrl();
         const std::string hash = item.torrent_hash;
         const std::string magnet = normalizeTorrentLink(item.magnet);
         const std::string title = item.title;
         const int idx = item.forced_file_index;
+        const std::string forced_name = item.forced_stream_name;
         const auto sel_files = item.selected_files;
         const bool is_hb = item.is_homebrew;
         const std::string retro_cid = item.retro_console_id;
@@ -3383,16 +3633,19 @@ void DownloadManager::handleFileDownload(size_t index,
         const std::string title_id = item.title_id;
         const std::string cover_url = item.cover_url;
         const std::string topic_id = item.topic_id;
+        item.dl_speed_last_bytes = 0;
+        item.dl_speed_last_at = now;
 
         item.file_dl_worker = std::make_shared<std::future<void>>(
-            std::async(std::launch::async, [source, hash, magnet, title, title_id, cover_url, topic_id, idx, sel_files, is_hb, retro_cid, is_pc, no_inst, cancel, pause, st]() {
-                fileCopyWorker(source, hash, magnet, title, title_id, cover_url, topic_id, idx, sel_files, is_hb, retro_cid, is_pc, no_inst, cancel, pause, st);
+            std::async(std::launch::async, [source, local_backend, remote_url, hash, magnet, title, title_id, cover_url, topic_id, idx, forced_name, sel_files, is_hb, retro_cid, is_pc, no_inst, cancel, pause, st]() {
+                fileCopyWorker(source, local_backend, remote_url, hash, magnet, title, title_id, cover_url, topic_id, idx, forced_name, sel_files, is_hb, retro_cid, is_pc, no_inst, cancel, pause, st);
             }));
         item.file_dl_dispatched = true;
         util::logLine("download: file download started hash=" + hash +
                       " title='" + title + "' index=" + std::to_string(idx) +
                       " is_homebrew=" + (is_hb ? "true" : "false") +
-                      " retro=" + retro_cid);
+                      " retro=" + retro_cid +
+                      (local_backend ? " backend=local" : " backend=remote"));
         return;
     }
 
@@ -3412,6 +3665,8 @@ void DownloadManager::handleFileDownload(size_t index,
             std::lock_guard<std::mutex> lk(item.file_dl_state->msg_mutex);
             if (!item.file_dl_state->stage_label.empty()) {
                 item.install_stage_label = item.file_dl_state->stage_label;
+            } else if (!item.install_stage_label.empty()) {
+                item.install_stage_label.clear();
             }
             if (!item.file_dl_state->dest.empty()) {
                 item.file_dl_dest = item.file_dl_state->dest;
@@ -3423,6 +3678,10 @@ void DownloadManager::handleFileDownload(size_t index,
     item.file_dl_worker->get();
     item.file_dl_worker.reset();
     item.file_dl_dispatched = false;
+    if (item.file_dl_source) {
+        item.file_dl_source->close();
+        item.file_dl_source.reset();
+    }
 
     if (item.file_dl_state && item.file_dl_state->failed.load()) {
         if (g_appExiting.load()) {
@@ -3438,17 +3697,12 @@ void DownloadManager::handleFileDownload(size_t index,
         item.state = DownloadState::Failed;
         item.error_message = item.file_dl_state->error.empty()
             ? "Failed to download file" : item.file_dl_state->error;
-        {
-            std::lock_guard<std::mutex> lk(item.file_dl_state->msg_mutex);
-            if (!item.file_dl_state->dest.empty()) {
-                std::error_code ec;
-                std::filesystem::remove(item.file_dl_state->dest, ec);
-            }
-        }
         item.install_written = item.file_dl_state->written.load();
         item.install_total = item.file_dl_state->total.load();
         item.bytes_downloaded = item.install_written;
         item.download_total_bytes = item.install_total;
+        item.download_speed_kbps = 0.0f;
+        item.speed_sample_at = std::chrono::steady_clock::time_point{};
         if (item.finish_time.time_since_epoch().count() == 0) {
             item.finish_time = std::chrono::steady_clock::now();
             if (item.start_time.time_since_epoch().count() > 0) {
@@ -3458,7 +3712,11 @@ void DownloadManager::handleFileDownload(size_t index,
             }
             if (item.elapsed_seconds <= 0) item.elapsed_seconds = 1;
         }
-        releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+        if (local_backend) {
+            releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+        } else {
+            releaseRemoteTorrentIfUnneeded(index, item);
+        }
         util::logLine("download: file download failed: " + item.error_message);
         return;
     }
@@ -3466,6 +3724,8 @@ void DownloadManager::handleFileDownload(size_t index,
     item.state = DownloadState::Completed;
     item.progress = 1.0f;
     item.install_progress = 1.0f;
+    item.download_speed_kbps = 0.0f;
+    item.speed_sample_at = std::chrono::steady_clock::time_point{};
     if (item.finish_time.time_since_epoch().count() == 0) {
         item.finish_time = std::chrono::steady_clock::now();
         if (item.start_time.time_since_epoch().count() > 0) {
@@ -3484,7 +3744,11 @@ void DownloadManager::handleFileDownload(size_t index,
         if (!item.file_dl_state->dest.empty()) item.file_dl_dest = item.file_dl_state->dest;
         item.retro_result_key = item.file_dl_state->result_key;
     }
-    releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+    if (local_backend) {
+        releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+    } else {
+        releaseRemoteTorrentIfUnneeded(index, item);
+    }
     checkAndNotifyReleaseComplete(queue_, item);
 }
 
@@ -3495,28 +3759,57 @@ void DownloadManager::handlePortAutoInstall(size_t index,
     auto& item = queue_[index];
     if (item.state == DownloadState::Paused || item.state == DownloadState::Failed) return;
 
+    const bool local_backend = isLocalBackend();
+    const unsigned long long cur_written = item.port_install_state ? item.port_install_state->dl_written.load() : 0ULL;
+    double measured_kbps = -1.0;
+    if (item.port_install_dispatched && item.port_install_state) {
+        if (item.dl_speed_last_at.time_since_epoch().count() == 0 || cur_written < item.dl_speed_last_bytes) {
+            item.dl_speed_last_at = now;
+            item.dl_speed_last_bytes = cur_written;
+        } else {
+            const double dt = std::chrono::duration<double>(now - item.dl_speed_last_at).count();
+            if (dt >= 0.5) {
+                measured_kbps = static_cast<double>(cur_written - item.dl_speed_last_bytes) / 1024.0 / dt;
+                item.dl_speed_last_at = now;
+                item.dl_speed_last_bytes = cur_written;
+            }
+        }
+    }
+
+    bool matched = false;
     if (!item.torrent_hash.empty()) {
         for (const auto& t : list) {
             if (!equalsIgnoreCase(item.torrent_hash, t.hash)) continue;
+            matched = true;
             item.seeds = t.seeds;
             item.peers = t.peers;
             item.known_peers = t.known_peers;
             item.dht = t.dht;
-            if (t.download_speed_kbps >= 0.0f) {
+            float sampled = t.download_speed_kbps;
+            if (!local_backend && measured_kbps >= 0.0) {
+                sampled = std::max(sampled, static_cast<float>(measured_kbps));
+            }
+            if (sampled >= 0.0f) {
                 item.download_speed_kbps = smoothDownloadSpeedKbps(item.download_speed_kbps,
-                                                                   t.download_speed_kbps,
+                                                                   sampled,
                                                                    item.speed_sample_at, now);
             }
             item.speed_sample_at = now;
             break;
         }
     }
+    if (!matched && !local_backend && measured_kbps >= 0.0) {
+        item.download_speed_kbps = smoothDownloadSpeedKbps(item.download_speed_kbps,
+                                                           static_cast<float>(measured_kbps),
+                                                           item.speed_sample_at, now);
+        item.speed_sample_at = now;
+    }
 
     if (!item.port_install_dispatched) {
         // A cancelled worker of the same torrent still holds the stream: wait for it.
         reapRetiredWorkers();
         if (hasRetiredWorker(item.torrent_hash)) return;
-        auto* source = ds_manager_.getSource();
+        auto source = ds_manager_.createSource();
         if (!source) {
             item.state = DownloadState::Failed;
             item.error_message = "app/ports/error_engine"_i18n;
@@ -3527,9 +3820,11 @@ void DownloadManager::handlePortAutoInstall(size_t index,
         if (item.port_install_pause) item.port_install_pause->store(false);
 
         source->setTorrentContext(item.torrent_hash, normalizeTorrentLink(item.magnet), "");
+        item.port_install_source = source;
         auto cancel = item.port_install_cancel;
         auto pause = item.port_install_pause;
         auto st = item.port_install_state = std::make_shared<PortInstallProgressState>();
+        const std::string remote_url = ds_manager_.remoteUrl();
         const std::string hash = item.torrent_hash;
         const std::string magnet = normalizeTorrentLink(item.magnet);
         const std::string title = item.title;
@@ -3539,14 +3834,17 @@ void DownloadManager::handlePortAutoInstall(size_t index,
         const bool with_optional = item.port_include_optional;
         if (!item.port_resume) item.port_resume = std::make_shared<PortInstallResume>();
         auto resume = item.port_resume;
+        item.dl_speed_last_bytes = 0;
+        item.dl_speed_last_at = now;
 
         item.port_install_worker = std::make_shared<std::future<void>>(
-            std::async(std::launch::async, [source, hash, magnet, title, topic_id, plan, variant_idx, with_optional, cancel, pause, st, resume]() {
-                portInstallWorker(source, hash, magnet, title, topic_id, plan, variant_idx, with_optional, cancel, pause, st, resume);
+            std::async(std::launch::async, [source, local_backend, remote_url, hash, magnet, title, topic_id, plan, variant_idx, with_optional, cancel, pause, st, resume]() {
+                portInstallWorker(source, local_backend, remote_url, hash, magnet, title, topic_id, plan, variant_idx, with_optional, cancel, pause, st, resume);
             }));
         item.port_install_dispatched = true;
         util::logLine("download: port auto install started hash=" + hash +
-                      " title='" + title + "' variant=" + std::to_string(variant_idx));
+                      " title='" + title + "' variant=" + std::to_string(variant_idx) +
+                      (local_backend ? " backend=local" : " backend=remote"));
         return;
     }
 
@@ -3589,11 +3887,17 @@ void DownloadManager::handlePortAutoInstall(size_t index,
     item.port_install_worker->get();
     item.port_install_worker.reset();
     item.port_install_dispatched = false;
+    if (item.port_install_source) {
+        item.port_install_source->close();
+        item.port_install_source.reset();
+    }
 
     if (item.port_install_state && item.port_install_state->failed.load()) {
         item.state = DownloadState::Failed;
         item.error_message = item.port_install_state->error.empty()
             ? "app/ports/error_failed"_i18n : item.port_install_state->error;
+        item.download_speed_kbps = 0.0f;
+        item.speed_sample_at = std::chrono::steady_clock::time_point{};
         if (item.finish_time.time_since_epoch().count() == 0) {
             item.finish_time = std::chrono::steady_clock::now();
             if (item.start_time.time_since_epoch().count() > 0) {
@@ -3603,7 +3907,11 @@ void DownloadManager::handlePortAutoInstall(size_t index,
             }
             if (item.elapsed_seconds <= 0) item.elapsed_seconds = 1;
         }
-        releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+        if (local_backend) {
+            releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+        } else {
+            releaseRemoteTorrentIfUnneeded(index, item);
+        }
         util::logLine("download: port install failed: " + item.error_message);
         return;
     }
@@ -3611,6 +3919,8 @@ void DownloadManager::handlePortAutoInstall(size_t index,
     item.state = DownloadState::Completed;
     item.progress = 1.0f;
     item.install_progress = 1.0f;
+    item.download_speed_kbps = 0.0f;
+    item.speed_sample_at = std::chrono::steady_clock::time_point{};
     if (item.download_total_bytes > 0) item.bytes_downloaded = item.download_total_bytes;
     if (item.install_total > 0) item.install_written = item.install_total;
     item.install_stage_label = "app/ports/stage_done"_i18n;
@@ -3635,7 +3945,11 @@ void DownloadManager::handlePortAutoInstall(size_t index,
         }
         if (item.elapsed_seconds <= 0) item.elapsed_seconds = 1;
     }
-    releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+    if (local_backend) {
+        releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+    } else {
+        releaseRemoteTorrentIfUnneeded(index, item);
+    }
     checkAndNotifyReleaseComplete(queue_, item);
 }
 
@@ -3721,7 +4035,11 @@ bool DownloadManager::startDownload(size_t index) {
     item.file_dl_worker.reset();
     if (item.file_dl_cancel) item.file_dl_cancel->store(false);
     item.file_dl_state.reset();
+    item.file_dl_source.reset();
     item.file_dl_dest.clear();
+    item.port_install_source.reset();
+    item.dl_speed_last_bytes = 0;
+    item.dl_speed_last_at = std::chrono::steady_clock::time_point{};
 
     if (local_mode_only) {
         item.torrent_hash = local_hash;
@@ -3767,7 +4085,7 @@ void DownloadManager::startNextDownload() {
         for (size_t i : resume_waiting) {
             if (hasOtherActiveWork(i)) continue;
             auto& item = queue_[i];
-            resumePausedItem(item);
+            resumePausedItem(item, isLocalBackend());
             util::logLine("download: resumed queued task index=" +
                           std::to_string(i) + " title=" + item.title);
             return;
@@ -3831,8 +4149,7 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
     const bool is_local_client = (isLocalBackend());
     if (torrent_ && !is_local_client) {
         const auto poll_interval = std::chrono::milliseconds(800);
-        if (last_torrent_list_.empty() ||
-            last_torrent_list_poll_.time_since_epoch().count() == 0 ||
+        if (last_torrent_list_poll_.time_since_epoch().count() == 0 ||
             (now - last_torrent_list_poll_) >= poll_interval) {
             auto fresh_list = torrent_->getTorrentList();
             if (!fresh_list.empty()) {
@@ -3885,7 +4202,7 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
 
         if (item.game_stage_dispatched) {
             if (item.state == DownloadState::Paused) {
-                if (!item.torrent_hash.empty()) {
+                if (is_local_client && !item.torrent_hash.empty()) {
                     tsnx_engine_pause_torrent(nullptr, item.torrent_hash.c_str());
                 }
                 item.download_speed_kbps = 0.0f;
@@ -4027,11 +4344,12 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
                         }
                         if (item.elapsed_seconds <= 0) item.elapsed_seconds = 1;
                     }
-                    if (item.torrent_id >= 0) {
-                        torrent_->cancelTorrent(item.torrent_id);
-                    }
-                    if (!item.torrent_hash.empty()) {
-                        releaseTorrentIfUnneeded(queue_, i, item.torrent_hash);
+                    if (is_local_client) {
+                        if (!item.torrent_hash.empty()) {
+                            releaseTorrentIfUnneeded(queue_, i, item.torrent_hash);
+                        }
+                    } else {
+                        releaseRemoteTorrentIfUnneeded(i, item);
                     }
                     util::logLine("download: hybrid install failed: " + item.error_message);
                 } else {
@@ -4066,11 +4384,12 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
                         }
                         if (item.elapsed_seconds <= 0) item.elapsed_seconds = 1;
                     }
-                    if (item.torrent_id >= 0) {
-                        torrent_->cancelTorrent(item.torrent_id);
-                    }
-                    if (!item.torrent_hash.empty()) {
-                        releaseTorrentIfUnneeded(queue_, i, item.torrent_hash);
+                    if (is_local_client) {
+                        if (!item.torrent_hash.empty()) {
+                            releaseTorrentIfUnneeded(queue_, i, item.torrent_hash);
+                        }
+                    } else {
+                        releaseRemoteTorrentIfUnneeded(i, item);
                     }
                     util::logLine("download: hybrid install completed: " + item.title);
                     checkAndNotifyReleaseComplete(queue_, item);
@@ -4104,17 +4423,15 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
             continue;
         }
 
-        // Homebrew ports: multi-phase auto install pipeline
-        if (isLocalBackend() &&
-            item.state == DownloadState::Downloading &&
+        // Homebrew ports: multi-phase auto install pipeline (both built-in engine & TorrServer)
+        if (item.state == DownloadState::Downloading &&
             item.is_port_auto_install) {
             handlePortAutoInstall(i, list, now);
             continue;
         }
 
         // Homebrew/ports, retro ROMs, PC games, no-install, or non-game files: download directly without installation
-        if (isLocalBackend() &&
-            item.state == DownloadState::Downloading &&
+        if (item.state == DownloadState::Downloading &&
             (item.is_homebrew ||
              item.is_pc ||
              item.no_install ||
@@ -4198,7 +4515,8 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
 
                 // Self-heal a pause that raced the stream open: the engine
                 // torrent may have landed after pause_torrent() ran.
-                if (item.state == DownloadState::Paused &&
+                if (is_local_client &&
+                    item.state == DownloadState::Paused &&
                     !item.torrent_hash.empty()) {
                     tsnx_engine_pause_torrent(nullptr, item.torrent_hash.c_str());
                 }
@@ -4248,7 +4566,15 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
                     item.torrent_hash = t.hash;
                 }
 
-                if (!item.preload_started && item.torrent_id >= 0) {
+                const bool switch_install_candidate =
+                    item.state == DownloadState::Downloading &&
+                    !item.is_port_auto_install &&
+                    !item.is_homebrew &&
+                    !item.is_pc &&
+                    !item.no_install &&
+                    item.retro_console_id.empty();
+
+                if (switch_install_candidate && !item.preload_started && item.torrent_id >= 0) {
                     int chosen_index = -1;
                     std::string chosen_stream_name;
 
@@ -4293,7 +4619,7 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
                     }
                 }
 
-                if (!item.hybrid_installer && !item.preload_started &&
+                if (switch_install_candidate && !item.hybrid_installer && !item.preload_started &&
                     !item.stream_ready && item.torrent_id >= 0) {
                     std::vector<std::string> paths;
                     std::string name;
@@ -4366,7 +4692,9 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
 
             if (!matched &&
                 item.state == DownloadState::Downloading &&
+                !item.is_port_auto_install &&
                 !item.is_homebrew &&
+                !item.is_pc &&
                 !item.no_install &&
                 item.retro_console_id.empty() &&
                 !item.auto_hybrid_started &&
@@ -4589,12 +4917,12 @@ bool DownloadManager::startGameStage(size_t index,
         item.bytes_downloaded = item.download_total_bytes;
         item.progress = 1.0f;
         item.state = DownloadState::Downloading;
-        if (item.torrent_id >= 0 && torrent_) {
-            torrent_->cancelTorrent(item.torrent_id);
-            item.torrent_id = -1;
-        }
-        if (!item.torrent_hash.empty()) {
-            releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+        if (isLocalBackend()) {
+            if (!item.torrent_hash.empty()) {
+                releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+            }
+        } else {
+            releaseRemoteTorrentIfUnneeded(index, item);
         }
         util::logLine("download: game package staged: " + item.game_stage_path);
         return true;
@@ -4649,12 +4977,12 @@ bool DownloadManager::startGameStage(size_t index,
             item.game_staged = true;
             item.bytes_downloaded = file_size;
             item.progress = 1.0f;
-            if (item.torrent_id >= 0 && torrent_) {
-                torrent_->cancelTorrent(item.torrent_id);
-                item.torrent_id = -1;
-            }
-            if (!item.torrent_hash.empty()) {
-                releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+            if (isLocalBackend()) {
+                if (!item.torrent_hash.empty()) {
+                    releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+                }
+            } else {
+                releaseRemoteTorrentIfUnneeded(index, item);
             }
             return true;
         }
@@ -5026,8 +5354,12 @@ bool DownloadManager::startHybridInstall(size_t index) {
                 }
                 item.state = DownloadState::Failed;
                 item.error_message = "Installer start task invalid state";
-                if (!item.torrent_hash.empty() && isLocalBackend()) {
-                    releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+                if (isLocalBackend()) {
+                    if (!item.torrent_hash.empty()) {
+                        releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+                    }
+                } else {
+                    releaseRemoteTorrentIfUnneeded(index, item);
                 }
                 return false;
             }
@@ -5058,8 +5390,12 @@ bool DownloadManager::startHybridInstall(size_t index) {
                     item.game_install_source.reset();
                 }
                 item.state = DownloadState::Failed;
-                if (!item.torrent_hash.empty() && isLocalBackend()) {
-                    releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+                if (isLocalBackend()) {
+                    if (!item.torrent_hash.empty()) {
+                        releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+                    }
+                } else {
+                    releaseRemoteTorrentIfUnneeded(index, item);
                 }
                 return false;
             }
@@ -5080,8 +5416,12 @@ bool DownloadManager::startHybridInstall(size_t index) {
             }
             item.state = DownloadState::Failed;
             item.error_message = "Stream open task lost.";
-            if (!item.torrent_hash.empty() && isLocalBackend()) {
-                releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+            if (isLocalBackend()) {
+                if (!item.torrent_hash.empty()) {
+                    releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+                }
+            } else {
+                releaseRemoteTorrentIfUnneeded(index, item);
             }
             return false;
         }
@@ -5117,8 +5457,12 @@ bool DownloadManager::startHybridInstall(size_t index) {
             }
             item.state = DownloadState::Failed;
             item.error_message = "Failed to open stream (metadata timeout or error).";
-            if (!item.torrent_hash.empty() && isLocalBackend()) {
-                releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+            if (isLocalBackend()) {
+                if (!item.torrent_hash.empty()) {
+                    releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+                }
+            } else {
+                releaseRemoteTorrentIfUnneeded(index, item);
             }
             return false;
         }
@@ -5285,6 +5629,8 @@ bool DownloadManager::cancelDownload(size_t index, bool preserve_game_stage) {
     // was actively downloading/installing. Cancelling a queued or paused item must
     // NOT close the active data source of another running download!
     if (isLocalBackend() && is_active_item && !item.game_stage_dispatched) {
+        if (item.file_dl_source) item.file_dl_source->close();
+        if (item.port_install_source) item.port_install_source->close();
         if (auto* source = ds_manager_.getSource()) {
             source->close();
             util::logLine("download: closed local data source after cancel hash=" +
@@ -5309,14 +5655,20 @@ bool DownloadManager::cancelDownload(size_t index, bool preserve_game_stage) {
     }
 
     // The file-copy worker polls file_dl_cancel and is unblocked by the
-    // source->close() above; reset its future only now so the join cannot hang.
+    // source->close() (local) or curl cancel flag (remote) above; reset its
+    // future only now so the join cannot hang.
     if (item.file_dl_worker) {
         item.file_dl_worker.reset();
+    }
+    if (item.file_dl_source) {
+        item.file_dl_source->close();
+        item.file_dl_source.reset();
     }
     if (item.game_stage_worker) {
         item.game_stage_worker.reset();
     }
     retirePortWorker(item);   // never wait for the port worker under queue_mutex_
+    item.port_install_source.reset();
     item.file_dl_dispatched = false;
     item.file_dl_state.reset();
     item.file_dl_dest.clear();
@@ -5345,10 +5697,12 @@ bool DownloadManager::cancelDownload(size_t index, bool preserve_game_stage) {
     }
     item.installer.closeStream();
 
-    if (item.torrent_id >= 0 && torrent_) {
-        torrent_->cancelTorrent(item.torrent_id);
-    } else if (!item.torrent_hash.empty()) {
-        releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+    if (isLocalBackend()) {
+        if (!item.torrent_hash.empty()) {
+            releaseTorrentIfUnneeded(queue_, index, item.torrent_hash);
+        }
+    } else {
+        releaseRemoteTorrentIfUnneeded(index, item);
     }
     item.state = DownloadState::Cancelled;
     item.resume_requested = false;
@@ -5427,12 +5781,21 @@ void DownloadManager::resetItemForQueue(DownloadItem& item) {
         item.probe_job.reset();
     }
     if (item.file_dl_worker) {
+        if (item.file_dl_cancel) item.file_dl_cancel->store(true);
+        if (isLocalBackend() && item.file_dl_source) item.file_dl_source->close();
         item.file_dl_worker.reset();
     }
+    if (item.file_dl_source) {
+        item.file_dl_source->close();
+        item.file_dl_source.reset();
+    }
     retirePortWorker(item);   // never wait for the port worker under queue_mutex_
+    item.port_install_source.reset();
     item.file_dl_dispatched = false;
     item.file_dl_state.reset();
     item.file_dl_dest.clear();
+    item.dl_speed_last_bytes = 0;
+    item.dl_speed_last_at = std::chrono::steady_clock::time_point{};
     item.port_install_dispatched = false;
     item.port_install_state.reset();
     item.open_done.reset();
@@ -5565,7 +5928,7 @@ bool DownloadManager::pauseDownload(size_t index) {
         // completely cancels the installer and destroys NCM placeholders.
         // Instead, pausing the torrent engine stops incoming data, causing the installer
         // to safely wait on the buffer until resumed.
-        if (!item.torrent_hash.empty()) {
+        if (isLocalBackend() && !item.torrent_hash.empty()) {
             tsnx_engine_pause_torrent(nullptr, item.torrent_hash.c_str());
         }
 
@@ -5607,7 +5970,7 @@ bool DownloadManager::resumeDownload(size_t index) {
             return true;
         }
 
-        resumePausedItem(item);
+        resumePausedItem(item, isLocalBackend());
         util::logLine("download: resumed index=" + std::to_string(index) + " title=" + item.title);
         return true;
     }
@@ -5877,34 +6240,37 @@ bool DownloadManager::probeTorrentFiles(const std::string& magnet,
         return !out_files.empty();
     }
 
-    int id = getTorrent()->addMagnet(link);
-    if (id < 0) {
-        if (out_error) *out_error = "Failed to add torrent";
-        return false;
-    }
-
-    if (!torrent_ || !torrent_->isServerReachable()) {
-        if (torrent_) torrent_->cancelTorrent(id);
-        if (out_error) *out_error = "TorrServer is unavailable (file list cannot be fetched)";
-        return false;
-    }
-
-    constexpr int kMaxAttempts = 72; // ~18s with 250ms polling.
-    for (int i = 0; i < kMaxAttempts; ++i) {
-        if (torrent_ && torrent_->getTorrentFiles(id, out_files) && !out_files.empty()) {
-            if (torrent_) torrent_->cancelTorrent(id);
-            return true;
+    const uint64_t start_seq = remote_probe_cancel_seq_.load();
+    auto cancel_flag = std::make_shared<std::atomic<bool>>(false);
+    {
+        std::lock_guard<std::mutex> lock(remote_probe_mtx_);
+        remote_probe_cancels_.erase(
+            std::remove_if(remote_probe_cancels_.begin(), remote_probe_cancels_.end(),
+                           [](const std::weak_ptr<std::atomic<bool>>& wp) { return wp.expired(); }),
+            remote_probe_cancels_.end());
+        if (remote_probe_cancel_seq_.load() != start_seq) {
+            cancel_flag->store(true);
         }
-#ifdef __SWITCH__
-        svcSleepThread(250000000LL);
-#else
-        std::this_thread::sleep_for(std::chrono::milliseconds(250));
-#endif
+        remote_probe_cancels_.push_back(cancel_flag);
     }
 
-    if (torrent_) torrent_->cancelTorrent(id);
-    if (out_error) *out_error = "Timeout while loading torrent file list";
-    return false;
+    const std::string remote_url = ds_manager_.remoteUrl();
+    const bool ok = torrent::TorrentManager::fetchFilesFromServer(
+        remote_url, link, "", out_files, cancel_flag.get(), nullptr, 25, out_error, true);
+
+    const std::string hash = extractBtihHash(link);
+    if (!hash.empty()) {
+        bool keep_on_server = false;
+        {
+            std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+            keep_on_server = torrentStillNeeded(queue_, static_cast<size_t>(-1), hash);
+        }
+        if (!keep_on_server) {
+            getTorrent()->removeTorrentByHash(hash);
+        }
+    }
+
+    return ok && !out_files.empty();
 }
 
 bool DownloadManager::setFileWanted(size_t index, int file_index, bool wanted) {

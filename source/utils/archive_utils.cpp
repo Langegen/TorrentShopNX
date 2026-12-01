@@ -470,19 +470,36 @@ static la_ssize_t streamArchiveRead(struct archive* /*a*/, void* client_data, co
     }
 
     size_t got = 0;
+    int remote_failures = 0;
     const auto readStart = std::chrono::steady_clock::now();
     while (!got && !g_appExiting.load()) {
         if (reader->cancelToken && reader->cancelToken->load()) return ARCHIVE_FATAL;
         if (reader->pauseToken && reader->pauseToken->load()) {
+            remote_failures = 0;
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
         }
 
         got = reader->source->read(reader->currentOffset, reader->buffer.data(), want);
         if (got == 0) {
+            if (reader->source->type() == datasource::SourceType::Remote) {
+                if (reader->source->lastReadFailure() == datasource::ReadFailureKind::NotFound404) {
+                    util::logLine("archive_utils: remote source returned 404 at offset=" +
+                                  std::to_string(reader->currentOffset));
+                    return ARCHIVE_FATAL;
+                }
+                ++remote_failures;
+                if (remote_failures >= 3) {
+                    util::logLine("archive_utils: remote read failed after " +
+                                  std::to_string(remote_failures) + " attempts at offset=" +
+                                  std::to_string(reader->currentOffset));
+                    return ARCHIVE_FATAL;
+                }
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             continue;
         }
+        remote_failures = 0;
     }
     reader->readUs += elapsedUs(readStart);
 

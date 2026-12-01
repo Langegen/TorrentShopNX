@@ -94,6 +94,11 @@ bool ExternalTorrServerBackend::shouldFallbackOnReadFailure() const {
     return remote_.shouldFallbackOnReadFailure();
 }
 
+void ExternalTorrServerBackend::setCancelFlag(const std::atomic<bool>* flag) {
+    // Forward lock-free so an in-flight read() aborts immediately in curl.
+    remote_.setCancelFlag(flag);
+}
+
 void ExternalTorrServerBackend::close() {
     std::lock_guard<std::mutex> lock(mutex_);
     remote_.close();

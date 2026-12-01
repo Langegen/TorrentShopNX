@@ -1061,6 +1061,9 @@ brls::View* SettingsTab::buildDownloadsTab() {
     // so it is re-applied whenever the address or the login changes.
     auto applyServerAuth = [&cfg]() {
         net::setServerAuth(cfg.getTorrServerUrl(), cfg.getTorrServerLogin(), cfg.getTorrServerPassword());
+        brls::async([]() {
+            ui::DownloadManager::instance().getImpl().refreshRemoteServer();
+        });
     };
     remoteUrlCell->registerClickAction([remoteUrlCell, updateRemoteUrlDisplay, applyServerAuth, &cfg, &dm, alive = aliveToken_](brls::View* view) {
         ui::openTextInput(
@@ -1068,8 +1071,8 @@ brls::View* SettingsTab::buildDownloadsTab() {
                 if (!alive || !*alive) return;
                 if (!text.empty()) {
                     cfg.setTorrServerUrl(text);
-                    applyServerAuth();
                     dm.dataSourceManager().setRemoteUrl(text);
+                    applyServerAuth();
                     cfg.save();
                     brls::Application::notify("app/settings/remote_url_updated"_i18n);
                     updateRemoteUrlDisplay();
@@ -1148,6 +1151,9 @@ brls::View* SettingsTab::buildDownloadsTab() {
         } else {
             cfg.setDataMode("torrserver");
             dm.dataSourceManager().setMode(datasource::DataSourceMode::Remote);
+            brls::async([]() {
+                ui::DownloadManager::instance().getImpl().refreshRemoteServer();
+            });
         }
         remoteUrlCell->setVisibility(vis);
         loginCell->setVisibility(vis);

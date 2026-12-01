@@ -42,13 +42,29 @@ bool readFully(datasource::IDataSource* src, uint64_t off, void* buf, size_t n,
                const std::shared_ptr<std::atomic<bool>>& cancel) {
     auto* out = static_cast<uint8_t*>(buf);
     size_t done = 0;
+    int remote_failures = 0;
     while (done < n) {
         if ((cancel && cancel->load()) || g_appExiting.load()) return false;
         size_t got = src->read(off + done, out + done, n - done);
         if (got == 0) {
+            if (src->type() == datasource::SourceType::Remote) {
+                if (src->lastReadFailure() == datasource::ReadFailureKind::NotFound404) {
+                    util::logLine("archive_peek: remote source returned 404 at offset=" +
+                                  std::to_string(off + done));
+                    return false;
+                }
+                ++remote_failures;
+                if (remote_failures >= 3) {
+                    util::logLine("archive_peek: remote read failed after " +
+                                  std::to_string(remote_failures) + " attempts at offset=" +
+                                  std::to_string(off + done));
+                    return false;
+                }
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             continue;
         }
+        remote_failures = 0;
         done += got;
     }
     return true;

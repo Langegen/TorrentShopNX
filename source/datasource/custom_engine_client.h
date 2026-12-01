@@ -46,6 +46,9 @@ public:
     /* Shared engine for probe AND download. Starts on first use. */
     tsnx_engine* sharedEngine();
 
+    /* Returns the already-started shared engine without starting it. */
+    tsnx_engine* existingEngine() const { return engine_; }
+
     /*
      * Fetch and return the torrent's file list. The torrent is left
      * registered in the engine (metadata-only, no download threads) so the
