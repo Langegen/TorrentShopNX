@@ -157,6 +157,11 @@ void shutdownHaptic();
 void setBacklightOff(bool off);
 bool isBacklightOff();
 
+// Thread-safe cached battery percentage and charger status.
+// Returns true if battery info is available; on desktop returns true only when
+// TSNX_FAKE_BATTERY is set (for testing), otherwise false.
+bool getBatteryStatus(int& out_percent, bool& out_charging);
+
 // Safely unmount RomFS and update tracking state
 void unmountRomfs();
 

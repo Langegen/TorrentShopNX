@@ -105,6 +105,8 @@ struct DownloadItem {
     int64_t queue_seq = 0;
     bool restored_from_persistence = false;
     bool resume_requested = false;
+    bool paused_by_battery = false;
+    bool battery_pause_overridden = false;
     // The release was moved to the end of the queue because it was too slow.
     // A release is moved this way only once.
     bool slow_skipped = false;
@@ -341,6 +343,7 @@ private:
     // Moves the active item's release to the end of the queue when the time
     // left is too long and another release waits.
     void checkSlowDownload(size_t index, std::chrono::steady_clock::time_point now);
+    void checkBatteryAutoPause(std::chrono::steady_clock::time_point now);
 
     mutable std::recursive_mutex queue_mutex_;
     std::vector<DownloadItem> queue_;
@@ -350,6 +353,8 @@ private:
     datasource::DataSourceManager ds_manager_;
     std::vector<torrent::TorrentInfo> last_torrent_list_;
     std::chrono::steady_clock::time_point last_torrent_list_poll_{};
+    std::chrono::steady_clock::time_point last_battery_check_{};
+    std::chrono::steady_clock::time_point charger_connected_since_{};
     std::mutex stream_consumers_mtx_;
     std::vector<StreamConsumer> stream_consumers_;
 

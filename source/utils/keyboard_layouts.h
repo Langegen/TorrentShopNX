@@ -11,7 +11,8 @@ constexpr int kCols = 12;
 enum class Layout : int {
     EN = 0,
     RU = 1,
-    SYM = 2,
+    UA = 2,
+    SYM = 3,
 };
 
 enum class ShiftMode : int {
@@ -62,6 +63,20 @@ inline const char* keyText(Layout layout, bool shifted, int row, int col) {
         { "Я", "Ч", "С", "М", "И", "Т", "Ь", "Б", "Ю", "!", ":", "/" },
     };
 
+    static constexpr const char* kUaLower[kRows][kCols] = {
+        { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "_" },
+        { "й", "ц", "у", "к", "е", "н", "г", "ш", "щ", "з", "х", "ї" },
+        { "ф", "і", "в", "а", "п", "р", "о", "л", "д", "ж", "є", "ґ" },
+        { "я", "ч", "с", "м", "и", "т", "ь", "б", "ю", ".", ",", "?" },
+    };
+
+    static constexpr const char* kUaUpper[kRows][kCols] = {
+        { "!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "+", "=" },
+        { "Й", "Ц", "У", "К", "Е", "Н", "Г", "Ш", "Щ", "З", "Х", "Ї" },
+        { "Ф", "І", "В", "А", "П", "Р", "О", "Л", "Д", "Ж", "Є", "Ґ" },
+        { "Я", "Ч", "С", "М", "И", "Т", "Ь", "Б", "Ю", "!", ":", "/" },
+    };
+
     static constexpr const char* kSymLower[kRows][kCols] = {
         { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", ":" },
         { "/", "\\", "-", "_", "=", "+", "*", "&", "%", "$", "#", "@" },
@@ -79,6 +94,8 @@ inline const char* keyText(Layout layout, bool shifted, int row, int col) {
     switch (layout) {
         case Layout::RU:
             return shifted ? kRuUpper[row][col] : kRuLower[row][col];
+        case Layout::UA:
+            return shifted ? kUaUpper[row][col] : kUaLower[row][col];
         case Layout::SYM:
             return shifted ? kSymUpper[row][col] : kSymLower[row][col];
         case Layout::EN:

@@ -12,6 +12,7 @@ enum MetadataLanguage : LanguageMask {
     LangJpn = 1u << 6, LangChi = 1u << 7, LangChs = 1u << 8,
     LangCht = 1u << 9, LangPor = 1u << 10, LangAra = 1u << 11,
     LangKor = 1u << 12, LangHun = 1u << 13, LangMulti = 1u << 14,
+    LangUkr = 1u << 15,
     LangChinese = LangChi | LangChs | LangCht
 };
 
@@ -41,6 +42,7 @@ inline LanguageMask languageToken(std::string_view token) {
         {"ara", LangAra}, {"arb", LangAra}, {"ar", LangAra}, {"arabic", LangAra}, {"арабский", LangAra}, {"阿拉伯语", LangAra}, {"العربية", LangAra},
         {"kor", LangKor}, {"ko", LangKor}, {"korean", LangKor}, {"корейский", LangKor}, {"韩语", LangKor}, {"한국어", LangKor},
         {"hun", LangHun}, {"hu", LangHun}, {"hungarian", LangHun}, {"венгерский", LangHun}, {"匈牙利语", LangHun}, {"magyar", LangHun},
+        {"ukr", LangUkr}, {"uk", LangUkr}, {"ua", LangUkr}, {"ukrainian", LangUkr}, {"українська", LangUkr}, {"украинский", LangUkr}, {"укр", LangUkr},
         {"multi", LangMulti}, {"multilingual", LangMulti}, {"multilanguage", LangMulti}, {"мульти", LangMulti}, {"多语言", LangMulti}, {"多国语言", LangMulti}, {"多语", LangMulti}
     };
     for (const auto& alias : aliases) if (token == alias.text) return alias.language;

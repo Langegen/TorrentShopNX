@@ -467,6 +467,7 @@ inline GameLangBadge getGameLangBadge(const std::string& interface_lang, const s
     else if (mask & util::LangAra) label = "ARA";
     else if (mask & util::LangKor) label = "KOR";
     else if (mask & util::LangHun) label = "HUN";
+    else if (mask & util::LangUkr) label = "UKR";
     if (label.empty()) return {multiText, colorMulti};
     return {label + (multi ? std::string(" • ") + multiText : ""), multi ? colorMulti : colorDefault};
 }

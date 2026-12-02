@@ -18,6 +18,8 @@
 #include "../utils/thread_utils.h"
 #include "../utils/perf_stats.h"
 #include "../utils/switch_utils.h"
+#include "../utils/screen_sleep_manager.h"
+#include "../utils/completion_sound.h"
 #include "../engine/thread_cfg.h"
 #include "../utils/app_paths.h"
 #include "../catalog/retro_catalog_manager.h"
@@ -3233,6 +3235,8 @@ static void checkAndNotifyReleaseComplete(const std::vector<download::DownloadIt
             }
         }
         util::logLine("download: all files in release completed: " + title);
+        util::playDownloadCompleteSound(false);
+        util::triggerHapticFeedback(3);
         brls::sync([title]() {
             std::string msg = brls::getStr("app/downloads/release_completed", title);
             brls::Application::notify(msg);
@@ -4763,6 +4767,8 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
         }
     }
 
+    checkBatteryAutoPause(now);
+
     bool has_active = false;
     bool has_queued = false;
     bool has_paused = false;
@@ -5706,6 +5712,8 @@ bool DownloadManager::cancelDownload(size_t index, bool preserve_game_stage) {
     }
     item.state = DownloadState::Cancelled;
     item.resume_requested = false;
+    item.paused_by_battery = false;
+    item.battery_pause_overridden = false;
     item.download_speed_kbps = 0.0f;
     item.speed_sample_at = std::chrono::steady_clock::time_point{};
     if (item.finish_time.time_since_epoch().count() == 0) {
@@ -5803,6 +5811,8 @@ void DownloadManager::resetItemForQueue(DownloadItem& item) {
 
     item.error_message.clear();
     item.resume_requested = false;
+    item.paused_by_battery = false;
+    item.battery_pause_overridden = false;
     item.progress = 0.0f;
     item.install_progress = 0.0f;
     item.download_speed_kbps = 0.0f;
@@ -5953,6 +5963,10 @@ bool DownloadManager::resumeDownload(size_t index) {
     if (index >= queue_.size()) return false;
     auto& item = queue_[index];
     if (item.state == DownloadState::Paused || item.state == DownloadState::Installing) {
+        if (item.paused_by_battery) {
+            item.paused_by_battery = false;
+            item.battery_pause_overridden = true;
+        }
         if (item.restored_from_persistence) {
             item.state = DownloadState::Queued;
             item.restored_from_persistence = false;
@@ -5975,6 +5989,92 @@ bool DownloadManager::resumeDownload(size_t index) {
         return true;
     }
     return false;
+}
+
+void DownloadManager::checkBatteryAutoPause(std::chrono::steady_clock::time_point now) {
+    if (g_appExiting.load()) return;
+
+    const int threshold = config::ConfigManager::instance().getBatteryAutoPausePercent();
+    if (last_battery_check_.time_since_epoch().count() != 0 &&
+        std::chrono::duration_cast<std::chrono::seconds>(now - last_battery_check_).count() < 10) {
+        return;
+    }
+    last_battery_check_ = now;
+
+    bool has_battery_paused = false;
+    bool has_overridden = false;
+    bool has_active = false;
+    for (const auto& itm : queue_) {
+        if (itm.state == DownloadState::Paused && itm.paused_by_battery) has_battery_paused = true;
+        if (itm.battery_pause_overridden) has_overridden = true;
+        if (isTransferActive(itm.state)) has_active = true;
+    }
+
+    if (threshold <= 0 && !has_battery_paused && !has_overridden) {
+        charger_connected_since_ = std::chrono::steady_clock::time_point{};
+        return;
+    }
+
+    int percent = 100;
+    bool charging = false;
+    if (!util::getBatteryStatus(percent, charging)) {
+        return;
+    }
+
+    if (charging || (threshold > 0 && percent > threshold + 5)) {
+        for (auto& itm : queue_) {
+            itm.battery_pause_overridden = false;
+        }
+    }
+
+    if (charging) {
+        if (charger_connected_since_.time_since_epoch().count() == 0) {
+            charger_connected_since_ = now;
+            return;
+        }
+        if (has_battery_paused &&
+            std::chrono::duration_cast<std::chrono::seconds>(now - charger_connected_since_).count() >= 3) {
+            int resumedCount = 0;
+            for (size_t i = 0; i < queue_.size(); ++i) {
+                if (queue_[i].state == DownloadState::Paused && queue_[i].paused_by_battery) {
+                    queue_[i].paused_by_battery = false;
+                    if (resumeDownload(i)) {
+                        ++resumedCount;
+                    }
+                }
+            }
+            if (resumedCount > 0) {
+                util::logLine("download: charger connected, auto-resumed " + std::to_string(resumedCount) + " battery-paused items");
+                brls::sync([]() {
+                    brls::Application::notify("app/downloads/battery_auto_resumed"_i18n);
+                });
+            }
+        }
+        return;
+    }
+
+    charger_connected_since_ = std::chrono::steady_clock::time_point{};
+
+    if (threshold > 0 && has_active && percent <= threshold) {
+        int pausedCount = 0;
+        for (size_t i = 0; i < queue_.size(); ++i) {
+            auto& itm = queue_[i];
+            if (!itm.battery_pause_overridden && isTransferActive(itm.state)) {
+                if (pauseDownload(i)) {
+                    queue_[i].paused_by_battery = true;
+                    ++pausedCount;
+                }
+            }
+        }
+        if (pausedCount > 0) {
+            util::logLine("download: battery at " + std::to_string(percent) + "% (<= " +
+                          std::to_string(threshold) + "%), auto-paused " + std::to_string(pausedCount) + " items");
+            brls::sync([percent]() {
+                util::ScreenSleepManager::instance().turnOnScreen();
+                brls::Application::notify(brls::getStr("app/downloads/battery_auto_paused", std::to_string(percent)));
+            });
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

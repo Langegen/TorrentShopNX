@@ -11,6 +11,7 @@
     <!-- Header -->
     <brls:Box width="auto" height="56px" axis="row" alignItems="center" marginBottom="8">
         <brls:Label text="@i18n/app/favorites/title" fontSize="28" />
+        <brls:Label id="tagFilterLabel" width="auto" height="auto" marginLeft="16" fontSize="16" singleLine="true" visibility="gone" />
     </brls:Box>
 
     <brls:Box id="emptyHolder" width="auto" height="auto" grow="1.0" axis="column" visibility="gone" />

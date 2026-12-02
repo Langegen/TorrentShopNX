@@ -108,13 +108,20 @@ static const std::string multiSelectFrameXML = R"xml(
 MultiSelectDialog::MultiSelectDialog(const std::string& title,
                                      const std::vector<MultiSelectItem>& items,
                                      const std::vector<std::string>& selectedIds,
-                                     std::function<void(const std::vector<std::string>&)> onApply)
-    : items_(items), onApply_(std::move(onApply)) {
+                                     std::function<void(const std::vector<std::string>&)> onApply,
+                                     bool hasAllOption,
+                                     const std::string& actionRowId,
+                                     std::function<void(const std::vector<std::string>&)> onActionRow)
+    : items_(items),
+      onApply_(std::move(onApply)),
+      hasAllOption_(hasAllOption),
+      actionRowId_(actionRowId),
+      onActionRow_(std::move(onActionRow)) {
     this->inflateFromXMLString(multiSelectFrameXML);
     this->titleLabel->setText(title);
 
     for (const auto& s : selectedIds) {
-        if (!s.empty()) {
+        if (!s.empty() && s != actionRowId_) {
             selectedIds_.insert(s);
         }
     }
@@ -132,12 +139,12 @@ MultiSelectDialog::MultiSelectDialog(const std::string& title,
         cell->setHeight(brls::Application::getStyle()["brls/dropdown/listItemHeight"]);
         cell->title->setFontSize(brls::Application::getStyle()["brls/dropdown/listItemTextSize"]);
 
-        cell->updateActionHint(brls::BUTTON_A, "app/filter/hint_select_one"_i18n);
+        cell->updateActionHint(brls::BUTTON_A, hasAllOption_ ? "app/filter/hint_select_one"_i18n : "app/favorites/hint_toggle_tag"_i18n);
 
         cell->registerAction("app/filter/hint_multiselect"_i18n, brls::BUTTON_Y, [this, cell](brls::View* view) {
             this->toggleItem(cell->getIndexPath().row);
             return true;
-        }, false, false, brls::SOUND_CLICK);
+        }, !hasAllOption_, false, brls::SOUND_CLICK);
 
         cell->registerAction("app/filter/hint_apply"_i18n, brls::BUTTON_B, [this](brls::View* view) {
             this->applyAndDismiss();
@@ -150,7 +157,8 @@ MultiSelectDialog::MultiSelectDialog(const std::string& title,
 
     int initialFocusRow = 0;
     if (!selectedIds_.empty()) {
-        for (size_t i = 1; i < items_.size(); ++i) {
+        const size_t startIdx = hasAllOption_ ? 1 : 0;
+        for (size_t i = startIdx; i < items_.size(); ++i) {
             if (selectedIds_.count(items_[i].id)) {
                 initialFocusRow = static_cast<int>(i);
                 break;
@@ -185,8 +193,12 @@ MultiSelectDialog::MultiSelectDialog(const std::string& title,
 void MultiSelectDialog::open(const std::string& title,
                              const std::vector<MultiSelectItem>& items,
                              const std::vector<std::string>& selectedIds,
-                             std::function<void(const std::vector<std::string>&)> onApply) {
-    auto* dialog = new MultiSelectDialog(title, items, selectedIds, std::move(onApply));
+                             std::function<void(const std::vector<std::string>&)> onApply,
+                             bool hasAllOption,
+                             const std::string& actionRowId,
+                             std::function<void(const std::vector<std::string>&)> onActionRow) {
+    auto* dialog = new MultiSelectDialog(title, items, selectedIds, std::move(onApply),
+                                         hasAllOption, actionRowId, std::move(onActionRow));
     brls::Application::pushActivity(new brls::Activity(dialog));
 }
 
@@ -202,8 +214,10 @@ brls::RecyclerCell* MultiSelectDialog::cellForRow(brls::RecyclerFrame* recycler,
     if (row >= 0 && row < static_cast<int>(items_.size())) {
         cell->title->setText(items_[row].displayName);
         bool isSelected = false;
-        if (row == 0) {
+        if (hasAllOption_ && row == 0) {
             isSelected = selectedIds_.empty();
+        } else if (!actionRowId_.empty() && items_[row].id == actionRowId_) {
+            isSelected = false;
         } else {
             isSelected = (selectedIds_.count(items_[row].id) > 0);
         }
@@ -216,6 +230,31 @@ void MultiSelectDialog::didSelectRowAt(brls::RecyclerFrame* recycler, brls::Inde
     int row = index.row;
     if (row < 0 || row >= static_cast<int>(items_.size())) return;
 
+    if (!actionRowId_.empty() && items_[row].id == actionRowId_) {
+        if (dismissed_) return;
+        dismissed_ = true;
+        std::vector<std::string> current;
+        for (const auto& item : items_) {
+            if (!item.id.empty() && item.id != actionRowId_ && selectedIds_.count(item.id)) {
+                current.push_back(item.id);
+            }
+        }
+        auto cb = onActionRow_;
+        brls::Application::popActivity(brls::TransitionAnimation::FADE, [cb = std::move(cb), current = std::move(current)]() mutable {
+            if (cb) {
+                brls::sync([cb = std::move(cb), current = std::move(current)]() mutable {
+                    cb(current);
+                });
+            }
+        });
+        return;
+    }
+
+    if (!hasAllOption_) {
+        toggleItem(row);
+        return;
+    }
+
     // Button A / Click: single selection only. Clears all other items, selects this one and closes.
     selectedIds_.clear();
     if (row > 0) {
@@ -226,8 +265,9 @@ void MultiSelectDialog::didSelectRowAt(brls::RecyclerFrame* recycler, brls::Inde
 
 void MultiSelectDialog::toggleItem(int row) {
     if (row < 0 || row >= static_cast<int>(items_.size())) return;
+    if (!actionRowId_.empty() && items_[row].id == actionRowId_) return;
 
-    if (row == 0) {
+    if (hasAllOption_ && row == 0) {
         selectedIds_.clear();
     } else {
         const std::string& id = items_[row].id;
@@ -246,8 +286,10 @@ void MultiSelectDialog::updateVisibleCheckmarks() {
         if (row < 0 || row >= static_cast<int>(items_.size())) continue;
 
         bool isSelected = false;
-        if (row == 0) {
+        if (hasAllOption_ && row == 0) {
             isSelected = selectedIds_.empty();
+        } else if (!actionRowId_.empty() && items_[row].id == actionRowId_) {
+            isSelected = false;
         } else {
             isSelected = (selectedIds_.count(items_[row].id) > 0);
         }
@@ -261,7 +303,7 @@ void MultiSelectDialog::applyAndDismiss() {
 
     std::vector<std::string> result;
     for (const auto& item : items_) {
-        if (item.id.empty()) continue;
+        if (item.id.empty() || item.id == actionRowId_) continue;
         if (selectedIds_.count(item.id)) {
             result.push_back(item.id);
         }

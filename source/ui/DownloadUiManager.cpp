@@ -456,6 +456,7 @@ void DownloadManager::saveDownloads(bool force) {
                 {"game_stage_file_name", item->game_stage_file_name},
                 {"game_stage_path", item->game_stage_path},
                 {"game_staged", item->game_staged},
+                {"paused_by_battery", item->paused_by_battery},
                 {"error_message", item->error_message}
             };
             json structural = saved;
@@ -564,6 +565,8 @@ void DownloadManager::loadDownloads() {
                 item.state = download::DownloadState::Queued;
             }
             item.restored_from_persistence = true;
+            item.paused_by_battery = (item.state == download::DownloadState::Paused) &&
+                                     jsonValue<bool>(saved, "paused_by_battery", false);
             item.topic_id = jsonValue<std::string>(saved, "topic_id", "");
             item.title_id = jsonValue<std::string>(saved, "title_id", "");
             item.cover_url = jsonValue<std::string>(saved, "cover_url", "");

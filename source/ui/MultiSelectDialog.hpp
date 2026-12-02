@@ -19,13 +19,19 @@ public:
     MultiSelectDialog(const std::string& title,
                       const std::vector<MultiSelectItem>& items,
                       const std::vector<std::string>& selectedIds,
-                      std::function<void(const std::vector<std::string>&)> onApply);
+                      std::function<void(const std::vector<std::string>&)> onApply,
+                      bool hasAllOption = true,
+                      const std::string& actionRowId = "",
+                      std::function<void(const std::vector<std::string>&)> onActionRow = nullptr);
     ~MultiSelectDialog() override = default;
 
     static void open(const std::string& title,
                      const std::vector<MultiSelectItem>& items,
                      const std::vector<std::string>& selectedIds,
-                     std::function<void(const std::vector<std::string>&)> onApply);
+                     std::function<void(const std::vector<std::string>&)> onApply,
+                     bool hasAllOption = true,
+                     const std::string& actionRowId = "",
+                     std::function<void(const std::vector<std::string>&)> onActionRow = nullptr);
 
     void show(std::function<void()> cb, bool animate, float animationDuration) override;
     void hide(std::function<void()> cb, bool animated, float animationDuration) override;
@@ -56,6 +62,9 @@ private:
     std::unordered_set<std::string> selectedIds_;
     std::vector<brls::RadioCell*> allocatedCells_;
     std::function<void(const std::vector<std::string>&)> onApply_;
+    bool hasAllOption_ = true;
+    std::string actionRowId_;
+    std::function<void(const std::vector<std::string>&)> onActionRow_;
     bool dismissed_ = false;
 
     brls::Animatable showOffset = 0;

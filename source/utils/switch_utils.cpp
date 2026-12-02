@@ -145,6 +145,67 @@ bool isBacklightOff() {
 }
 #endif
 
+bool getBatteryStatus(int& out_percent, bool& out_charging) {
+#ifdef __SWITCH__
+    struct BatteryCache {
+        std::chrono::steady_clock::time_point last_query{};
+        int percent = 100;
+        bool charging = true;
+        bool valid = false;
+    };
+    static BatteryCache s_cache;
+    static std::mutex s_cache_mtx;
+
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> lock(s_cache_mtx);
+        if (s_cache.valid &&
+            std::chrono::duration_cast<std::chrono::seconds>(now - s_cache.last_query).count() < 5) {
+            out_percent = s_cache.percent;
+            out_charging = s_cache.charging;
+            return true;
+        }
+    }
+
+    u32 charge = 0;
+    PsmChargerType type = PsmChargerType_Unconnected;
+    Result rc1 = psmGetBatteryChargePercentage(&charge);
+    Result rc2 = psmGetChargerType(&type);
+    if (R_FAILED(rc1) || R_FAILED(rc2)) {
+        return false;
+    }
+
+    int pct = static_cast<int>(charge);
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    bool chg = (type == PsmChargerType_EnoughPower || type == PsmChargerType_LowPower);
+
+    {
+        std::lock_guard<std::mutex> lock(s_cache_mtx);
+        s_cache.percent = pct;
+        s_cache.charging = chg;
+        s_cache.last_query = std::chrono::steady_clock::now();
+        s_cache.valid = true;
+    }
+    out_percent = pct;
+    out_charging = chg;
+    return true;
+#else
+    const char* fakePct = std::getenv("TSNX_FAKE_BATTERY");
+    if (!fakePct || !fakePct[0]) {
+        return false;
+    }
+    int pct = std::atoi(fakePct);
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    const char* fakeChg = std::getenv("TSNX_FAKE_CHARGING");
+    bool chg = (fakeChg && (std::string(fakeChg) == "1" || std::string(fakeChg) == "true"));
+    out_percent = pct;
+    out_charging = chg;
+    return true;
+#endif
+}
+
 #ifdef __SWITCH__
 namespace {
 static HidVibrationDeviceHandle s_vibe_handles[6] = {};

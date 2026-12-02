@@ -708,6 +708,19 @@ void GameDetailView::onContentAvailable() {
         updateFavoriteButton();
         return true;
     });
+
+    // Assign favorite tags (auto-adds game to favorites if not added yet)
+    this->registerAction("app/favorites/action_tags"_i18n, brls::ControllerButton::BUTTON_START, [this](brls::View* view) {
+        auto& fm = catalog::FavoritesManager::instance();
+        if (!fm.isFavorite(game_)) {
+            fm.addFavorite(game_);
+            updateFavoriteButton();
+        }
+        ui::openFavoriteTagsDialog(game_, [this]() {
+            updateFavoriteButton();
+        });
+        return true;
+    });
     
     // Update initial button state
     updateFavoriteButton();

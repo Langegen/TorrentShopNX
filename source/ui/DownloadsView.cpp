@@ -1163,6 +1163,7 @@ void DownloadsView::buildGroups(const std::vector<download::DownloadItem>& queue
                 g.dht = itm.dht;
             } else if (itm.state == download::DownloadState::Paused) {
                 has_paused = true;
+                if (itm.paused_by_battery) g.paused_by_battery = true;
             }
         }
 
@@ -1314,6 +1315,8 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
     std::string statusStr = getStatusString(group.state);
     if (group.state == download::DownloadState::Queued) {
         statusStr = queuedStatusString(group.slow_skipped);
+    } else if (group.state == download::DownloadState::Paused && group.paused_by_battery) {
+        statusStr = "app/downloads/state_paused_battery"_i18n;
     }
     if (group.state == download::DownloadState::Failed && group.total_count > 1 && !group.failed_name.empty()) {
         statusStr = brls::getStr("app/downloads/state_failed") + " (" + group.failed_name + ")";
@@ -1840,7 +1843,10 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
                         summaryTxt->setText(queuedStatusString(itm.slow_skipped) + (displaySize > 0 ? (" · " + formatBytes(displaySize)) : ""));
                         summaryTxt->setTextColor(secondaryText);
                     } else if (itm.state == download::DownloadState::Paused) {
-                        summaryTxt->setText("app/downloads/state_paused"_i18n + (itm_dl_t > 0 ? (" · " + formatProgressBytes(itm_dl_w, itm_dl_t)) : ""));
+                        std::string pausedLbl = itm.paused_by_battery
+                            ? "app/downloads/state_paused_battery"_i18n
+                            : "app/downloads/state_paused"_i18n;
+                        summaryTxt->setText(pausedLbl + (itm_dl_t > 0 ? (" · " + formatProgressBytes(itm_dl_w, itm_dl_t)) : ""));
                         summaryTxt->setTextColor(secondaryText);
                     } else if (isFailed) {
                         summaryTxt->setText(itm.error_message.empty() ? "app/downloads/state_failed"_i18n : friendlyInstallError(itm.error_message));
@@ -1909,7 +1915,10 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
             auto* compStatusLabel = dynamic_cast<brls::Label*>(statusCol->getChildren()[0]);
             if (compStatusLabel) {
                 std::string stStr = itm.state == download::DownloadState::Queued
-                    ? queuedStatusString(itm.slow_skipped) : getStatusString(itm.state);
+                    ? queuedStatusString(itm.slow_skipped)
+                    : ((itm.state == download::DownloadState::Paused && itm.paused_by_battery)
+                           ? "app/downloads/state_paused_battery"_i18n
+                           : getStatusString(itm.state));
                 compStatusLabel->setText(stStr);
                 compStatusLabel->setTextColor(getDownloadStateColor(itm.state, isLight));
             }

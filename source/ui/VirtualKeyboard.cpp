@@ -369,7 +369,7 @@ void VirtualKeyboard::setupUi() {
         return true;
     }, true, false, brls::SOUND_CLICK);
 
-    actionLabels_[1]->setText("EN / RU");
+    actionLabels_[1]->setText("EN / RU / UA");
     actionLabels_[3]->setText("app/keyboard/space"_i18n);
     actionLabels_[4]->setText("app/keyboard/clear"_i18n);
     actionLabels_[5]->setText("app/keyboard/hint_delete"_i18n);
@@ -523,7 +523,9 @@ void VirtualKeyboard::onLangTogglePressed() {
     if (layout_ == util::kbd::Layout::SYM) {
         layout_ = s_lastAlphaLayout;
     } else {
-        layout_ = (layout_ == util::kbd::Layout::EN) ? util::kbd::Layout::RU : util::kbd::Layout::EN;
+        if (layout_ == util::kbd::Layout::EN) layout_ = util::kbd::Layout::RU;
+        else if (layout_ == util::kbd::Layout::RU) layout_ = util::kbd::Layout::UA;
+        else layout_ = util::kbd::Layout::EN;
         s_lastAlphaLayout = layout_;
     }
     updateKeyGrid();
@@ -547,6 +549,9 @@ void VirtualKeyboard::onCycleLayoutPressed() {
         layout_ = util::kbd::Layout::RU;
         s_lastAlphaLayout = util::kbd::Layout::RU;
     } else if (layout_ == util::kbd::Layout::RU) {
+        layout_ = util::kbd::Layout::UA;
+        s_lastAlphaLayout = util::kbd::Layout::UA;
+    } else if (layout_ == util::kbd::Layout::UA) {
         layout_ = util::kbd::Layout::SYM;
     } else {
         layout_ = util::kbd::Layout::EN;
@@ -638,6 +643,7 @@ void VirtualKeyboard::updateDisplay() {
     if (modeBadge_) {
         std::string badge = "EN";
         if (layout_ == util::kbd::Layout::RU) badge = "RU";
+        else if (layout_ == util::kbd::Layout::UA) badge = "UA";
         else if (layout_ == util::kbd::Layout::SYM) badge = "#+=";
 
         if (shiftMode_ == util::kbd::ShiftMode::ONCE) badge += " · SHIFT";

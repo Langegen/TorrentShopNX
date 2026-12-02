@@ -84,6 +84,7 @@ struct DownloadGroup {
     std::string retro_result_key;
     int64_t queue_seq = 0;        // smallest queue position of its waiting items
     bool slow_skipped = false;    // moved to the end of the queue as too slow
+    bool paused_by_battery = false;
     int install_mode = -1;        // 0: staged/resumable, 1: streaming install
     bool mixed_install_modes = false;
 };

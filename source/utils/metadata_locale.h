@@ -59,7 +59,7 @@ inline std::string formatMetadataDate(const std::string& raw, const std::string&
     if (lang == "zh" || lang == "ja") return ys + "年" + std::to_string(m) + "月" + std::to_string(d) + "日";
     if (lang == "hu") return ys + ". " + ms + ". " + ds + ".";
     if (key == "en-us") return ms + "/" + ds + "/" + ys;
-    if (lang == "ru" || lang == "de") return ds + "." + ms + "." + ys;
+    if (lang == "ru" || lang == "de" || lang == "ua" || lang == "uk") return ds + "." + ms + "." + ys;
     if (lang == "en" || lang == "es" || lang == "fr" || lang == "it" || lang == "pt" || lang == "ar" || lang == "vi")
         return ds + "/" + ms + "/" + ys;
     return raw;

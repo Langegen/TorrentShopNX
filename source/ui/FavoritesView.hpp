@@ -20,13 +20,17 @@ public:
 
     void filterFavorites();
     void resetFilters();
+    void openTagFilterDropdown();
+    void openDeleteTagDropdown();
 
     BRLS_BIND(brls::RecyclerFrame, recycler, "recycler");
     BRLS_BIND(brls::Box, emptyHolder, "emptyHolder");
+    BRLS_BIND(brls::Label, tagFilterLabel, "tagFilterLabel");
     class EmptyState* emptyState_ = nullptr;
 
 private:
     catalog::FilterSortState filterState_;
+    std::string selectedTagId_;
     std::vector<Game> allFavorites_;
     std::vector<Game> filteredFavorites_;
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
