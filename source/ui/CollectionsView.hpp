@@ -82,6 +82,10 @@ private:
     std::vector<CollectionSidebarRow*> sidebarRowOrder_;
     std::unordered_map<std::string, CollectionPreviewData> previewCache_;
 
+    std::shared_ptr<const std::vector<Game>> cachedOfficialSnap_;
+    size_t cachedOfficialCount_ = 0;
+    bool cachedOfficialValid_ = false;
+
     brls::Box* previewRoot_ = nullptr;
     brls::Box* openAllBtn_ = nullptr;
     std::vector<brls::Box*> previewCards_;

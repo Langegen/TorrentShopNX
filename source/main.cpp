@@ -551,6 +551,7 @@ int main(int argc, char** argv) {
         g_appExiting.store(true);
         g_cleanupCancelled = true;
         datasource::CustomEngineClient::instance().beginShutdown();
+        util::logFlush();
     });
 
     brls::Application::createWindow("TorrentShopNX");
@@ -650,6 +651,8 @@ int main(int argc, char** argv) {
     // Register focus change listener to handle console sleep / wake safely (Title Mode only)
     if (!checkAppletMode()) {
         brls::Application::getWindowFocusChangedEvent()->subscribe([](bool focused) {
+            uiwd::setFocused(focused);
+            perf::resetFrameTimer();
             if (!focused) {
                 util::logLine("main: focus lost (console going to sleep / minimized)");
             } else {

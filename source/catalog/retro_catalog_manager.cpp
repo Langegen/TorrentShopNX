@@ -1,4 +1,5 @@
 #include "retro_catalog_manager.h"
+#include "catalog_fallback.hpp"
 #include "game_stats_manager.h"
 #include "../utils/app_paths.h"
 #include "../utils/log.h"
@@ -443,7 +444,16 @@ bool RetroCatalogManager::downloadConsoleCatalog(const std::string& console_id,
         progress_cb(0.05f + frac * 0.70f, "Загрузка базы с GitHub...");
     });
 
-    bool ok = client.downloadToFile(url, tmpDest, &g_appExiting, 120);
+    bool ok = false;
+    auto urls = catalog::getRetroDataFallbackUrls(url);
+    for (const auto& candidate : urls) {
+        if (g_appExiting.load()) break;
+        util::logLine("RetroCatalog: trying catalog download from " + candidate);
+        ok = client.downloadToFile(candidate, tmpDest, &g_appExiting, 120);
+        if (ok && !g_appExiting.load()) break;
+        std::error_code ec;
+        std::filesystem::remove(tmpDest, ec);
+    }
     if (!ok || g_appExiting.load()) {
         util::logLine("RetroCatalog: failed to download catalog for " + console_id);
         std::error_code ec;

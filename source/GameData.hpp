@@ -19,6 +19,7 @@
 #include <borealis/core/cache_helper.hpp>
 #include "net/http_client.h"
 #include "net/image_downloader.h"
+#include "net/image_policy.hpp"
 #include "config/config.h"
 #include "utils/atomic_file.h"
 #include "utils/log.h"
@@ -1815,6 +1816,13 @@ inline void setImageFromHTTPS(brls::Image* img, const std::string& url, std::sha
                 std::string appId = normUrl.substr(appsPos + 6, slash - (appsPos + 6));
                 effectiveFallback = "https://cdn.akamai.steamstatic.com/steam/apps/" + appId + "/header.jpg";
             }
+        }
+    }
+    // Catalog covers: mirror fallback between GitLab and GitHub
+    if (effectiveFallback.empty()) {
+        std::string coverFb = net::catalogCoverFallback(normUrl);
+        if (!coverFb.empty()) {
+            effectiveFallback = std::move(coverFb);
         }
     }
 

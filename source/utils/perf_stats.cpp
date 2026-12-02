@@ -116,6 +116,10 @@ void frame() {
     if (elapsed >= kIdleWindowUs || (elapsed >= kWindowUs && windowBusy())) emit(now);
 }
 
+void resetFrameTimer() {
+    g_last_frame_us = 0;
+}
+
 void queueLock(LockSite site, uint64_t wait_us, uint64_t hold_us) {
     const int i = static_cast<int>(site);
     if (i < 0 || i >= static_cast<int>(LockSite::Count)) return;

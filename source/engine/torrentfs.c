@@ -1363,7 +1363,8 @@ static int add_peers_ex(torrentfs *t, const peer_addr *peers, const uint8_t *fla
                 // failure; a ban (corrupt data, next_try far ahead) is kept too.
                 if (src != PEER_SRC_DHT && t->st_live < STARVED_LIVE &&
                     t->peer_fails[j] > 0 && !t->peer_busy[j] &&
-                    !t->peer_banned[j]) {
+                    !t->peer_banned[j] &&
+                    (t->peer_ok[j] || t->peer_fails[j] < 4)) {
                     if (t->peer_fails[j] == 0xFF) t->peer_fails[j] = 0;   // condemned, but reported alive
                     t->peer_next_try[j] = 0;
                 }
@@ -1534,7 +1535,8 @@ static void release_peer(torrentfs *t, int pidx, bool failed, bool had_conn,
                          : (t->peer_src[pidx] == PEER_SRC_DHT ? 60 : 30);
         } else if (!had_conn &&
                    t->st_piece_ok < BOOTSTRAP_THRESH &&
-                   t->peer_src[pidx] == PEER_SRC_TRACKER) {
+                   t->peer_src[pidx] == PEER_SRC_TRACKER &&
+                   f < 3) {
             // During bootstrap, tracker-reported addresses are live seeders:
             // keep the DIAL cadence flat so a missed optimistic slot is
             // retried before the next one passes. A peer that DID complete
@@ -1556,8 +1558,9 @@ static void release_peer(torrentfs *t, int pidx, bool failed, bool had_conn,
         if (had_conn && fail_kind != PEER_FAIL_CHOKE_ROTATE &&
             t->peer_best_kbps[pidx] >= 1024.0f && t->peer_fails[pidx] <= 3)
             secs = BACKOFF_DROP_SECS;
-        const int cap = (fail_kind == PEER_FAIL_TIMEOUT && !had_conn) ? BACKOFF_DEAD_SECS
-                                                                       : BACKOFF_MAX_SECS;
+        const bool dead_unproven = !had_conn && !t->peer_ok[pidx] &&
+            (fail_kind == PEER_FAIL_TIMEOUT || (fail_kind == PEER_FAIL_OTHER && f >= 3));
+        const int cap = dead_unproven ? BACKOFF_DEAD_SECS : BACKOFF_MAX_SECS;
         if (secs > cap) secs = cap;
         t->peer_next_try[pidx] = armGetSystemTick() + (u64)secs * t->freq;
     } else {
@@ -5012,12 +5015,16 @@ static void netloop_main(void *arg) {
             dht_bg_set_hungry((t->st_live < STARVED_LIVE || t->pool_exhausted) ? 1 : 0);
             drain_incoming(t, now); // sockets the shared listener accepted
 
-            int live = 0, connecting = 0, bf_empty = 0;
+            int live = 0, connecting = 0, utp_connecting = 0, bf_empty = 0;
             for (int i = 0; i < MAX_SESS; i++) {
                 NL_STEP(5, i);
                 sess *s = &t->S[i];
                 if (!s->active) continue;
-                if (s->connecting) { connecting++; continue; }
+                if (s->connecting) {
+                    connecting++;
+                    if (s->nb.utp) utp_connecting++;
+                    continue;
+                }
                 if (s->nb.handshaked) live++;
                 if (s->nb.handshaked && s->nb.bitfield) {
                     bool any = false;
@@ -5028,6 +5035,7 @@ static void netloop_main(void *arg) {
             }
             t->st_bf_empty = bf_empty;
             t->st_connecting = connecting;
+            t->pf_utp_connecting = utp_connecting;
             t->st_live = live;
             if (t->st_live > t->st_peak_live) t->st_peak_live = t->st_live;
             // Starvation recovery: if we have almost no live peers and progress is stalled,
@@ -5081,7 +5089,7 @@ static void netloop_main(void *arg) {
                     }
                     mutexUnlock(&t->lock);
 
-                    if (!t->paused && t->st_live == 0 && connecting == 0 &&
+                    if (!t->paused && t->st_live == 0 && connecting <= utp_connecting &&
                         t->pool_exhausted &&
                         (t->last_starve_reset == 0 ||
                          now - t->last_starve_reset > (u64)20 * t->freq)) {
@@ -5136,10 +5144,6 @@ static void netloop_main(void *arg) {
             // addresses) queued a uTP retry ahead of new dials, so the 24
             // slots sat on retries to dead peers while live=19 never grew.
             // Cap the uTP dials in flight.
-            int utp_connecting = 0;
-            for (int s = 0; s < MAX_SESS; s++)
-                if (t->S[s].active && t->S[s].connecting && t->S[s].nb.utp) utp_connecting++;
-            t->pf_utp_connecting = utp_connecting;
             if (dial_budget > 0 && utp_connecting < UTP_MAX_CONNECTING) {
                 peer_addr rpa;
                 int rp = take_utp_retry_peer(t, &rpa);
@@ -5148,6 +5152,7 @@ static void netloop_main(void *arg) {
                         connecting++;
                         dial_budget--;
                         utp_connecting++;
+                        t->pf_utp_connecting = utp_connecting;
                         t->st_utp_dials++;
                     }
                 }

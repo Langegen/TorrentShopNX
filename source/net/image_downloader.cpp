@@ -210,12 +210,12 @@ bool ImageDownloader::isHostInCooldown(const std::string& host, bool& isHardCool
     if (it == failedHosts_.end()) return false;
     auto now = std::chrono::steady_clock::now();
     if (now < it->second.until) {
-        isHardCooldown = (it->second.consecutiveFails >= 3);
+        isHardCooldown = (!it->second.rateLimited && it->second.consecutiveFails >= 3);
         until = it->second.until;
         return true;
     }
     // Cooldown expired
-    if (it->second.consecutiveFails < 3) {
+    if (it->second.rateLimited || it->second.consecutiveFails < 3) {
         failedHosts_.erase(it);
     }
     return false;
@@ -231,6 +231,7 @@ void ImageDownloader::markHostFailed(const std::string& host) {
     if (host.empty()) return;
     std::lock_guard<std::mutex> lock(failedHostsMutex_);
     auto& entry = failedHosts_[host];
+    entry.rateLimited = false;
     entry.consecutiveFails++;
     // Transient failure: short cooldown 2s (or 3s on 2nd fail).
     // Hard failure (3+ consecutive fails): host is confirmed dead/blocked (e.g. 90DNS), cooldown 1 hour.
@@ -243,6 +244,18 @@ void ImageDownloader::markHostFailed(const std::string& host) {
     entry.until = std::chrono::steady_clock::now() + std::chrono::seconds(cooldownSec);
     util::logLine("ImageDownloader: marked host " + host + " in cooldown for " +
                   std::to_string(cooldownSec) + "s (consecutive fails=" + std::to_string(entry.consecutiveFails) + ")");
+}
+
+void ImageDownloader::markHostRateLimited(const std::string& host, int retryAfterSec) {
+    if (host.empty()) return;
+    std::lock_guard<std::mutex> lock(failedHostsMutex_);
+    auto& entry = failedHosts_[host];
+    entry.rateLimited = true;
+    entry.rateLimitFails++;
+    int cooldownSec = computeRateLimitCooldownSec(entry.rateLimitFails, retryAfterSec);
+    entry.until = std::chrono::steady_clock::now() + std::chrono::seconds(cooldownSec);
+    util::logLine("ImageDownloader: rate-limited host " + host + " for " +
+                  std::to_string(cooldownSec) + "s (count=" + std::to_string(entry.rateLimitFails) + ")");
 }
 
 void ImageDownloader::markHostSuccess(const std::string& host) {
@@ -333,7 +346,18 @@ void ImageDownloader::enqueue(brls::Image* img,
         img->setImageFromFile(placeholder);
     }
 
-    enqueueInternal(img, url, cacheKey, token, placeholder, bypassCache, fallbackUrl, row, col, priorityOverride, fullSize);
+    std::string effectiveUrl = url;
+    std::string effectiveFallback = fallbackUrl;
+    if (!bypassCache && notFoundCache_.contains(effectiveUrl)) {
+        if (!effectiveFallback.empty() && !notFoundCache_.contains(effectiveFallback)) {
+            effectiveUrl = std::move(effectiveFallback);
+            effectiveFallback.clear();
+        } else {
+            return;
+        }
+    }
+
+    enqueueInternal(img, effectiveUrl, cacheKey, token, placeholder, bypassCache, effectiveFallback, row, col, priorityOverride, fullSize);
 }
 
 void ImageDownloader::enqueueInternal(brls::Image* img,
@@ -417,6 +441,21 @@ void ImageDownloader::workerLoop() {
                     bool isHard = false;
                     std::chrono::steady_clock::time_point until;
                     if (!host.empty() && isHostInCooldown(host, isHard, until)) {
+                        if (!it->fallbackUrl.empty()) {
+                            std::string fbHost = extractHost(it->fallbackUrl);
+                            if (!fbHost.empty() && fbHost != host &&
+                                !isHostInCooldown(fbHost) &&
+                                !notFoundCache_.contains(it->fallbackUrl)) {
+                                task = std::move(*it);
+                                tasks_.erase(it);
+                                task.url = std::move(task.fallbackUrl);
+                                task.fallbackUrl.clear();
+                                task.retryCount = 0;
+                                foundExecutableTask = true;
+                                break;
+                            }
+                        }
+
                         if (isHard) {
                             // Host is confirmed dead/blocked (3+ consecutive fails, e.g. 90DNS).
                             // Discard with placeholder immediately so we don't stall the queue.
@@ -436,7 +475,7 @@ void ImageDownloader::workerLoop() {
                             continue;
                         }
 
-                        // Soft cooldown (transient backoff, 2-3s).
+                        // Soft cooldown (transient backoff, 2-3s, or rate limit).
                         // Keep this task in the queue and record when to wake up!
                         if (until < earliestCooldown) {
                             earliestCooldown = until;
@@ -753,17 +792,24 @@ void ImageDownloader::processTask(const ImageTask& task, net::HttpClient& http) 
         util::logLine("ImageDownloader: HTTP fetch failed, code=" + std::to_string(res.status_code) +
                       (bodySummary.empty() ? std::string() : (" (" + bodySummary + ")")) +
                       " url=" + task.url);
-        if (res.status_code == 0 && !host.empty()) {
+        if (res.status_code == 404 || res.status_code == 410) {
+            notFoundCache_.insert(task.url);
+        } else if (res.status_code == 429 || res.status_code == 503) {
+            if (!host.empty()) {
+                markHostRateLimited(host, parseRetryAfterSeconds(res.headers));
+            }
+        } else if (res.status_code == 0 && !host.empty()) {
             markHostFailed(host);
         }
 
-        // A network error with a fallback on ANOTHER host (e.g. wsrv.nl ->
-        // DuckDuckGo's image proxy): switch right away. Retrying the failing
-        // host twice, with cooldowns, only delayed the picture by seconds.
+        // A network error or rate-limit/503 with a fallback on ANOTHER host
+        // (e.g. wsrv.nl -> DuckDuckGo, or GitLab -> GitHub): switch right away.
         {
             std::string fbHost0 = extractHost(task.fallbackUrl);
-            if (res.status_code == 0 && !task.fallbackUrl.empty() && !fbHost0.empty() &&
-                fbHost0 != host && !isHostInCooldown(fbHost0)) {
+            if ((res.status_code == 0 || res.status_code == 429 || res.status_code == 503) &&
+                !task.fallbackUrl.empty() && !fbHost0.empty() &&
+                fbHost0 != host && !isHostInCooldown(fbHost0) &&
+                !notFoundCache_.contains(task.fallbackUrl)) {
                 if (!task.token || !*task.token) return;
                 util::logLine("ImageDownloader: switching to fallback host " + fbHost0 + " for " + task.url);
                 enqueueInternal(task.img, task.fallbackUrl, task.cacheKey, task.token, task.placeholder,
@@ -791,7 +837,8 @@ void ImageDownloader::processTask(const ImageTask& task, net::HttpClient& http) 
         std::string fbHost = extractHost(task.fallbackUrl);
         bool canTryFallback = !task.fallbackUrl.empty() &&
                               (res.status_code != 0 || fbHost != host) &&
-                              !isHostInCooldown(fbHost);
+                              !isHostInCooldown(fbHost) &&
+                              !notFoundCache_.contains(task.fallbackUrl);
         if (canTryFallback) {
             if (!task.token || !*task.token) return;
             enqueueInternal(task.img, task.fallbackUrl, task.cacheKey, task.token, task.placeholder, task.bypassCache, "", task.row, task.col, task.priorityOverride, task.fullSize);

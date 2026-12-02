@@ -490,20 +490,8 @@ int cachedCollectionCount(const catalog::CollectionInfo& info) {
     return -1;
 }
 
-size_t countOfficialGames(const std::shared_ptr<const std::vector<Game>>& snap) {
-    if (!snap) return 0;
-    size_t count = 0;
-    for (const auto& g : *snap) {
-        if (!isHomebrewGame(g)) ++count;
-    }
-    return count;
-}
-
-CollectionPreviewData buildFavoritesPreviewData(const std::shared_ptr<const std::vector<Game>>& snap) {
+CollectionPreviewData buildFavoritesPreviewData(const std::shared_ptr<const std::vector<Game>>& /*snap*/) {
     auto& fm = catalog::FavoritesManager::instance();
-    if (snap && !snap->empty()) {
-        fm.syncLegacyFavorites(*snap);
-    }
     std::vector<Game> favs = fm.getFavorites();
 
     CollectionPreviewData data;
@@ -1378,24 +1366,16 @@ void CollectionsView::onContentAvailable() {
 
     buildEntriesList();
 
-    // Seed favorites & known cache counts right away to avoid initial flicker
+    // Seed favorites synchronously (small list); avoid scanning the full catalog or
+    // reading/parsing 17 cached collection JSON files on the UI thread —
+    // startBackgroundPreload() fills all counts and previews off the UI thread.
     auto snap = getCatalogSnapshot();
     previewCache_["favorites"] = buildFavoritesPreviewData(snap);
-    {
+    if (cachedOfficialValid_ && snap && cachedOfficialSnap_ == snap) {
         CollectionPreviewData allSeed;
         allSeed.loaded = false;
-        allSeed.totalCount = static_cast<int>(countOfficialGames(snap));
+        allSeed.totalCount = static_cast<int>(cachedOfficialCount_);
         previewCache_["all_catalog"] = std::move(allSeed);
-    }
-    for (const auto& entry : entries_) {
-        if (!entry.isCollection) continue;
-        int cached = cachedCollectionCount(entry.collectionInfo);
-        if (cached >= 0) {
-            CollectionPreviewData seed;
-            seed.loaded = false;
-            seed.totalCount = cached;
-            previewCache_[entry.id] = std::move(seed);
-        }
     }
 
     this->registerAction("app/actions/search"_i18n, brls::ControllerButton::BUTTON_X, [this](brls::View*) {
@@ -1433,13 +1413,15 @@ void CollectionsView::willAppear(bool resetState) {
     updateHeaderStats();
 
     auto snap = getCatalogSnapshot();
-    int official = static_cast<int>(countOfficialGames(snap));
-    auto itAll = previewCache_.find("all_catalog");
-    if (itAll != previewCache_.end() && itAll->second.totalCount != official) {
-        itAll->second.totalCount = official;
-        auto itRow = sidebarRows_.find("all_catalog");
-        if (itRow != sidebarRows_.end() && itRow->second) {
-            itRow->second->setCountText(std::to_string(official));
+    if (cachedOfficialValid_ && snap && cachedOfficialSnap_ == snap) {
+        int official = static_cast<int>(cachedOfficialCount_);
+        auto itAll = previewCache_.find("all_catalog");
+        if (itAll != previewCache_.end() && itAll->second.totalCount != official) {
+            itAll->second.totalCount = official;
+            auto itRow = sidebarRows_.find("all_catalog");
+            if (itRow != sidebarRows_.end() && itRow->second) {
+                itRow->second->setCountText(std::to_string(official));
+            }
         }
     }
 
@@ -1459,8 +1441,13 @@ void CollectionsView::applyPanelTheme() {
 void CollectionsView::updateHeaderStats() {
     if (!statsHint) return;
     auto snap = getCatalogSnapshot();
-    size_t officialCount = countOfficialGames(snap);
-    statsHint->setText(util::pluralize("app/plural/games", static_cast<long long>(officialCount)));
+    size_t displayCount = 0;
+    if (cachedOfficialValid_ && snap && cachedOfficialSnap_ == snap) {
+        displayCount = cachedOfficialCount_;
+    } else if (snap) {
+        displayCount = snap->size();
+    }
+    statsHint->setText(util::pluralize("app/plural/games", static_cast<long long>(displayCount)));
 }
 
 void CollectionsView::buildEntriesList() {
@@ -1933,8 +1920,11 @@ void CollectionsView::startBackgroundPreload() {
         if (g_appExiting.load() || !flag->load()) return;
         auto catalogSnap = getCatalogSnapshot();
 
-        // 1. Compute "all_catalog" and "ports_homebrew" immediately (in-memory, zero network)
+        // 1. Compute "all_catalog" and "ports_homebrew" in background (zero UI-thread scan)
         if (catalogSnap) {
+            if (!catalogSnap->empty()) {
+                catalog::FavoritesManager::instance().syncLegacyFavorites(*catalogSnap);
+            }
             std::vector<PopularCandidate> officialCands;
             std::vector<PopularCandidate> homebrewCands;
             officialCands.reserve(catalogSnap->size());
@@ -1973,8 +1963,13 @@ void CollectionsView::startBackgroundPreload() {
             hbData.totalCount = homebrewTotal;
             hbData.topGames = pickTopPopular(homebrewCands);
 
-            brls::sync([this, flag, allData = std::move(allData), hbData = std::move(hbData)]() mutable {
+            brls::sync([this, flag, catalogSnap, officialTotal, allData = std::move(allData), hbData = std::move(hbData)]() mutable {
                 if (!flag->load()) return;
+                cachedOfficialSnap_ = catalogSnap;
+                cachedOfficialCount_ = static_cast<size_t>(officialTotal);
+                cachedOfficialValid_ = true;
+                updateHeaderStats();
+
                 auto publish = [&](const std::string& id, CollectionPreviewData&& d) {
                     int cnt = d.totalCount;
                     previewCache_[id] = std::move(d);
@@ -1989,6 +1984,36 @@ void CollectionsView::startBackgroundPreload() {
                 publish("all_catalog", std::move(allData));
                 publish("ports_homebrew", std::move(hbData));
             });
+        }
+
+        if (g_appExiting.load() || !flag->load()) return;
+
+        // 1b. Seed sidebar counts from cached collection JSON files off the UI thread
+        {
+            std::vector<std::pair<std::string, int>> cachedCounts;
+            cachedCounts.reserve(collectionsCopy.size());
+            for (const auto& info : collectionsCopy) {
+                if (g_appExiting.load() || !flag->load()) return;
+                if (info.id == "ports_homebrew") continue;
+                int c = cachedCollectionCount(info);
+                if (c >= 0) cachedCounts.emplace_back(info.id, c);
+            }
+            if (!cachedCounts.empty() && !g_appExiting.load() && flag->load()) {
+                brls::sync([this, flag, cachedCounts = std::move(cachedCounts)]() {
+                    if (!flag->load()) return;
+                    for (const auto& [id, cnt] : cachedCounts) {
+                        auto itP = previewCache_.find(id);
+                        if (itP == previewCache_.end() || itP->second.totalCount < 0) {
+                            CollectionPreviewData& d = previewCache_[id];
+                            d.totalCount = cnt;
+                            auto itRow = sidebarRows_.find(id);
+                            if (itRow != sidebarRows_.end() && itRow->second) {
+                                itRow->second->setCountText(std::to_string(cnt));
+                            }
+                        }
+                    }
+                });
+            }
         }
 
         if (g_appExiting.load() || !flag->load()) return;

@@ -1,6 +1,7 @@
 #include <cstring>
 #include "../utils/atomic_file.h"
 #include "retro_emulator_manager.h"
+#include "catalog_fallback.hpp"
 #include "../utils/app_paths.h"
 #include "../utils/file_ops.h"
 #include "../utils/log.h"
@@ -1287,11 +1288,21 @@ bool RetroEmulatorManager::refreshManifest(std::function<void(float progress, co
     net::HttpClient client;
     client.setTimeout(60);
 
-    bool dlOk = client.downloadToFile(url, tmpPath, nullptr, 60);
+    bool dlOk = false;
+    auto urls = catalog::getRetroDataFallbackUrls(url);
+    for (const auto& candidate : urls) {
+        if (g_appExiting.load()) break;
+        util::logLine("RetroEmulatorManager: trying manifest from " + candidate);
+        dlOk = client.downloadToFile(candidate, tmpPath, &g_appExiting, 60);
+        if (dlOk && !g_appExiting.load()) break;
+        std::error_code ec;
+        std::filesystem::remove(tmpPath, ec);
+    }
     if (!dlOk) {
         util::logLine("RetroEmulatorManager: failed to download manifest from " + url);
         std::error_code ec;
         std::filesystem::remove(tmpPath, ec);
+        if (g_appExiting.load()) return false;
         return refreshGithubReleases();
     }
 

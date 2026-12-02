@@ -233,5 +233,68 @@ int main(void) {
         if (!th_ok) fails++;
     }
 
+    // Chronic unproven peer reset guard (add_peers_ex) & dead_unproven backoff cap (release_peer)
+    {
+        torrentfs *r = calloc(1, sizeof(*r));
+        mutexInit(&r->lock);
+        r->freq = armGetSystemTickFreq();
+        peer_addr addrs[3];
+        for (int i = 0; i < 3; i++) {
+            addrs[i].ip = 0x0C000001u + (uint32_t)i;
+            addrs[i].port = 6881;
+        }
+        add_peers_src(r, addrs, 3, PEER_SRC_TRACKER);
+
+        u64 now_tick = armGetSystemTick();
+        u64 future_tick = now_tick + (u64)200 * r->freq;
+        r->st_live = 0;
+
+        // Peer 0: unproven with fails >= 4 -> tracker re-announce must keep backoff
+        r->peer_ok[0] = 0;
+        r->peer_fails[0] = 4;
+        r->peer_next_try[0] = future_tick;
+
+        // Peer 1: previously proven with fails >= 4 -> tracker re-announce must reset under starvation
+        r->peer_ok[1] = 1;
+        r->peer_fails[1] = 5;
+        r->peer_next_try[1] = future_tick;
+
+        // Peer 2: unproven with low fails (< 4) -> tracker re-announce must reset under starvation
+        r->peer_ok[2] = 0;
+        r->peer_fails[2] = 2;
+        r->peer_next_try[2] = future_tick;
+
+        add_peers_src(r, addrs, 3, PEER_SRC_TRACKER);
+        bool keep_chronic = (r->peer_next_try[0] == future_tick && r->peer_fails[0] == 4);
+        bool reset_proven = (r->peer_next_try[1] == 0);
+        bool reset_low    = (r->peer_next_try[2] == 0);
+
+        // Peer 0 condemned (0xFF) & unproven -> must stay condemned on tracker re-announce
+        r->peer_fails[0] = 0xFF;
+        r->peer_next_try[0] = future_tick;
+        add_peers_src(r, addrs, 1, PEER_SRC_TRACKER);
+        bool keep_condemned = (r->peer_fails[0] == 0xFF && r->peer_next_try[0] == future_tick);
+
+        // release_peer() on chronic unproven PEER_FAIL_OTHER uses BACKOFF_DEAD_SECS (> BACKOFF_MAX_SECS)
+        // even during bootstrap (st_piece_ok == 0) once fails >= 3
+        r->st_piece_ok = 0;
+        r->peer_ok[0] = 0;
+        r->peer_fails[0] = 5;
+        r->peer_busy[0] = 1;
+        u64 before_rel = armGetSystemTick();
+        release_peer(r, 0, true, false, PEER_FAIL_OTHER);
+        u64 backoff_secs = (r->peer_next_try[0] > before_rel)
+                         ? (r->peer_next_try[0] - before_rel) / r->freq : 0;
+        bool dead_cap_ok = (backoff_secs > (u64)BACKOFF_MAX_SECS &&
+                            backoff_secs <= (u64)BACKOFF_DEAD_SECS + 1);
+
+        bool pf_ok = keep_chronic && reset_proven && reset_low && keep_condemned && dead_cap_ok;
+        printf("chronic peer guards: chronic=%d proven=%d low=%d cond=%d cap=%d(%llus) %s\n",
+               keep_chronic, reset_proven, reset_low, keep_condemned, dead_cap_ok,
+               (unsigned long long)backoff_secs, pf_ok ? "PASSED" : "FAILED");
+        free(r);
+        if (!pf_ok) fails++;
+    }
+
     return fails ? 1 : 0;
 }

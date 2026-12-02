@@ -764,12 +764,14 @@ void MainMenu::onContentAvailable() {
             auto res = http.httpGet(app_update_url);
 
             bool hasUpdate = false;
+            bool checkSucceeded = false;
             std::string version;
             std::string url;
 
             if (res.status_code == 200 && !res.body.empty()) {
                 try {
                     auto j = nlohmann::json::parse(res.body);
+                    checkSucceeded = true;
                     if (j.contains("tag_name")) {
                         version = j.value("tag_name", "");
                         if (j.contains("assets") && j["assets"].is_array()) {
@@ -806,12 +808,14 @@ void MainMenu::onContentAvailable() {
                 return;
             }
 
-            brls::sync([hasUpdate, url, version, runScheduledCatalogUpdate]() {
+            brls::sync([hasUpdate, checkSucceeded, url, version, runScheduledCatalogUpdate]() {
                 if (g_appExiting.load()) {
                     return;
                 }
-                auto& main_cfg = config::ConfigManager::instance();
-                main_cfg.setLastAppUpdateCheckDate(config::ConfigManager::currentDateString());
+                if (checkSucceeded) {
+                    auto& main_cfg = config::ConfigManager::instance();
+                    main_cfg.setLastAppUpdateCheckDate(config::ConfigManager::currentDateString());
+                }
 
                 if (hasUpdate && !g_appUpdateRunning.load() && !g_appUpdatePendingRestart.load()) {
                     std::string msg = brls::getStr("app/settings/app_update_prompt", version);
