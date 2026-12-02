@@ -291,6 +291,7 @@ RetroPane::RetroPane(HubHostCallbacks callbacks)
 
     rightPanel_ = new brls::Box();
     rightPanel_->setAxis(brls::Axis::COLUMN);
+    rightPanel_->setHeightPercentage(100.0f);
     rightPanel_->setGrow(1.0f);
     rightPanel_->setShrink(1.0f);
     this->addView(rightPanel_);

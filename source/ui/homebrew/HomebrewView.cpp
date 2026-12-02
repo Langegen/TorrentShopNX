@@ -20,11 +20,11 @@ namespace ui {
 namespace {
 
 constexpr float kSidebarWidth = 308.0f;
-constexpr float kCardWidth    = 206.0f;
+constexpr float kCardWidth    = 204.0f;
 constexpr float kCardHeight   = 182.0f;
-constexpr float kBannerWidth  = 194.0f;
+constexpr float kBannerWidth  = 192.0f;
 constexpr float kBannerHeight = 114.0f;
-constexpr float kRowHeight    = 196.0f;
+constexpr float kRowHeight    = 198.0f;
 
 homebrew::Category s_sessionCategory = homebrew::Category::All;
 homebrew::SortMode s_sessionSort = homebrew::SortMode::Popular;
@@ -329,7 +329,8 @@ HomebrewRowCell::HomebrewRowCell() : imageToken(std::make_shared<bool>(true)) {
     setJustifyContent(brls::JustifyContent::FLEX_START);
     setAlignItems(brls::AlignItems::FLEX_START);
     setHeight(kRowHeight);
-    setPaddingTop(6.0f);
+    setPaddingTop(8.0f);
+    setPaddingLeft(10.0f);
 
     for (int i = 0; i < kColumns; ++i) {
         cards[i] = new HomebrewCardBox();
@@ -436,7 +437,10 @@ public:
                 view->returnFocusToSidebar();
                 return true;
             });
-            c->setCustomNavigationRoute(brls::FocusDirection::LEFT, i == 0 ? sidebarFocus : nullptr);
+            brls::View* leftTarget = (i == 0) ? sidebarFocus : static_cast<brls::View*>(cell->cards[i - 1]);
+            if (leftTarget) {
+                c->setCustomNavigationRoute(brls::FocusDirection::LEFT, leftTarget);
+            }
         }
         return cell;
     }
@@ -461,6 +465,7 @@ HomebrewPane::HomebrewPane(HubHostCallbacks callbacks)
 
     rightCol_ = new brls::Box();
     rightCol_->setAxis(brls::Axis::COLUMN);
+    rightCol_->setHeightPercentage(100.0f);
     rightCol_->setGrow(1.0f);
     rightCol_->setShrink(1.0f);
 
@@ -470,6 +475,7 @@ HomebrewPane::HomebrewPane(HubHostCallbacks callbacks)
     toolbarBox_->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
     toolbarBox_->setWidthPercentage(100.0f);
     toolbarBox_->setHeight(36.0f);
+    toolbarBox_->setPaddingLeft(10.0f);
     toolbarBox_->setMarginBottom(6.0f);
 
     toolbarTitleSlot_ = new brls::Box();
@@ -488,7 +494,9 @@ HomebrewPane::HomebrewPane(HubHostCallbacks callbacks)
 
     emptyHolder_ = new brls::Box();
     emptyHolder_->setAxis(brls::Axis::COLUMN);
+    emptyHolder_->setHeight(0.0f);
     emptyHolder_->setGrow(1.0f);
+    emptyHolder_->setShrink(1.0f);
     emptyHolder_->setVisibility(brls::Visibility::GONE);
     emptyState_ = new EmptyState();
     emptyState_->registerAction("hints/back"_i18n, brls::ControllerButton::BUTTON_B, [this](brls::View*) {
@@ -500,10 +508,12 @@ HomebrewPane::HomebrewPane(HubHostCallbacks callbacks)
 
     recycler_ = new brls::RecyclerFrame();
     recycler_->setWidthPercentage(100.0f);
+    recycler_->setHeight(0.0f);
     recycler_->setGrow(1.0f);
-    recycler_->setPaddingTop(4.0f);
+    recycler_->setShrink(1.0f);
+    recycler_->setPaddingTop(2.0f);
     recycler_->setPaddingBottom(12.0f);
-    recycler_->setPaddingRight(16.0f);
+    recycler_->setPaddingRight(14.0f);
     recycler_->registerCell("Row", []() { return HomebrewRowCell::create(); });
     recycler_->estimatedRowHeight = kRowHeight;
     recycler_->setDataSource(new DataSource(this));
