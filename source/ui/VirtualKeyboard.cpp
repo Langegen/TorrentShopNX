@@ -3,10 +3,51 @@
 #include "style/HeaderHints.hpp"
 #include "style/UiTokens.hpp"
 #include "../config/config.h"
+#include "../utils/log.h"
+
+#ifdef __SWITCH__
+#include "../utils/perf_stats.h"
+#include "../utils/ui_watchdog.h"
+#include <switch.h>
+#include <cstdio>
+#endif
 
 #include <utility>
 
 namespace ui {
+
+#ifdef __SWITCH__
+namespace {
+
+u32 translateSwkbdDisableBitmask(int brlsMask) {
+    if (brlsMask == brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_NONE) return 0;
+    u32 ret = 0;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_SPACE)        ret |= SwkbdKeyDisableBitmask_Space;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_AT)           ret |= SwkbdKeyDisableBitmask_At;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_PERCENT)      ret |= SwkbdKeyDisableBitmask_Percent;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_FORWSLASH)    ret |= SwkbdKeyDisableBitmask_ForwardSlash;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_BACKSLASH)    ret |= SwkbdKeyDisableBitmask_Backslash;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_NUMBERS)      ret |= SwkbdKeyDisableBitmask_Numbers;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_DOWNLOADCODE) ret |= SwkbdKeyDisableBitmask_DownloadCode;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_USERNAME)     ret |= SwkbdKeyDisableBitmask_UserName;
+    return ret;
+}
+
+// swkbdShow() blocks the UI thread synchronously without pumping appletMainLoop(),
+// so AppletHookType_OnFocusState never fires; suspend the UI watchdog across the call
+// so it does not pause the UI thread via svcSetThreadActivity during the LibraryApplet.
+struct SwkbdWatchdogGuard {
+    SwkbdWatchdogGuard() { uiwd::setFocused(false); }
+    ~SwkbdWatchdogGuard() {
+        perf::resetFrameTimer();
+        uiwd::setFocused(true);
+    }
+    SwkbdWatchdogGuard(const SwkbdWatchdogGuard&) = delete;
+    SwkbdWatchdogGuard& operator=(const SwkbdWatchdogGuard&) = delete;
+};
+
+} // namespace
+#endif
 
 util::kbd::Layout VirtualKeyboard::s_lastAlphaLayout = util::kbd::Layout::EN;
 
@@ -55,6 +96,57 @@ bool openTextInput(std::function<void(std::string)> onSubmit,
         return true;
     }
 
+#ifdef __SWITCH__
+    SwkbdConfig config{};
+    Result rc = swkbdCreate(&config, 0);
+    if (R_FAILED(rc)) {
+        char buf[128];
+        std::snprintf(buf, sizeof(buf),
+                      "swkbd: swkbdCreate failed rc=0x%x, falling back to built-in keyboard",
+                      static_cast<unsigned>(rc));
+        util::logLine(buf);
+        VirtualKeyboard::open(std::move(onSubmit), headerText, subText,
+                              maxStringLength, initialText, kbdDisableBitmask);
+        return true;
+    }
+
+    swkbdConfigMakePresetDefault(&config);
+    swkbdConfigSetType(&config, hosversionAtLeast(10, 0, 0) ? SwkbdType_All : SwkbdType_Normal);
+    if (!headerText.empty()) {
+        swkbdConfigSetHeaderText(&config, headerText.c_str());
+    }
+    if (!subText.empty()) {
+        swkbdConfigSetSubText(&config, subText.c_str());
+        swkbdConfigSetGuideText(&config, subText.c_str());
+    }
+    const int clampedMax = (maxStringLength > 0 && maxStringLength <= 500) ? maxStringLength : 500;
+    swkbdConfigSetStringLenMax(&config, static_cast<u32>(clampedMax));
+    if (!initialText.empty()) {
+        swkbdConfigSetInitialText(&config, initialText.c_str());
+    }
+    swkbdConfigSetBlurBackground(&config, true);
+    swkbdConfigSetKeySetDisableBitmask(&config, translateSwkbdDisableBitmask(kbdDisableBitmask));
+
+    char outBuf[2048] = {};
+    {
+        SwkbdWatchdogGuard guard;
+        rc = swkbdShow(&config, outBuf, sizeof(outBuf));
+    }
+    swkbdClose(&config);
+
+    if (R_SUCCEEDED(rc)) {
+        outBuf[sizeof(outBuf) - 1] = '\0';
+        if (onSubmit) {
+            onSubmit(std::string(outBuf));
+        }
+        return true;
+    }
+
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "swkbd: swkbdShow closed rc=0x%x", static_cast<unsigned>(rc));
+    util::logLine(buf);
+    return false;
+#else
     auto* ime = brls::Application::getImeManager();
     if (ime) {
         return ime->openForText(std::move(onSubmit), headerText, subText,
@@ -64,6 +156,7 @@ bool openTextInput(std::function<void(std::string)> onSubmit,
     VirtualKeyboard::open(std::move(onSubmit), headerText, subText,
                           maxStringLength, initialText, kbdDisableBitmask);
     return true;
+#endif
 }
 
 float VirtualKeyboard::getShowAnimationDuration(brls::TransitionAnimation animation) {

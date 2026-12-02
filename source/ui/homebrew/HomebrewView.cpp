@@ -414,6 +414,7 @@ void HomebrewView::showEmpty() {
         emptyState_->setContent(DashboardIcon::Kind::Search, "app/homebrew/empty_title"_i18n, "app/homebrew/empty_sub"_i18n,
                                 "app/homebrew/reset_search"_i18n, [this] {
                                     query_.clear();
+                                    s_sessionQuery.clear();
                                     rebuild(false);
                                 });
     } else if (category_ == homebrew::Category::Installed) {
