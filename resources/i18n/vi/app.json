@@ -1107,7 +1107,23 @@
         "detail_on_sd_btn": "Trên SD",
         "confirm_remove_from_sd": "Xóa “{0}” khỏi thẻ SD? Dữ liệu save giả lập vẫn được giữ lại.",
         "removed_from_sd": "Đã xóa “{0}” khỏi thẻ SD",
-        "stage_packing": "Đang đóng gói {0} ({1}%)"
+        "stage_packing": "Đang đóng gói {0} ({1}%)",
+        "sec_manage": "QUẢN LÝ",
+        "emulators_bios_row": "Giả lập & BIOS",
+        "emu_modules_short": "mô-đun",
+        "emu_missing_bios_chip": "Thiếu BIOS ({0})",
+        "emu_summary_desc": "Trình chạy Tico, nhân giả lập, Vita3K / Cemu và tệp BIOS",
+        "open_manager_btn": "Mở trình quản lý",
+        "emu_groups_heading": "NHÓM QUẢN LÝ",
+        "emu_group_tico": "Tico & mô-đun",
+        "emu_group_standalone": "Giả lập độc lập",
+        "emu_group_bios": "BIOS & Firmware",
+        "emu_group_other": "Giả lập khác",
+        "save_folder_fmt": "Thư mục: {0}",
+        "hero_tico_hint": "Giả lập được cài tự động",
+        "not_cached_title": "Chưa tải danh mục hệ máy này",
+        "not_cached_sub": "Mở danh mục để tải danh sách game và ảnh bìa",
+        "download_and_open": "Tải về & Mở"
     },
     "dashboard": {
         "catalog_title": "MỚI TRONG DANH MỤC",
@@ -1169,7 +1185,10 @@
         "port_fmt": "Cổng {0}",
         "keep_awake_on": "Chống ngủ bật",
         "keep_awake_off": "Chống ngủ tắt",
-        "tools_c3_sub_clean": "Không có tệp cài đặt thừa"
+        "tools_c3_sub_clean": "Không có tệp cài đặt thừa",
+        "pc_c3_title": "GAME PC",
+        "pc_c3_sub": "Danh mục & game mới",
+        "pc_c3_val_empty": "Danh mục"
     },
     "installer": {
         "sdk_mismatch_warning": "Cảnh báo! Game yêu cầu SDK {0}, nhưng firmware máy là {1}. Có thể không khởi chạy được.",
@@ -1541,8 +1560,8 @@
         "autostart_on": "Tự khởi chạy: bật",
         "dash_card_title": "HOMEBREW",
         "dash_loading": "Đang tải danh mục",
-        "dash_meta": "Ứng dụng và ROM cho giả lập",
-        "dash_title": "HOMEBREW & RETRO",
+        "dash_meta": "Ứng dụng, giả lập và danh mục PC",
+        "dash_title": "HOMEBREW, RETRO & PC",
         "dash_total_sub": "ứng dụng, đã cài {}",
         "dash_updates_sub": "bản cập nhật cho ứng dụng đã cài",
         "later": "Để sau",
@@ -1566,7 +1585,12 @@
         "update_all": "Cập nhật tất cả ({})",
         "update_all_confirm": "Cập nhật {} ứng dụng?",
         "update_all_done": "Đã cập nhật {}/{}",
-        "update_all_progress": "Đang cập nhật {}/{}: {}"
+        "update_all_progress": "Đang cập nhật {}/{}: {}",
+        "sec_catalog": "DANH MỤC",
+        "sec_on_console": "TRÊN MÁY",
+        "sysmodule_reboot_chip": "Cần khởi động lại",
+        "sysmodules_note_fmt": "{0} — bật/tắt ngay, {1} — tự khởi động khi mở máy",
+        "sysmodules_note_reboot_fmt": "{0} — bật/tắt tự khởi động. Điều khiển trực tiếp chỉ hoạt động trên máy"
     },
     "modcd": {
         "dialog_title": "Mod trong ModCD",
@@ -1617,7 +1641,13 @@
         "badge_pc": "PC",
         "badge_portable": "Portable",
         "stats_hint": "Danh mục: {} game",
-        "stats_hint_update": "[-] Cập nhật"
+        "stats_hint_update": "[-] Cập nhật",
+        "not_cached_title": "Chưa tải danh mục game PC",
+        "not_cached_sub": "Tải danh mục một lần để duyệt và xem trước tức thì",
+        "download_catalog_btn": "Tải danh mục PC",
+        "retro_prefix": "PC Cổ điển · {0}",
+        "retro_hero_desc": "Game PC kinh điển · Lưu tại sdmc:/pc_games/",
+        "badge_retro_pc": "PC Cổ điển"
     },
     "keyboard": {
         "space": "Dấu cách",

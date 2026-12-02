@@ -1082,7 +1082,23 @@
         "removed_from_sd": "已从 SD 卡删除“{0}”",
         "tico_bios_desc": "Tico 核心所需的 BIOS 与系统文件：DuckStation、Flycast、Genesis Plus GX、DraStic、mGBA、FCEUmm",
         "tico_bios_title": "Tico BIOS & System Pack",
-        "stage_packing": "正在打包 {0}（{1}%）"
+        "stage_packing": "正在打包 {0}（{1}%）",
+        "sec_manage": "管理",
+        "emulators_bios_row": "模拟器与 BIOS",
+        "emu_modules_short": "个模块",
+        "emu_missing_bios_chip": "缺少 BIOS ({0})",
+        "emu_summary_desc": "Tico 启动器、核心模块、Vita3K/Cemu 独立模拟器与 BIOS 文件",
+        "open_manager_btn": "打开管理器",
+        "emu_groups_heading": "管理分类",
+        "emu_group_tico": "Tico 与模块",
+        "emu_group_standalone": "独立模拟器",
+        "emu_group_bios": "BIOS 与固件",
+        "emu_group_other": "其他模拟器",
+        "save_folder_fmt": "目录: {0}",
+        "hero_tico_hint": "模拟器将自动安装",
+        "not_cached_title": "尚未下载该主机目录",
+        "not_cached_sub": "打开目录即可下载游戏列表与封面",
+        "download_and_open": "下载并打开"
     },
     "dashboard": {
         "catalog_title": "目录新品",
@@ -1144,7 +1160,10 @@
         "port_fmt": "端口 {0}",
         "keep_awake_on": "Keep-Awake 开",
         "keep_awake_off": "Keep-Awake 关",
-        "tools_c3_sub_clean": "没有残留的安装文件"
+        "tools_c3_sub_clean": "没有残留的安装文件",
+        "pc_c3_title": "PC 游戏",
+        "pc_c3_sub": "分类与新作",
+        "pc_c3_val_empty": "目录"
     },
     "installer": {
         "sdk_mismatch_warning": "警告！游戏需要 SDK {0}，但主机固件版本为 {1}。可能无法正常启动。",
@@ -1539,8 +1558,8 @@
         "autostart_on": "自动启动: 开",
         "dash_card_title": "自制软件",
         "dash_loading": "正在加载目录",
-        "dash_meta": "应用和模拟器 ROM",
-        "dash_title": "自制软件与复古",
+        "dash_meta": "应用、模拟器与 PC 游戏目录",
+        "dash_title": "自制软件、复古与 PC",
         "dash_total_sub": "个应用, 已安装 {} 个",
         "dash_updates_sub": "个可更新",
         "later": "稍后",
@@ -1566,7 +1585,12 @@
         "update_all_done": "已更新 {}/{}",
         "update_all_progress": "正在更新 {}/{}: {}",
         "tab_pc": "PC 游戏",
-        "sort_size": "按大小"
+        "sort_size": "按大小",
+        "sec_catalog": "目录",
+        "sec_on_console": "主机管理",
+        "sysmodule_reboot_chip": "需重启生效",
+        "sysmodules_note_fmt": "{0} 立即启停，{1} 切换开机自启",
+        "sysmodules_note_reboot_fmt": "{0} 切换开机自启。实时启停仅在主机上可用"
     },
     "modcd": {
         "dialog_title": "ModCD 中的模组",
@@ -1617,7 +1641,13 @@
         "badge_pc": "PC",
         "badge_portable": "免安装版",
         "stats_hint": "总计：{} 款游戏",
-        "stats_hint_update": "[-] 更新"
+        "stats_hint_update": "[-] 更新",
+        "not_cached_title": "PC 游戏目录尚未下载",
+        "not_cached_sub": "下载一次目录后即可即时浏览与预览",
+        "download_catalog_btn": "下载 PC 目录",
+        "retro_prefix": "复古 PC · {0}",
+        "retro_hero_desc": "经典怀旧 PC 游戏 · 保存至 sdmc:/pc_games/",
+        "badge_retro_pc": "复古 PC"
     },
     "keyboard": {
         "space": "空格",

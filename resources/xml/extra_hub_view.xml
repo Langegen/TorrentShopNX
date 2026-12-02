@@ -1,0 +1,22 @@
+<brls:AppletFrame headerHidden="true" footerHidden="false">
+<brls:Box
+    width="auto"
+    height="auto"
+    axis="column"
+    paddingTop="20"
+    paddingRight="32"
+    paddingBottom="12"
+    paddingLeft="32"
+    grow="1.0">
+
+    <!-- Unified Topbar (56 px) -->
+    <brls:Box width="auto" height="56px" axis="row" alignItems="center" justifyContent="spaceBetween" marginBottom="10">
+        <brls:Box id="tabsBox" axis="row" alignItems="center" />
+        <brls:Label id="statsHint" fontSize="15" singleLine="true" textColor="@theme/brls/header/subtitle" />
+    </brls:Box>
+
+    <!-- Hosted Tab Panes -->
+    <brls:Box id="bodyHost" width="auto" height="0px" axis="column" grow="1.0" shrink="1.0" />
+
+</brls:Box>
+</brls:AppletFrame>

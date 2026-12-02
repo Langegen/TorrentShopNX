@@ -10,6 +10,7 @@
 #include "../../utils/app_paths.h"
 #include "../../config/config.h"
 #include "../../catalog/retro_catalog_manager.h"
+#include "../../catalog/pc_catalog_manager.h"
 #include "../../catalog/homebrew_catalog.hpp"
 #include "../../catalog/genre_taxonomy.hpp"
 #include "../../utils/log.h"
@@ -727,17 +728,21 @@ void DashboardSummaryView::buildCatalogSection() {
 }
 
 // -------------------------------------------------------------
-// SECTION 1: RETRO GAMES
+// SECTION 1: HOMEBREW, RETRO & PC — one card per hub tab
 // -------------------------------------------------------------
 void DashboardSummaryView::buildRetroGamesSection() {
-    // The tile is "Homebrew and retro": each card opens its own tab.
+    auto openHomebrew = [this](brls::View*) {
+        config::ConfigManager::instance().setHomebrewSection("homebrew");
+        if (on_open_section_) on_open_section_(1);
+        return true;
+    };
     auto openRetro = [this](brls::View*) {
         config::ConfigManager::instance().setHomebrewSection("retro");
         if (on_open_section_) on_open_section_(1);
         return true;
     };
-    auto openHomebrew = [this](brls::View*) {
-        config::ConfigManager::instance().setHomebrewSection("homebrew");
+    auto openPc = [this](brls::View*) {
+        config::ConfigManager::instance().setHomebrewSection("pc");
         if (on_open_section_) on_open_section_(1);
         return true;
     };
@@ -757,15 +762,30 @@ void DashboardSummaryView::buildRetroGamesSection() {
             });
         });
     }
-    int ticoSystems = 0;
-    for (const auto& c : retroCatalog.consoles()) {
-        if (c.route == catalog::RetroRoute::Tico) ++ticoSystems;
+
+    auto& pcCatalog = catalog::PcCatalogManager::instance();
+    size_t pcGames = pcCatalog.getTotalKnownGamesCount();
+    if (pcGames == 0) {
+        static bool s_triedPcSubforums = false;
+        if (!s_triedPcSubforums) {
+            s_triedPcSubforums = true;
+            auto alive = alive_;
+            brls::async([this, alive]() {
+                catalog::PcCatalogManager::instance().loadSubforums(false);
+                if (catalog::PcCatalogManager::instance().getTotalKnownGamesCount() > 0) {
+                    brls::sync([this, alive]() {
+                        if (!*alive || g_appExiting.load()) return;
+                        if (active_index_ == 1) rebuildContent();
+                    });
+                }
+            });
+        }
     }
 
     addHeader("app/homebrew/dash_title"_i18n, "app/homebrew/dash_meta"_i18n);
     brls::Box* cardsRow = addCardsRow();
 
-    // Homebrew store: updates first, else what is there.
+    // Card 0: Homebrew store
     auto& store = homebrew::Catalog::instance();
     brls::Box* c0 = makeCard(kCardWidth, openHomebrew);
     addCaption(c0, "app/homebrew/dash_card_title"_i18n);
@@ -784,21 +804,20 @@ void DashboardSummaryView::buildRetroGamesSection() {
     }
     cardsRow->addView(c0);
 
-    // Games in the database
+    // Card 1: Retro games & emulators
     brls::Box* c1 = makeCard(kCardWidth, openRetro);
-    brls::Box* b1 = c1;
-    addCaption(b1, "app/dashboard/retro_c1_title"_i18n);
-    if (retroGames > 0) addIconValue(b1, Icon::Gamepad, std::to_string(retroGames), style::textPrimary());
-    else addIconValue(b1, Icon::Gamepad, "app/dashboard/retro_c1_val_empty"_i18n, style::textSecondary(), kValueFontMid);
-    addSub(b1, util::pluralize("app/plural/systems", systems), style::textSecondary());
+    addCaption(c1, "app/dashboard/retro_c1_title"_i18n);
+    if (retroGames > 0) addIconValue(c1, Icon::Gamepad, std::to_string(retroGames), style::textPrimary());
+    else addIconValue(c1, Icon::Gamepad, util::pluralize("app/plural/systems", systems), style::textSecondary(), kValueFontMid);
+    addSub(c1, util::pluralize("app/plural/systems", systems) + " · Tico", style::textSecondary());
     cardsRow->addView(c1);
 
-    // Platforms handled by Tico
-    brls::Box* c2 = makeCard(kCardWidth, openRetro);
-    brls::Box* b2 = c2;
-    addCaption(b2, "app/dashboard/retro_c2_title"_i18n);
-    addIconValue(b2, Icon::Puzzle, ofStr(std::to_string(ticoSystems), std::to_string(systems)), style::textPrimary());
-    addSub(b2, "app/dashboard/retro_c2_sub"_i18n, style::textSecondary());
+    // Card 2: PC games catalog
+    brls::Box* c2 = makeCard(kCardWidth, openPc);
+    addCaption(c2, "app/dashboard/pc_c3_title"_i18n);
+    if (pcGames > 0) addIconValue(c2, Icon::Database, std::to_string(pcGames), style::textPrimary());
+    else addIconValue(c2, Icon::Database, "app/dashboard/pc_c3_val_empty"_i18n, style::textSecondary(), kValueFontMid);
+    addSub(c2, "app/dashboard/pc_c3_sub"_i18n, style::textSecondary());
     cardsRow->addView(c2);
 
     wireCard(c0);

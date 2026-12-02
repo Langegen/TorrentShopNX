@@ -1,6 +1,7 @@
 #pragma once
 
 #include <borealis.hpp>
+#include <functional>
 
 namespace ui {
 
@@ -12,11 +13,20 @@ enum class SectionTab {
 
 class SectionTabBar : public brls::Box {
 public:
-    explicit SectionTabBar(SectionTab activeTab);
+    explicit SectionTabBar(SectionTab activeTab,
+                           std::function<void(SectionTab)> onSwitch = nullptr);
     ~SectionTabBar() override = default;
 
+    void setActiveTab(SectionTab tab);
+    void setHomebrewUpdatesCount(int count);
+    void refreshTheme();
+
 private:
-    void buildTabs(SectionTab activeTab);
+    void rebuild();
+
+    SectionTab activeTab_;
+    int homebrewUpdates_ = 0;
+    std::function<void(SectionTab)> onSwitch_;
 };
 
 } // namespace ui

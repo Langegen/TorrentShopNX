@@ -31,6 +31,9 @@ void showHomebrewSection();
 // Switch the section to the PC games tab.
 void showPcSection();
 
+// Open full-screen screenshot viewer (no-op in standalone pctest/homebrew_ui).
+void openScreenshot(const std::string& url);
+
 // Today, "yyyy-mm-dd" (for the "New" badge).
 std::string today();
 

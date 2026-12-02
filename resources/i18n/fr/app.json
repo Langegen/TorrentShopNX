@@ -1082,7 +1082,23 @@
         "removed_from_sd": "« {0} » retiré de la carte SD",
         "tico_bios_desc": "BIOS et fichiers système pour les cœurs de Tico : DuckStation, Flycast, Genesis Plus GX, DraStic, mGBA, FCEUmm",
         "tico_bios_title": "Tico BIOS & System Pack",
-        "stage_packing": "Création de {0} ({1} %)"
+        "stage_packing": "Création de {0} ({1} %)",
+        "sec_manage": "GESTION",
+        "emulators_bios_row": "Émulateurs et BIOS",
+        "emu_modules_short": "modules",
+        "emu_missing_bios_chip": "BIOS manquant ({0})",
+        "emu_summary_desc": "Lanceur Tico, cœurs, émulateurs autonomes et fichiers BIOS",
+        "open_manager_btn": "Ouvrir le gestionnaire",
+        "emu_groups_heading": "SECTIONS DU GESTIONNAIRE",
+        "emu_group_tico": "Tico et modules",
+        "emu_group_standalone": "Émulateurs autonomes",
+        "emu_group_bios": "BIOS et firmware",
+        "emu_group_other": "Autres émulateurs",
+        "save_folder_fmt": "Dossier : {0}",
+        "hero_tico_hint": "Émulateur installé automatiquement",
+        "not_cached_title": "Catalogue console non téléchargé",
+        "not_cached_sub": "Ouvrez le catalogue pour charger jeux et jaquettes",
+        "download_and_open": "Télécharger et ouvrir"
     },
     "dashboard": {
         "catalog_title": "NOUVEAUTÉS DU CATALOGUE",
@@ -1144,7 +1160,10 @@
         "port_fmt": "Port {0}",
         "keep_awake_on": "Keep-Awake activé",
         "keep_awake_off": "Keep-Awake désactivé",
-        "tools_c3_sub_clean": "Aucun fichier d'installation restant"
+        "tools_c3_sub_clean": "Aucun fichier d'installation restant",
+        "pc_c3_title": "JEUX PC",
+        "pc_c3_sub": "Catégories et nouveautés",
+        "pc_c3_val_empty": "Catalogue"
     },
     "installer": {
         "sdk_mismatch_warning": "Attention ! Le jeu nécessite le SDK {0}, mais le firmware de la console est {1}. Il pourrait ne pas se lancer.",
@@ -1539,8 +1558,8 @@
         "autostart_on": "Démarrage auto : oui",
         "dash_card_title": "HOMEBREW",
         "dash_loading": "Chargement du catalogue",
-        "dash_meta": "Applis et ROM pour émulateurs",
-        "dash_title": "HOMEBREW ET RÉTRO",
+        "dash_meta": "Apps, émulateurs et catalogue PC",
+        "dash_title": "HOMEBREW, RÉTRO ET PC",
         "dash_total_sub": "applis, {} installées",
         "dash_updates_sub": "mises à jour pour les applis installées",
         "later": "Plus tard",
@@ -1566,7 +1585,12 @@
         "update_all_done": "{} sur {} mises à jour",
         "update_all_progress": "Mise à jour {} sur {} : {}",
         "tab_pc": "Jeux PC",
-        "sort_size": "Par taille"
+        "sort_size": "Par taille",
+        "sec_catalog": "CATALOGUE",
+        "sec_on_console": "SUR CONSOLE",
+        "sysmodule_reboot_chip": "Redémarrage requis",
+        "sysmodules_note_fmt": "{0} — démarrer ou arrêter, {1} — démarrage automatique",
+        "sysmodules_note_reboot_fmt": "{0} — démarrage automatique. Le contrôle en direct nécessite la console"
     },
     "modcd": {
         "dialog_title": "Mods dans ModCD",
@@ -1617,7 +1641,13 @@
         "badge_pc": "PC",
         "badge_portable": "Portable",
         "stats_hint": "Catalogue : {} jeux",
-        "stats_hint_update": "[-] Mettre à jour"
+        "stats_hint_update": "[-] Mettre à jour",
+        "not_cached_title": "Catalogue PC non téléchargé",
+        "not_cached_sub": "Téléchargez le catalogue une fois pour une navigation instantanée",
+        "download_catalog_btn": "Télécharger le catalogue PC",
+        "retro_prefix": "PC Rétro · {0}",
+        "retro_hero_desc": "Jeux PC classiques · Enregistrés dans sdmc:/pc_games/",
+        "badge_retro_pc": "PC Rétro"
     },
     "keyboard": {
         "space": "Espace",

@@ -1128,7 +1128,23 @@
         "detail_on_sd_btn": "On SD",
         "confirm_remove_from_sd": "Remove “{0}” from the SD card? Emulator saves are kept.",
         "removed_from_sd": "“{0}” removed from the SD card",
-        "stage_packing": "Packing {0} ({1}%)"
+        "stage_packing": "Packing {0} ({1}%)",
+        "sec_manage": "MANAGEMENT",
+        "emulators_bios_row": "Emulators & BIOS",
+        "emu_modules_short": "modules",
+        "emu_missing_bios_chip": "Missing BIOS ({0})",
+        "emu_summary_desc": "Tico launcher, core modules, standalone Vita3K / Cemu and BIOS files",
+        "open_manager_btn": "Open Manager",
+        "emu_groups_heading": "MANAGER SECTIONS",
+        "emu_group_tico": "Tico & Modules",
+        "emu_group_standalone": "Standalone Emulators",
+        "emu_group_bios": "BIOS & Firmware",
+        "emu_group_other": "Other Emulators",
+        "save_folder_fmt": "Folder: {0}",
+        "hero_tico_hint": "Emulator installs automatically",
+        "not_cached_title": "Console catalog not downloaded yet",
+        "not_cached_sub": "Open the catalog to download games and covers",
+        "download_and_open": "Download & Open"
     },
     "dashboard": {
         "catalog_title": "NEW IN CATALOG",
@@ -1190,7 +1206,10 @@
         "port_fmt": "Port {0}",
         "keep_awake_on": "Keep-Awake on",
         "keep_awake_off": "Keep-Awake off",
-        "tools_c3_sub_clean": "No leftover install files"
+        "tools_c3_sub_clean": "No leftover install files",
+        "pc_c3_title": "PC GAMES",
+        "pc_c3_sub": "Categories and new releases",
+        "pc_c3_val_empty": "Catalog"
     },
     "installer": {
         "sdk_mismatch_warning": "Warning! Game requires SDK {0}, but console firmware is {1}. It may not launch.",
@@ -1562,8 +1581,8 @@
         "autostart_on": "Autostart: on",
         "dash_card_title": "HOMEBREW",
         "dash_loading": "Loading the catalog",
-        "dash_meta": "Apps and ROMs for emulators",
-        "dash_title": "HOMEBREW & RETRO",
+        "dash_meta": "Apps, emulators and PC catalog",
+        "dash_title": "HOMEBREW, RETRO & PC",
         "dash_total_sub": "apps, {} installed",
         "dash_updates_sub": "updates for installed apps",
         "later": "Later",
@@ -1587,7 +1606,12 @@
         "update_all": "Update all ({})",
         "update_all_confirm": "Update {} apps?",
         "update_all_done": "Updated {} of {}",
-        "update_all_progress": "Updating {} of {}: {}"
+        "update_all_progress": "Updating {} of {}: {}",
+        "sec_catalog": "CATALOG",
+        "sec_on_console": "ON CONSOLE",
+        "sysmodule_reboot_chip": "Needs reboot",
+        "sysmodules_note_fmt": "{0} — start or stop now, {1} — toggle autostart on boot",
+        "sysmodules_note_reboot_fmt": "{0} — toggle autostart on boot. Live control works on console only"
     },
     "modcd": {
         "dialog_title": "Mods in ModCD",
@@ -1638,7 +1662,13 @@
         "badge_pc": "PC",
         "badge_portable": "Portable",
         "stats_hint": "Catalog: {} games",
-        "stats_hint_update": "[-] Update"
+        "stats_hint_update": "[-] Update",
+        "not_cached_title": "PC catalog not downloaded yet",
+        "not_cached_sub": "Download the catalog once for instant browsing and previews",
+        "download_catalog_btn": "Download PC Catalog",
+        "retro_prefix": "Retro PC · {0}",
+        "retro_hero_desc": "Classic PC games of past eras · Saved to sdmc:/pc_games/",
+        "badge_retro_pc": "Retro PC"
     },
     "keyboard": {
         "space": "Space",

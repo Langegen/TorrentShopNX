@@ -6,9 +6,7 @@
 #include "DownloadsView.hpp"
 #include "SettingsTab.hpp"
 #include "RemoteAddView.hpp"
-#include "RetroConsolesView.hpp"
-#include "PcCategoriesView.hpp"
-#include "homebrew/HomebrewView.hpp"
+#include "ExtraHubView.hpp"
 #include "FileManagerView.hpp"
 #include "CatalogProgressNotification.hpp"
 #include "FavoritesManager.hpp"
@@ -526,14 +524,14 @@ void MainMenu::onTileClicked(int index) {
         case 0:
             brls::Application::pushActivity(new ui::CollectionsView());
             break;
-        case 1:  // "Homebrew, retro and PC": opens on the tab used last
-            if (config::ConfigManager::instance().getHomebrewSection() == "retro")
-                brls::Application::pushActivity(new ui::RetroConsolesView());
-            else if (config::ConfigManager::instance().getHomebrewSection() == "pc")
-                brls::Application::pushActivity(new ui::PcCategoriesView());
-            else
-                brls::Application::pushActivity(new ui::HomebrewView());
+        case 1: {  // "Homebrew, retro and PC": opens on the tab used last
+            const std::string sec = config::ConfigManager::instance().getHomebrewSection();
+            ui::SectionTab tab = ui::SectionTab::Homebrew;
+            if (sec == "retro") tab = ui::SectionTab::Retro;
+            else if (sec == "pc") tab = ui::SectionTab::PcGames;
+            brls::Application::pushActivity(new ui::ExtraHubView(tab));
             break;
+        }
         case 2:
             brls::Application::pushActivity(new ui::LibraryView());
             break;

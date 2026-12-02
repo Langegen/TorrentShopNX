@@ -1107,7 +1107,23 @@
         "detail_on_sd_btn": "SD-n",
         "confirm_remove_from_sd": "Eltávolítod az SD-kártyáról ezt a játékot: „{0}”? Az emulátor mentései megmaradnak.",
         "removed_from_sd": "„{0}” eltávolítva az SD-kártyáról",
-        "stage_packing": "Csomagolás: {0} ({1}%)"
+        "stage_packing": "Csomagolás: {0} ({1}%)",
+        "sec_manage": "KEZELÉS",
+        "emulators_bios_row": "Emulátorok és BIOS",
+        "emu_modules_short": "modul",
+        "emu_missing_bios_chip": "Hiányzó BIOS ({0})",
+        "emu_summary_desc": "Tico indító, magmodulok, önálló emulátorok és BIOS-fájlok",
+        "open_manager_btn": "Kezelő megnyitása",
+        "emu_groups_heading": "KEZELŐ SZAKASZAI",
+        "emu_group_tico": "Tico és modulok",
+        "emu_group_standalone": "Önálló emulátorok",
+        "emu_group_bios": "BIOS és firmware",
+        "emu_group_other": "Egyéb emulátorok",
+        "save_folder_fmt": "Mappa: {0}",
+        "hero_tico_hint": "Az emulátor automatikusan települ",
+        "not_cached_title": "A konzol katalógusa még nincs letöltve",
+        "not_cached_sub": "Nyisd meg a katalógust a játékok és borítók letöltéséhez",
+        "download_and_open": "Letöltés és megnyitás"
     },
     "dashboard": {
         "catalog_title": "ÚJDONSÁGOK A KATALÓGUSBAN",
@@ -1169,7 +1185,10 @@
         "port_fmt": "{0}. port",
         "keep_awake_on": "Alvásgátlás bekapcsolva",
         "keep_awake_off": "Alvásgátlás kikapcsolva",
-        "tools_c3_sub_clean": "Nem maradtak telepítési fájlok"
+        "tools_c3_sub_clean": "Nem maradtak telepítési fájlok",
+        "pc_c3_title": "PC JÁTÉKOK",
+        "pc_c3_sub": "Kategóriák és újdonságok",
+        "pc_c3_val_empty": "Katalógus"
     },
     "installer": {
         "sdk_mismatch_warning": "Figyelmeztetés! A játékhoz SDK {0} szükséges, de a konzol firmware {1}. Lehet, hogy nem indul.",
@@ -1541,8 +1560,8 @@
         "autostart_on": "Automatikus indítás: be",
         "dash_card_title": "HOMEBREW",
         "dash_loading": "A katalógus betöltése",
-        "dash_meta": "Alkalmazások és ROM-ok emulátorokhoz",
-        "dash_title": "HOMEBREW ÉS RETRO",
+        "dash_meta": "Appok, emulátorok és PC-katalógus",
+        "dash_title": "HOMEBREW, RETRÓ ÉS PC",
         "dash_total_sub": "alkalmazás, ebből {} telepítve",
         "dash_updates_sub": "telepített alkalmazások frissítései",
         "later": "Később.",
@@ -1566,7 +1585,12 @@
         "update_all": "Összes frissítése ({})",
         "update_all_confirm": "Frissíted az alkalmazásokat ({})?",
         "update_all_done": "Frissítve: {} / {}",
-        "update_all_progress": "Frissítés: {} / {} — {}"
+        "update_all_progress": "Frissítés: {} / {} — {}",
+        "sec_catalog": "KATALÓGUS",
+        "sec_on_console": "KONZOLON",
+        "sysmodule_reboot_chip": "Újraindítás szükséges",
+        "sysmodules_note_fmt": "{0} — indítás/leállítás most, {1} — automatikus indítás",
+        "sysmodules_note_reboot_fmt": "{0} — automatikus indítás. Az élő vezérlés csak konzolon működik"
     },
     "modcd": {
         "dialog_title": "Modok modulban",
@@ -1617,7 +1641,13 @@
         "badge_pc": "PC",
         "badge_portable": "Hordozható",
         "stats_hint": "Katalógus: {} játék",
-        "stats_hint_update": "[-] Frissítés"
+        "stats_hint_update": "[-] Frissítés",
+        "not_cached_title": "A PC-katalógus még nincs letöltve",
+        "not_cached_sub": "Töltsd le egyszer a katalógust az azonnali böngészéshez",
+        "download_catalog_btn": "PC-katalógus letöltése",
+        "retro_prefix": "Retró PC · {0}",
+        "retro_hero_desc": "Klasszikus PC-játékok · Mentés: sdmc:/pc_games/",
+        "badge_retro_pc": "Retró PC"
     },
     "keyboard": {
         "space": "Szóköz",

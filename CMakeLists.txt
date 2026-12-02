@@ -122,6 +122,8 @@ set(HB_UI_SOURCES
     pctest/homebrew_ui/main.cpp
     pctest/homebrew_ui/harness_backend.cpp
     source/ui/SectionTabBar.cpp
+    source/ui/VectorIcons.cpp
+    source/ui/HubComponents.cpp
     source/ui/VirtualKeyboard.cpp
     source/ui/homebrew/HomebrewView.cpp
     source/ui/homebrew/HomebrewDetailView.cpp

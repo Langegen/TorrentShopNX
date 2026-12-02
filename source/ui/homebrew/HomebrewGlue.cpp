@@ -6,9 +6,8 @@
 #include "../../utils/app_paths.h"
 #include "../../utils/log.h"
 #include "../../utils/switch_utils.h"
-#include "../RetroConsolesView.hpp"
-#include "../PcCategoriesView.hpp"
-#include "HomebrewView.hpp"
+#include "../ExtraHubView.hpp"
+#include "../ScreenshotViewer.hpp"
 
 #include <ctime>
 #ifdef __SWITCH__
@@ -32,19 +31,24 @@ void rememberSection(const std::string& tab) { config::ConfigManager::instance()
 void showRetroSection() {
     haptic(1);
     rememberSection("retro");
-    replaceTopActivity(new RetroConsolesView());
+    replaceTopActivity(new ExtraHubView(SectionTab::Retro));
 }
 
 void showHomebrewSection() {
     haptic(1);
     rememberSection("homebrew");
-    replaceTopActivity(new HomebrewView());
+    replaceTopActivity(new ExtraHubView(SectionTab::Homebrew));
 }
 
 void showPcSection() {
     haptic(1);
     rememberSection("pc");
-    replaceTopActivity(new PcCategoriesView());
+    replaceTopActivity(new ExtraHubView(SectionTab::PcGames));
+}
+
+void openScreenshot(const std::string& url) {
+    if (url.empty()) return;
+    brls::Application::pushActivity(new ScreenshotViewer({url}, 0));
 }
 
 std::string today() {

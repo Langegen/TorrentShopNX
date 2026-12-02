@@ -1107,7 +1107,23 @@
         "removed_from_sd": "تم حذف «{0}» من بطاقة SD",
         "tico_bios_desc": "حزمة BIOS وملفات النظام لنوى Tico: DuckStation و Flycast و Genesis Plus GX و DraStic و mGBA و FCEUmm",
         "tico_bios_title": "Tico BIOS & System Pack",
-        "stage_packing": "جارٍ تجميع {0} ({1}%)"
+        "stage_packing": "جارٍ تجميع {0} ({1}%)",
+        "sec_manage": "الإدارة",
+        "emulators_bios_row": "المحاكيات وBIOS",
+        "emu_modules_short": "وحدات",
+        "emu_missing_bios_chip": "BIOS مفقود ({0})",
+        "emu_summary_desc": "مشغل Tico والوحدات الأساسية والمحاكيات المستقلة وملفات BIOS",
+        "open_manager_btn": "فتح المدير",
+        "emu_groups_heading": "أقسام المدير",
+        "emu_group_tico": "Tico والوحدات",
+        "emu_group_standalone": "محاكيات مستقلة",
+        "emu_group_bios": "BIOS والبرامج الثابتة",
+        "emu_group_other": "محاكيات أخرى",
+        "save_folder_fmt": "المجلد: {0}",
+        "hero_tico_hint": "يتم تثبيت المحاكي تلقائياً",
+        "not_cached_title": "لم يتم تنزيل كتالوج الجهاز بعد",
+        "not_cached_sub": "افتح الكتالوج لتنزيل قائمة الألعاب والأغلفة",
+        "download_and_open": "تنزيل وفتح"
     },
     "dashboard": {
         "catalog_title": "جديد الكتالوج",
@@ -1169,7 +1185,10 @@
         "port_fmt": "المنفذ {0}",
         "keep_awake_on": "Keep-Awake مفعّل",
         "keep_awake_off": "Keep-Awake متوقف",
-        "tools_c3_sub_clean": "لا توجد ملفات تثبيت متبقية"
+        "tools_c3_sub_clean": "لا توجد ملفات تثبيت متبقية",
+        "pc_c3_title": "ألعاب PC",
+        "pc_c3_sub": "الفئات والإصدارات الجديدة",
+        "pc_c3_val_empty": "الكتالوج"
     },
     "installer": {
         "sdk_mismatch_warning": "تحذير! تتطلب اللعبة الإصدار SDK {0}، بينما إصدار جهازك هو {1}. قد لا تعمل اللعبة.",
@@ -1539,8 +1558,8 @@
         "autostart_on": "التشغيل التلقائي: مفعّل",
         "dash_card_title": "هوم برو",
         "dash_loading": "جارٍ تحميل الكتالوج",
-        "dash_meta": "تطبيقات وROM للمحاكيات",
-        "dash_title": "هوم برو وريترو",
+        "dash_meta": "التطبيقات والمحاكيات وكتالوج PC",
+        "dash_title": "التطبيقات والريترو وPC",
         "dash_total_sub": "تطبيقات، {} مثبتة",
         "dash_updates_sub": "تحديثات للتطبيقات المثبتة",
         "later": "لاحقًا",
@@ -1566,7 +1585,12 @@
         "update_all_done": "تم تحديث {} من {}",
         "update_all_progress": "جارٍ تحديث {} من {}: {}",
         "tab_pc": "ألعاب الحاسوب",
-        "sort_size": "حسب الحجم"
+        "sort_size": "حسب الحجم",
+        "sec_catalog": "الكتالوج",
+        "sec_on_console": "على الجهاز",
+        "sysmodule_reboot_chip": "يتطلب إعادة التشغيل",
+        "sysmodules_note_fmt": "{0} للتشغيل أو الإيقاف الآن، {1} للتشغيل التلقائي",
+        "sysmodules_note_reboot_fmt": "{0} للتشغيل التلقائي. التحكم الفوري يعمل على الجهاز فقط"
     },
     "modcd": {
         "dialog_title": "تعديلات في ModCD",
@@ -1617,7 +1641,13 @@
         "badge_pc": "حاسوب",
         "badge_portable": "نسخة محمولة",
         "stats_hint": "الكتالوج: {} لعبة",
-        "stats_hint_update": "[-] تحديث"
+        "stats_hint_update": "[-] تحديث",
+        "not_cached_title": "لم يتم تنزيل كتالوج ألعاب PC بعد",
+        "not_cached_sub": "نزّل الكتالوج مرة واحدة للتصفح والمعاينة فوراً",
+        "download_catalog_btn": "تنزيل كتالوج PC",
+        "retro_prefix": "ألعاب PC كلاسيكية · {0}",
+        "retro_hero_desc": "ألعاب PC الكلاسيكية · تُحفظ في sdmc:/pc_games/",
+        "badge_retro_pc": "PC كلاسيك"
     },
     "keyboard": {
         "space": "مسافة",

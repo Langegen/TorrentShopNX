@@ -1128,7 +1128,23 @@
         "detail_on_sd_btn": "На SD",
         "confirm_remove_from_sd": "Видалити «{0}» з карти пам'яті? Збереження в емуляторі залишаться.",
         "removed_from_sd": "«{0}» видалено з карти",
-        "stage_packing": "Пакування {0} ({1}%)"
+        "stage_packing": "Пакування {0} ({1}%)",
+        "sec_manage": "КЕРУВАННЯ",
+        "emulators_bios_row": "Емулятори та BIOS",
+        "emu_modules_short": "модулів",
+        "emu_missing_bios_chip": "Потрібен BIOS ({0})",
+        "emu_summary_desc": "Лаунчер Tico, модулі ядер, окремі емулятори Vita3K / Cemu та файли BIOS",
+        "open_manager_btn": "Відкрити менеджер",
+        "emu_groups_heading": "РОЗДІЛИ МЕНЕДЖЕРА",
+        "emu_group_tico": "Tico та модулі",
+        "emu_group_standalone": "Окремі емулятори",
+        "emu_group_bios": "BIOS та прошивки",
+        "emu_group_other": "Інші емулятори",
+        "save_folder_fmt": "Тека: {0}",
+        "hero_tico_hint": "Емулятор встановлюється автоматично",
+        "not_cached_title": "Базу консолі ще не завантажено",
+        "not_cached_sub": "Відкрийте каталог, щоб завантажити список ігор та обкладинки",
+        "download_and_open": "Завантажити й відкрити"
     },
     "dashboard": {
         "catalog_title": "НОВИНКИ КАТАЛОГУ",
@@ -1190,7 +1206,10 @@
         "port_fmt": "Порт {0}",
         "keep_awake_on": "Keep-Awake увімк.",
         "keep_awake_off": "Keep-Awake вимк.",
-        "tools_c3_sub_clean": "Тимчасових файлів встановлення немає"
+        "tools_c3_sub_clean": "Тимчасових файлів встановлення немає",
+        "pc_c3_title": "ПК ІГРИ",
+        "pc_c3_sub": "Категорії та новинки",
+        "pc_c3_val_empty": "Каталог"
     },
     "installer": {
         "sdk_mismatch_warning": "Увага! Гру зібрано під SDK {0}, а прошивка консолі — {1}. Можливі проблеми із запуском.",
@@ -1562,8 +1581,8 @@
         "autostart_on": "Автозапуск: увімк.",
         "dash_card_title": "ХОУМБРЮ",
         "dash_loading": "Каталог завантажується",
-        "dash_meta": "Програми та роми для емуляторів",
-        "dash_title": "ХОУМБРЮ ТА РЕТРО",
+        "dash_meta": "Програми, емулятори та каталог ПК",
+        "dash_title": "ХОУМБРЮ, РЕТРО І ПК",
         "dash_total_sub": "програм, встановлено {}",
         "dash_updates_sub": "оновлень для встановлених програм",
         "later": "Пізніше",
@@ -1587,7 +1606,12 @@
         "update_all": "Оновити все ({})",
         "update_all_confirm": "Оновити програми: {}?",
         "update_all_done": "Оновлено {} з {}",
-        "update_all_progress": "Оновлення {} з {}: {}"
+        "update_all_progress": "Оновлення {} з {}: {}",
+        "sec_catalog": "КАТАЛОГ",
+        "sec_on_console": "НА КОНСОЛІ",
+        "sysmodule_reboot_chip": "Після перезавантаження",
+        "sysmodules_note_fmt": "{0} — запустити або зупинити зараз, {1} — автозапуск при увімкненні",
+        "sysmodules_note_reboot_fmt": "{0} — автозапуск при увімкненні. Запуск і зупинка працюють лише на консолі"
     },
     "modcd": {
         "dialog_title": "Моди в ModCD",
@@ -1638,7 +1662,13 @@
         "badge_pc": "PC",
         "badge_portable": "Portable",
         "stats_hint": "База: {} ігор",
-        "stats_hint_update": "[-] Оновити"
+        "stats_hint_update": "[-] Оновити",
+        "not_cached_title": "Базу ПК-ігор ще не завантажено",
+        "not_cached_sub": "Завантажте каталог один раз — далі все відкриватиметься миттєво",
+        "download_catalog_btn": "Завантажити каталог ПК",
+        "retro_prefix": "Ретро ПК · {0}",
+        "retro_hero_desc": "Класичні ПК-ігри минулих років · Зберігаються у sdmc:/pc_games/",
+        "badge_retro_pc": "Ретро ПК"
     },
     "keyboard": {
         "space": "Пробіл",

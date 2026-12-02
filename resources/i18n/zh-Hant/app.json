@@ -1082,7 +1082,23 @@
         "removed_from_sd": "已從 SD 卡移除「{0}」",
         "tico_bios_desc": "Tico 核心所需的 BIOS 與系統檔案：DuckStation、Flycast、Genesis Plus GX、DraStic、mGBA、FCEUmm",
         "tico_bios_title": "Tico BIOS & System Pack",
-        "stage_packing": "正在打包 {0}（{1}%）"
+        "stage_packing": "正在打包 {0}（{1}%）",
+        "sec_manage": "管理",
+        "emulators_bios_row": "模擬器與 BIOS",
+        "emu_modules_short": "個模組",
+        "emu_missing_bios_chip": "缺少 BIOS ({0})",
+        "emu_summary_desc": "Tico 啟動器、核心模組、Vita3K/Cemu 獨立模擬器與 BIOS 檔案",
+        "open_manager_btn": "開啟管理器",
+        "emu_groups_heading": "管理分類",
+        "emu_group_tico": "Tico 與模組",
+        "emu_group_standalone": "獨立模擬器",
+        "emu_group_bios": "BIOS 與韌體",
+        "emu_group_other": "其他模擬器",
+        "save_folder_fmt": "資料夾: {0}",
+        "hero_tico_hint": "模擬器將自動安裝",
+        "not_cached_title": "尚未下載該主機目錄",
+        "not_cached_sub": "開啟目錄即可下載遊戲列表與封面",
+        "download_and_open": "下載並開啟"
     },
     "dashboard": {
         "catalog_title": "目錄新品",
@@ -1144,7 +1160,10 @@
         "port_fmt": "連接埠 {0}",
         "keep_awake_on": "防休眠 開",
         "keep_awake_off": "防休眠 關",
-        "tools_c3_sub_clean": "沒有殘留的安裝檔案"
+        "tools_c3_sub_clean": "沒有殘留的安裝檔案",
+        "pc_c3_title": "PC 遊戲",
+        "pc_c3_sub": "分類與新作",
+        "pc_c3_val_empty": "目錄"
     },
     "installer": {
         "sdk_mismatch_warning": "警告！遊戲需要 SDK {0}，但主機韌體版本為 {1}。可能無法啟動。",
@@ -1539,8 +1558,8 @@
         "autostart_on": "自動啟動: 開",
         "dash_card_title": "自製軟體",
         "dash_loading": "正在載入目錄",
-        "dash_meta": "應用與模擬器 ROM",
-        "dash_title": "自製軟體與復古",
+        "dash_meta": "應用、模擬器與 PC 遊戲目錄",
+        "dash_title": "自製軟體、復古與 PC",
         "dash_total_sub": "個應用，已安裝 {} 個",
         "dash_updates_sub": "個可更新",
         "later": "稍後",
@@ -1566,7 +1585,12 @@
         "update_all_done": "已更新 {}/{}",
         "update_all_progress": "正在更新 {}/{}: {}",
         "tab_pc": "PC 遊戲",
-        "sort_size": "依大小"
+        "sort_size": "依大小",
+        "sec_catalog": "目錄",
+        "sec_on_console": "主機管理",
+        "sysmodule_reboot_chip": "需重啟生效",
+        "sysmodules_note_fmt": "{0} 立即啟停，{1} 切換開機自啟",
+        "sysmodules_note_reboot_fmt": "{0} 切換開機自啟。即時啟停僅在主機上可用"
     },
     "modcd": {
         "dialog_title": "ModCD 中的模組",
@@ -1617,7 +1641,13 @@
         "badge_pc": "PC",
         "badge_portable": "免安裝版",
         "stats_hint": "總計：{} 款遊戲",
-        "stats_hint_update": "[-] 更新"
+        "stats_hint_update": "[-] 更新",
+        "not_cached_title": "PC 遊戲目錄尚未下載",
+        "not_cached_sub": "下載一次目錄後即可即時瀏覽與預覽",
+        "download_catalog_btn": "下載 PC 目錄",
+        "retro_prefix": "復古 PC · {0}",
+        "retro_hero_desc": "經典懷舊 PC 遊戲 · 儲存至 sdmc:/pc_games/",
+        "badge_retro_pc": "復古 PC"
     },
     "keyboard": {
         "space": "空白鍵",

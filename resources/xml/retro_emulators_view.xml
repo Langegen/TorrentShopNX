@@ -6,25 +6,22 @@
     paddingTop="20"
     paddingRight="32"
     paddingBottom="12"
-    paddingLeft="32">
+    paddingLeft="32"
+    grow="1.0">
 
-    <!-- Topbar -->
-    <brls:Box width="auto" height="56px" axis="row" alignItems="center" justifyContent="spaceBetween" marginBottom="8">
-        <brls:Box axis="row" alignItems="center">
-            <brls:Label id="titleLabel" text="@i18n/app/retro/emulators_title" fontSize="28" />
-        </brls:Box>
-        <brls:Label id="statsHint" text="@i18n/app/retro/emulators_subtitle" fontSize="15" textColor="@theme/brls/header/subtitle" />
+    <!-- Unified Topbar (56 px) -->
+    <brls:Box width="auto" height="56px" axis="row" alignItems="center" justifyContent="spaceBetween" marginBottom="10">
+        <brls:Label id="titleLabel" text="@i18n/app/retro/emulators_title" fontSize="28" singleLine="true" />
+        <brls:Label id="statsHint" text="@i18n/app/retro/emulators_subtitle" fontSize="15" singleLine="true" textColor="@theme/brls/header/subtitle" />
     </brls:Box>
 
-    <!-- Emulator list in scrolling frame -->
-    <brls:ScrollingFrame
-        id="scroll"
-        width="auto"
-        height="auto"
-        grow="1.0"
-        marginBottom="10">
-        <brls:Box id="listBox" width="auto" height="auto" axis="column" paddingLeft="14" paddingRight="24" paddingBottom="40" />
-    </brls:ScrollingFrame>
+    <!-- Master-Detail Body -->
+    <brls:Box id="bodyRow" width="auto" height="0px" axis="row" grow="1.0" shrink="1.0" alignItems="stretch">
+        <brls:Box id="leftSlot" width="308px" shrink="0.0" axis="column" marginRight="20" />
+        <brls:ScrollingFrame id="scroll" width="auto" height="auto" grow="1.0">
+            <brls:Box id="listBox" width="auto" height="auto" axis="column" paddingRight="20" paddingBottom="30" />
+        </brls:ScrollingFrame>
+    </brls:Box>
 
 </brls:Box>
 </brls:AppletFrame>

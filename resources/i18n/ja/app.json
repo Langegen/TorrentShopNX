@@ -1082,7 +1082,23 @@
         "removed_from_sd": "「{0}」を SD カードから削除しました",
         "tico_bios_desc": "Tico コア用の BIOS とシステムファイル：DuckStation、Flycast、Genesis Plus GX、DraStic、mGBA、FCEUmm",
         "tico_bios_title": "Tico BIOS & System Pack",
-        "stage_packing": "{0} を作成中（{1}%）"
+        "stage_packing": "{0} を作成中（{1}%）",
+        "sec_manage": "管理",
+        "emulators_bios_row": "エミュレータと BIOS",
+        "emu_modules_short": "モジュール",
+        "emu_missing_bios_chip": "BIOS 不足 ({0})",
+        "emu_summary_desc": "Tico ランチャー、コアモジュール、Vita3K/Cemu、BIOS ファイル",
+        "open_manager_btn": "マネージャーを開く",
+        "emu_groups_heading": "マネージャー分類",
+        "emu_group_tico": "Tico とモジュール",
+        "emu_group_standalone": "単体エミュレータ",
+        "emu_group_bios": "BIOS・ファームウェア",
+        "emu_group_other": "その他のエミュレータ",
+        "save_folder_fmt": "フォルダ: {0}",
+        "hero_tico_hint": "エミュレータは自動で導入されます",
+        "not_cached_title": "この機種のカタログは未取得です",
+        "not_cached_sub": "カタログを開いてゲーム一覧とジャケットを取得します",
+        "download_and_open": "取得して開く"
     },
     "dashboard": {
         "catalog_title": "カタログの新着",
@@ -1144,7 +1160,10 @@
         "port_fmt": "ポート {0}",
         "keep_awake_on": "Keep-Awake オン",
         "keep_awake_off": "Keep-Awake オフ",
-        "tools_c3_sub_clean": "インストールの残りファイルはありません"
+        "tools_c3_sub_clean": "インストールの残りファイルはありません",
+        "pc_c3_title": "PCゲーム",
+        "pc_c3_sub": "カテゴリと新作",
+        "pc_c3_val_empty": "カタログ"
     },
     "installer": {
         "sdk_mismatch_warning": "警告！ゲームには SDK {0} が必要ですが、本体のファームウェアは {1} です。起動しない可能性があります。",
@@ -1539,8 +1558,8 @@
         "autostart_on": "自動起動: オン",
         "dash_card_title": "自作ソフト",
         "dash_loading": "カタログを読み込み中",
-        "dash_meta": "アプリとエミュレーター用ROM",
-        "dash_title": "自作ソフトとレトロ",
+        "dash_meta": "アプリ、エミュレータ、PCカタログ",
+        "dash_title": "HOMEBREW・レトロ・PC",
         "dash_total_sub": "本のアプリ・{} 本インストール済み",
         "dash_updates_sub": "件のアップデート",
         "later": "あとで",
@@ -1566,7 +1585,12 @@
         "update_all_done": "{} / {} 本をアップデートしました",
         "update_all_progress": "アップデート中 {} / {}: {}",
         "tab_pc": "PCゲーム",
-        "sort_size": "サイズ順"
+        "sort_size": "サイズ順",
+        "sec_catalog": "カタログ",
+        "sec_on_console": "本体管理",
+        "sysmodule_reboot_chip": "再起動後に反映",
+        "sysmodules_note_fmt": "{0} で起動・停止、{1} で自動起動を切替",
+        "sysmodules_note_reboot_fmt": "{0} で自動起動を切替（即時制御は Switch 実機のみ対応）"
     },
     "modcd": {
         "dialog_title": "ModCD 内の Mod",
@@ -1617,7 +1641,13 @@
         "badge_pc": "PC",
         "badge_portable": "ポータブル",
         "stats_hint": "カタログ：{} 本",
-        "stats_hint_update": "[-] 更新"
+        "stats_hint_update": "[-] 更新",
+        "not_cached_title": "PC ゲームカタログは未取得です",
+        "not_cached_sub": "一度取得すると以降は即座に閲覧できます",
+        "download_catalog_btn": "PC カタログを取得",
+        "retro_prefix": "レトロ PC · {0}",
+        "retro_hero_desc": "名作クラシック PC ゲーム · sdmc:/pc_games/ に保存",
+        "badge_retro_pc": "レトロ PC"
     },
     "keyboard": {
         "space": "スペース",
