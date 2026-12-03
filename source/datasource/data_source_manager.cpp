@@ -89,6 +89,13 @@ IDataSource* DataSourceManager::getSource() {
     return remote_.get();
 }
 
+std::shared_ptr<IDataSource> DataSourceManager::createSource() const {
+    if (mode_ == DataSourceMode::LocalClient || mode_ == DataSourceMode::CustomEngine) {
+        return std::make_shared<BackendDataSource>(BackendType::CustomEngine, custom_cfg_);
+    }
+    return std::make_shared<BackendDataSource>(BackendType::ExternalTorrServer, remote_cfg_);
+}
+
 bool DataSourceManager::isLocalServerAvailable() const {
     return CustomEngineClient::instance().isEnabled();
 }

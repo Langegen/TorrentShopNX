@@ -206,6 +206,10 @@ int normalizeSlowSkipHours(int hours) {
     return (hours == 0 || hours == 1 || hours == 2 || hours == 3 || hours == 6) ? hours : 3;
 }
 
+int normalizeBatteryAutoPausePercent(int percent) {
+    return (percent == 10 || percent == 15 || percent == 20) ? percent : 0;
+}
+
 // Value of `key=...` in the config body; `out` is left alone when the key is
 // missing. Only the leading spaces of the value are dropped, so a password
 // may end with a space.
@@ -254,7 +258,8 @@ bool isValidLanguage(const std::string& lang) {
            lang == "pt-BR" || lang == "pt" ||
            lang == "zh-Hans" || lang == "zh-CN" || lang == "zh-Hant" || lang == "zh" ||
            lang == "ja" ||
-           lang == "ar" || lang == "hu" || lang == "vi";
+           lang == "ar" || lang == "hu" || lang == "vi" ||
+           lang == "ua" || lang == "uk";
 }
 
 std::string normalizeCatalogLanguage(const std::string& lang) {
@@ -361,6 +366,22 @@ void ConfigManager::load() {
             readRawKey(body, "slow_skip_hours", raw);
             if (!raw.empty()) slow_skip_hours_ = normalizeSlowSkipHours(std::atoi(raw.c_str()));
         }
+        {
+            std::string raw;
+            readRawKey(body, "battery_auto_pause_percent", raw);
+            if (!raw.empty()) battery_auto_pause_percent_ = normalizeBatteryAutoPausePercent(std::atoi(raw.c_str()));
+        }
+        {
+            std::string raw;
+            readRawKey(body, "download_complete_sound", raw);
+            if (!raw.empty()) {
+                std::string low = raw;
+                std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                });
+                download_complete_sound_ = (low == "1" || low == "true" || low == "yes" || low == "on");
+            }
+        }
         if (data_mode_ != "torrserver" && data_mode_ != "local_client") data_mode_ = "local_client";
         if (install_location_ != "sd" && install_location_ != "nand" && install_location_ != "usb") install_location_ = "auto";
         if (!isValidLanguage(language_)) language_ = "auto";
@@ -447,6 +468,8 @@ void ConfigManager::save() {
         out << "data_mode=" << data_mode_ << "\n";
         out << "keep_awake_during_downloads=" << (keep_awake_during_downloads_ ? "true" : "false") << "\n";
         out << "backlight_timeout=" << backlight_timeout_ << "\n";
+        out << "battery_auto_pause_percent=" << battery_auto_pause_percent_ << "\n";
+        out << "download_complete_sound=" << (download_complete_sound_ ? "true" : "false") << "\n";
         out << "cache_cover_thumbnails=" << (cache_cover_thumbnails_ ? "true" : "false") << "\n";
         out << "listen_port=" << listen_port_ << "\n";
         out << "slow_skip_hours=" << slow_skip_hours_ << "\n";
@@ -534,12 +557,16 @@ void ConfigManager::setReportContact(const std::string& contact) {
 
 std::string ConfigManager::getHomebrewSection() const {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    return homebrew_section_ == "retro" ? "retro" : "homebrew";
+    if (homebrew_section_ == "pc") return "pc";
+    if (homebrew_section_ == "homebrew") return "homebrew";
+    return "retro";
 }
 
 void ConfigManager::setHomebrewSection(const std::string& tab) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    const std::string v = tab == "retro" ? "retro" : "homebrew";
+    std::string v = "retro";
+    if (tab == "pc") v = "pc";
+    else if (tab == "homebrew") v = "homebrew";
     if (homebrew_section_ != v) {
         homebrew_section_ = v;
         save();
@@ -577,7 +604,9 @@ std::string ConfigManager::getEffectiveCatalogSourceUrl() const {
 #endif
     }
 
-    if (lang == "ru" || lang.rfind("ru", 0) == 0) {
+    if (lang == "ru" || lang.rfind("ru", 0) == 0 ||
+        lang == "ua" || lang.rfind("ua", 0) == 0 ||
+        lang == "uk" || lang.rfind("uk", 0) == 0) {
         return DEFAULT_CATALOG_URL_RU;
     } else if (lang == "es" || lang.rfind("es", 0) == 0) {
         return DEFAULT_CATALOG_URL_ES;
@@ -1060,6 +1089,33 @@ void ConfigManager::setUseBuiltinKeyboard(bool enabled) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (use_builtin_keyboard_ != enabled) {
         use_builtin_keyboard_ = enabled;
+        save();
+    }
+}
+
+int ConfigManager::getBatteryAutoPausePercent() const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return battery_auto_pause_percent_;
+}
+
+void ConfigManager::setBatteryAutoPausePercent(int percent) {
+    int normalized = normalizeBatteryAutoPausePercent(percent);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    if (battery_auto_pause_percent_ != normalized) {
+        battery_auto_pause_percent_ = normalized;
+        save();
+    }
+}
+
+bool ConfigManager::getDownloadCompleteSound() const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return download_complete_sound_;
+}
+
+void ConfigManager::setDownloadCompleteSound(bool enabled) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    if (download_complete_sound_ != enabled) {
+        download_complete_sound_ = enabled;
         save();
     }
 }

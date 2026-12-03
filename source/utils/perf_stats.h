@@ -25,6 +25,9 @@ inline uint64_t nowUs() {
 // Once per rendered frame, from the UI thread. Also emits the periodic line.
 void frame();
 
+// Clear frame gap baseline across focus loss / system applets (swkbd, HOME).
+void resetFrameTimer();
+
 // Queue mutex: `wait_us` spent acquiring it, `hold_us` spent holding it.
 void queueLock(LockSite site, uint64_t wait_us, uint64_t hold_us);
 

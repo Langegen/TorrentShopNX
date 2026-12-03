@@ -269,6 +269,9 @@ PrevSession previousSession() {
     if (tail.empty()) return PrevSession::None;
     if (tail.find("Goodbye!") != std::string::npos) return PrevSession::Clean;
     if (tail.find("FATAL:") != std::string::npos) return PrevSession::Fatal;
+    // HOME->X (AppletHookType_OnExitRequest) calls Application::quit(); the OS
+    // may tear down the process before main() logs "Goodbye!".
+    if (tail.find("Application::quit() CALLED!") != std::string::npos) return PrevSession::Clean;
     // A launch that ended before the main loop (a few lines) tells nothing.
     if (tail.find("main: entering mainLoop") == std::string::npos && tail.size() < 4096) {
         return PrevSession::None;
@@ -406,9 +409,15 @@ UploadResult uploadReport(const std::string& zip_path, const std::string& user_m
         result.ok = false;
         result.error = "no report id in reply";
     }
-    util::logLine("report: upload " + std::string(result.ok ? "ok id=" + result.report_id
-                                                            : "failed: " + result.error) +
-                  " http=" + std::to_string(result.http_code));
+    const bool cancelled = (cancel_flag && cancel_flag->load());
+    if (!result.ok && cancelled) {
+        result.error = "cancelled";
+        util::logLine("report: upload cancelled");
+    } else {
+        util::logLine("report: upload " + std::string(result.ok ? "ok id=" + result.report_id
+                                                                : "failed: " + result.error) +
+                      " http=" + std::to_string(result.http_code));
+    }
     return result;
 }
 

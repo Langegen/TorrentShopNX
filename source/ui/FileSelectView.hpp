@@ -24,7 +24,8 @@ bool isSwitchPackageFile(const std::string& filename);
 // game's title_id for an unlabelled base-game package. 0 if unknown.
 uint64_t torrentFileTitleId(const std::string& filename, const std::string& gameTitleId);
 // Queues one package of `game` for download + install (or raw download without install)
-void queueSwitchPackage(const Game& game, const torrent::TorrentFileInfo& file, bool no_install = false);
+void queueSwitchPackage(const Game& game, const torrent::TorrentFileInfo& file,
+                        bool no_install = false, bool resume_enabled = false);
 
 class FileSelectView : public brls::Activity {
 public:
@@ -47,6 +48,7 @@ private:
     Game game_;
     std::string retro_console_id_;
     bool noInstall_ = false;
+    bool resumeEnabled_ = false;
     bool isFolderHierarchyMode() const { return !retro_console_id_.empty() || isHomebrewGame(game_); }
     std::vector<torrent::TorrentFileInfo> files_;
     std::vector<bool> selected_;
@@ -98,6 +100,10 @@ private:
     BRLS_BIND(brls::Box,            noInstallToggleRow,  "noInstallToggleRow");
     BRLS_BIND(brls::Label,          noInstallLabel,      "noInstallLabel");
     BRLS_BIND(brls::Box,            noInstallSwitchSlot, "noInstallSwitchSlot");
+    BRLS_BIND(brls::Box,            resumeToggleRow,     "resumeToggleRow");
+    BRLS_BIND(brls::Label,          resumeLabel,         "resumeLabel");
+    BRLS_BIND(brls::Label,          resumeDescription,   "resumeDescription");
+    BRLS_BIND(brls::Box,            resumeSwitchSlot,    "resumeSwitchSlot");
     BRLS_BIND(brls::Box,            targetPathBox,       "targetPathBox");
     BRLS_BIND(brls::Label,          targetPathIcon,      "targetPathIcon");
     BRLS_BIND(brls::Label,          targetPathText,      "targetPathText");
@@ -110,6 +116,7 @@ private:
     // Embedded NanoVG / Borealis widgets
     brls::ProgressSpinner* spinner_ = nullptr;
     ToggleSwitchView* noInstallSwitch_ = nullptr;
+    ToggleSwitchView* resumeSwitch_ = nullptr;
     StorageBarView* storageBar_ = nullptr;
 
     // Cached storage stats (populated asynchronously by refreshStorageStats)
@@ -197,6 +204,7 @@ private:
     brls::View* getLeftPanelFallbackView();
     void selectStorageLocation(const std::string& loc, brls::View* clickedChip);
     void toggleNoInstallMode();
+    void toggleResumeMode();
 };
 
 } // namespace ui

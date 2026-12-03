@@ -23,7 +23,8 @@ static int curlXferInfoCb(void* clientp, curl_off_t, curl_off_t, curl_off_t, cur
         return 1;
     }
     if (clientp) {
-        auto* cancel_flag = static_cast<const std::atomic<bool>*>(clientp);
+        auto* cancel_ptr = static_cast<const std::atomic<const std::atomic<bool>*>*>(clientp);
+        const std::atomic<bool>* cancel_flag = cancel_ptr->load(std::memory_order_acquire);
         if (cancel_flag && cancel_flag->load()) {
             return 1;
         }
@@ -151,6 +152,16 @@ bool validateRangeResponse(const RangeResponseInfo& info,
             reason = "received data past EOF";
             return false;
         }
+        return true;
+    }
+
+    if (http_code == 200 &&
+        offset == 0 &&
+        !info.encoded &&
+        !body_overflowed &&
+        effective_file_size > 0 &&
+        expected == effective_file_size &&
+        body_size == expected) {
         return true;
     }
 
@@ -382,11 +393,19 @@ bool RemoteDataSource::open(const std::string& torrent_hash, int file_index) {
 
 bool RemoteDataSource::resolveFileSize() {
 #if TSNX_HAVE_CURL
-    auto urls = buildStreamUrlCandidates(0, 0);
+    const auto all_urls = buildStreamUrlCandidates(0, 0);
+    auto urls = all_urls;
+    if (preferred_candidate_ > 0 && preferred_candidate_ < urls.size()) {
+        std::rotate(urls.begin(), urls.begin() + preferred_candidate_, urls.end());
+    }
     CURL* curl = getReusableCurl(curl_handle_);
     if (!curl) return false;
 
     for (const auto& url : urls) {
+        const std::atomic<bool>* cf = cancel_flag_.load(std::memory_order_acquire);
+        if (g_appExiting.load() || (cf && cf->load())) {
+            return false;
+        }
         curl_easy_reset(curl);
 
         HeaderParseCtx hdr_ctx;
@@ -401,7 +420,7 @@ bool RemoteDataSource::resolveFileSize() {
         curl_easy_setopt(curl, CURLOPT_TCP_NODELAY, 1L);
         curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
         curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlXferInfoCb);
-        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, cancel_flag_);
+        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, const_cast<void*>(static_cast<const void*>(&cancel_flag_)));
 
         struct curl_slist* headers = nullptr;
         headers = curl_slist_append(headers, "Range: bytes=0-0");
@@ -413,18 +432,33 @@ bool RemoteDataSource::resolveFileSize() {
         curl_easy_setopt(curl, CURLOPT_HEADERDATA, &hdr_ctx);
 
         CURLcode res = curl_easy_perform(curl);
+        long http_code = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
         curl_slist_free_all(headers);
 
-        if (res == CURLE_OK && hdr_ctx.found) {
-            file_size_ = hdr_ctx.total_size;
-            return file_size_ > 0;
+        if (res == CURLE_ABORTED_BY_CALLBACK) {
+            return false;
         }
 
-        if (res == CURLE_OK) {
+        if (res == CURLE_OK && (http_code == 206 || http_code == 200) &&
+            hdr_ctx.found && hdr_ctx.total_size > 0) {
+            file_size_ = hdr_ctx.total_size;
+            auto it = std::find(all_urls.begin(), all_urls.end(), url);
+            if (it != all_urls.end()) {
+                preferred_candidate_ = static_cast<size_t>(it - all_urls.begin());
+            }
+            return true;
+        }
+
+        if (res == CURLE_OK && http_code == 200) {
             curl_off_t cl = 0;
             curl_easy_getinfo(curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &cl);
             if (cl > 0) {
                 file_size_ = static_cast<uint64_t>(cl);
+                auto it = std::find(all_urls.begin(), all_urls.end(), url);
+                if (it != all_urls.end()) {
+                    preferred_candidate_ = static_cast<size_t>(it - all_urls.begin());
+                }
                 return true;
             }
         }
@@ -443,7 +477,12 @@ bool RemoteDataSource::isLikelyLocalProxy() const {
 
 size_t RemoteDataSource::readSingleRange(uint64_t offset, void* buf, size_t size) {
     if (!opened_ || !buf || size == 0) return 0;
-    if (g_appExiting.load() || (cancel_flag_ && cancel_flag_->load())) return 0;
+    auto isCancelled = [this]() {
+        if (g_appExiting.load()) return true;
+        const std::atomic<bool>* cf = cancel_flag_.load(std::memory_order_acquire);
+        return cf && cf->load();
+    };
+    if (isCancelled()) return 0;
     last_failure_ = ReadFailureKind::None;
     if (file_size_ > 0 && offset >= file_size_) return 0;
 
@@ -467,10 +506,10 @@ size_t RemoteDataSource::readSingleRange(uint64_t offset, void* buf, size_t size
     }
 
     for (int attempt = 0; attempt < max_retries_; ++attempt) {
-        if (g_appExiting.load() || (cancel_flag_ && cancel_flag_->load())) return 0;
+        if (isCancelled()) return 0;
         size_t not_found = 0;
         for (const auto& url : urls) {
-            if (g_appExiting.load() || (cancel_flag_ && cancel_flag_->load())) return 0;
+            if (isCancelled()) return 0;
             curl_easy_reset(curl);
 
             CurlReadContext ctx;
@@ -508,7 +547,7 @@ size_t RemoteDataSource::readSingleRange(uint64_t offset, void* buf, size_t size
             curl_easy_setopt(curl, CURLOPT_TCP_KEEPINTVL, 5L);
             curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
             curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlXferInfoCb);
-            curl_easy_setopt(curl, CURLOPT_XFERINFODATA, cancel_flag_);
+            curl_easy_setopt(curl, CURLOPT_XFERINFODATA, const_cast<void*>(static_cast<const void*>(&cancel_flag_)));
 
             CURLcode res = curl_easy_perform(curl);
 
@@ -516,6 +555,11 @@ size_t RemoteDataSource::readSingleRange(uint64_t offset, void* buf, size_t size
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
 
             curl_slist_free_all(headers);
+
+            if (res == CURLE_ABORTED_BY_CALLBACK || isCancelled()) {
+                last_failure_ = ReadFailureKind::None;
+                return 0;
+            }
 
             if (http_code == 401) {
                 util::logLine(auth.empty() ? "remote_ds: TorrServer asks for a login (401), none is set"

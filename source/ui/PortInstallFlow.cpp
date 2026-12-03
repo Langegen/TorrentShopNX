@@ -275,36 +275,43 @@ void startPortInstallFlow(const Game& game) {
     ui->dialog->setCancelable(false);
     ui->dialog->addButton("app/common/cancel"_i18n, [ui]() {
         ui->cancelled.store(true);
-        datasource::CustomEngineClient::instance().cancelProbe();
-        datasource::CustomEngineClient::instance().releaseProbeTorrent();
+        auto& dm = ui::DownloadManager::instance().getImpl();
+        dm.cancelProbe();
+        if (dm.dataSourceManager().mode() != datasource::DataSourceMode::Remote) {
+            datasource::CustomEngineClient::instance().releaseProbeTorrent();
+        }
         util::logLine("PortInstallFlow: analysis cancelled by the user");
     });
     ui->dialog->open();
 
     // Live status of the metadata search (same text as the file-select screen).
-    brls::async([ui]() {
-        while (ui->running.load() && !ui->cancelled.load() && !g_appExiting.load()) {
-            for (int i = 0; i < 10 && ui->running.load() && !ui->cancelled.load(); ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            }
-            if (!ui->running.load() || ui->cancelled.load()) break;
-            auto s = datasource::CustomEngineClient::instance().probeStatus();
-            brls::sync([ui, s]() {
-                if (!ui->running.load() || ui->cancelled.load() || !ui->status) return;
-                std::string text;
-                if (s.active && s.meta_peers_total > 0) {
-                    text = brls::getStr("app/fileselect/meta_peers", std::to_string(s.meta_peers_tried),
-                                        std::to_string(s.meta_peers_total));
-                } else if (s.active) {
-                    text = brls::getStr("app/fileselect/peer_search", s.phase);
-                } else {
-                    text = brls::getStr("app/fileselect/swarm_stats", std::to_string(s.seeds),
-                                        std::to_string(s.peers), std::to_string(s.dht_nodes));
+    const bool is_remote =
+        (ui::DownloadManager::instance().getImpl().dataSourceManager().mode() == datasource::DataSourceMode::Remote);
+    if (!is_remote) {
+        brls::async([ui]() {
+            while (ui->running.load() && !ui->cancelled.load() && !g_appExiting.load()) {
+                for (int i = 0; i < 10 && ui->running.load() && !ui->cancelled.load(); ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 }
-                ui->status->setText(text);
-            });
-        }
-    });
+                if (!ui->running.load() || ui->cancelled.load()) break;
+                auto s = datasource::CustomEngineClient::instance().probeStatus();
+                brls::sync([ui, s]() {
+                    if (!ui->running.load() || ui->cancelled.load() || !ui->status) return;
+                    std::string text;
+                    if (s.active && s.meta_peers_total > 0) {
+                        text = brls::getStr("app/fileselect/meta_peers", std::to_string(s.meta_peers_tried),
+                                            std::to_string(s.meta_peers_total));
+                    } else if (s.active) {
+                        text = brls::getStr("app/fileselect/peer_search", s.phase);
+                    } else {
+                        text = brls::getStr("app/fileselect/swarm_stats", std::to_string(s.seeds),
+                                            std::to_string(s.peers), std::to_string(s.dht_nodes));
+                    }
+                    ui->status->setText(text);
+                });
+            }
+        });
+    }
 
     Game gameCopy = game;
     brls::async([gameCopy, ui]() {

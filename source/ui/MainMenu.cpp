@@ -6,9 +6,7 @@
 #include "DownloadsView.hpp"
 #include "SettingsTab.hpp"
 #include "RemoteAddView.hpp"
-#include "RetroConsolesView.hpp"
-#include "PcCategoriesView.hpp"
-#include "homebrew/HomebrewView.hpp"
+#include "ExtraHubView.hpp"
 #include "FileManagerView.hpp"
 #include "CatalogProgressNotification.hpp"
 #include "FavoritesManager.hpp"
@@ -526,14 +524,14 @@ void MainMenu::onTileClicked(int index) {
         case 0:
             brls::Application::pushActivity(new ui::CollectionsView());
             break;
-        case 1:  // "Homebrew, retro and PC": opens on the tab used last
-            if (config::ConfigManager::instance().getHomebrewSection() == "retro")
-                brls::Application::pushActivity(new ui::RetroConsolesView());
-            else if (config::ConfigManager::instance().getHomebrewSection() == "pc")
-                brls::Application::pushActivity(new ui::PcCategoriesView());
-            else
-                brls::Application::pushActivity(new ui::HomebrewView());
+        case 1: {  // "Retro, PC and Homebrew": opens on the tab used last
+            const std::string sec = config::ConfigManager::instance().getHomebrewSection();
+            ui::SectionTab tab = ui::SectionTab::Retro;
+            if (sec == "pc") tab = ui::SectionTab::PcGames;
+            else if (sec == "homebrew") tab = ui::SectionTab::Homebrew;
+            brls::Application::pushActivity(new ui::ExtraHubView(tab));
             break;
+        }
         case 2:
             brls::Application::pushActivity(new ui::LibraryView());
             break;
@@ -764,12 +762,14 @@ void MainMenu::onContentAvailable() {
             auto res = http.httpGet(app_update_url);
 
             bool hasUpdate = false;
+            bool checkSucceeded = false;
             std::string version;
             std::string url;
 
             if (res.status_code == 200 && !res.body.empty()) {
                 try {
                     auto j = nlohmann::json::parse(res.body);
+                    checkSucceeded = true;
                     if (j.contains("tag_name")) {
                         version = j.value("tag_name", "");
                         if (j.contains("assets") && j["assets"].is_array()) {
@@ -806,12 +806,14 @@ void MainMenu::onContentAvailable() {
                 return;
             }
 
-            brls::sync([hasUpdate, url, version, runScheduledCatalogUpdate]() {
+            brls::sync([hasUpdate, checkSucceeded, url, version, runScheduledCatalogUpdate]() {
                 if (g_appExiting.load()) {
                     return;
                 }
-                auto& main_cfg = config::ConfigManager::instance();
-                main_cfg.setLastAppUpdateCheckDate(config::ConfigManager::currentDateString());
+                if (checkSucceeded) {
+                    auto& main_cfg = config::ConfigManager::instance();
+                    main_cfg.setLastAppUpdateCheckDate(config::ConfigManager::currentDateString());
+                }
 
                 if (hasUpdate && !g_appUpdateRunning.load() && !g_appUpdatePendingRestart.load()) {
                     std::string msg = brls::getStr("app/settings/app_update_prompt", version);

@@ -57,6 +57,15 @@ public:
     int getBacklightTimeout() const;
     void setBacklightTimeout(int seconds);
 
+    // Auto-pause active downloads when battery drops to or below this percent (on battery).
+    // 0 = Off (default), 10 = 10%, 15 = 15%, 20 = 20%.
+    int getBatteryAutoPausePercent() const;
+    void setBatteryAutoPausePercent(int percent);
+
+    // Play a short notification chime when a download completes (default false).
+    bool getDownloadCompleteSound() const;
+    void setDownloadCompleteSound(bool enabled);
+
     // Slow downloads go to the end of the queue when another release waits and
     // the time left exceeds this many hours. 0 = off; 1, 2, 3 or 6.
     int getSlowSkipHours() const;
@@ -96,7 +105,7 @@ public:
     void setInstallLocation(const std::string& location);
 
     static constexpr const char* DEFAULT_APP_UPDATE_URL = "https://api.github.com/repos/Langegen/TorrentShopNX/releases/latest";
-    static constexpr const char* APP_VERSION = "2.29"; // Keep in sync with Makefile APP_VERSION
+    static constexpr const char* APP_VERSION = "2.30"; // Keep in sync with Makefile APP_VERSION
 
     std::string getAppUpdateUrl() const;
     std::string getEffectiveAppUpdateUrl() const;
@@ -178,6 +187,8 @@ private:
     std::string data_mode_;
     bool keep_awake_during_downloads_;
     int backlight_timeout_;
+    int battery_auto_pause_percent_ = 0;
+    bool download_complete_sound_ = false;
     int slow_skip_hours_ = 3;
     bool cache_cover_thumbnails_;
     int listen_port_;

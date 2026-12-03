@@ -37,8 +37,9 @@ private:
     void offerStartModules(const std::vector<std::string>& names, const std::string& titles);
     void toggleModules();
 
+    BRLS_BIND(brls::Box, iconFrame, "iconFrame");
     BRLS_BIND(brls::Image, icon, "icon");
-    BRLS_BIND(brls::Label, statusLabel, "statusLabel");
+    BRLS_BIND(brls::Box, statusHolder, "statusHolder");
     BRLS_BIND(brls::Button, primaryButton, "primaryButton");
     BRLS_BIND(brls::Button, secondaryButton, "secondaryButton");
     BRLS_BIND(brls::Button, sysmoduleButton, "sysmoduleButton");
@@ -55,6 +56,7 @@ private:
     BRLS_BIND(brls::Label, detailsLabel, "detailsLabel");
     BRLS_BIND(brls::Label, changelogTitle, "changelogTitle");
     BRLS_BIND(brls::Label, changelogLabel, "changelogLabel");
+    BRLS_BIND(brls::Box, screenshotFrame, "screenshotFrame");
     BRLS_BIND(brls::Image, screenshot, "screenshot");
 
     homebrew::Package pkg_;

@@ -2,6 +2,8 @@
 
 #include "HomebrewGlue.hpp"
 #include "../EmptyState.hpp"
+#include "../HubComponents.hpp"
+#include "../ThemeManager.hpp"
 #include "../style/UiTokens.hpp"
 #include "../../catalog/homebrew_catalog.hpp"
 
@@ -11,8 +13,11 @@ namespace ui {
 
 void SysmodulesView::onContentAvailable() {
     titleLabel->setText("app/homebrew/sysmodules_title"_i18n);
-    noteLabel->setText(hb::canControlSysmodules() ? "app/homebrew/sysmodules_note"_i18n
-                                                  : "app/homebrew/sysmodules_note_reboot"_i18n);
+    const std::string keyA = brls::Hint::getKeyIcon(brls::ControllerButton::BUTTON_A);
+    const std::string keyY = brls::Hint::getKeyIcon(brls::ControllerButton::BUTTON_Y);
+    noteLabel->setText(hb::canControlSysmodules()
+        ? brls::getStr("app/homebrew/sysmodules_note_fmt", keyA, keyY)
+        : brls::getStr("app/homebrew/sysmodules_note_reboot_fmt", keyY));
     emptyState_ = new EmptyState();
     emptyHolder->addView(emptyState_);
     rebuild("");
@@ -60,47 +65,32 @@ void SysmodulesView::rebuild(const std::string& focusTid) {
 brls::Box* SysmodulesView::makeRow(const homebrew::SysmoduleInfo& m) {
     const bool running = hb::sysmoduleRunning(m.tid);
 
-    auto* row = new brls::Box(brls::Axis::ROW);
-    row->setAlignItems(brls::AlignItems::CENTER);
-    row->setHeight(72.0f);
-    row->setPadding(8.0f, 16.0f, 8.0f, 16.0f);
-    row->setMarginBottom(8.0f);
-    row->setCornerRadius(style::kRadiusCard);
-    row->setBackgroundColor(style::cardBg());
-    row->setFocusable(true);
+    std::string sub = m.package.empty() ? m.tid : (m.tid + "  ·  " + "app/homebrew/sysmodules_from_store"_i18n);
 
-    auto* left = new brls::Box(brls::Axis::COLUMN);
-    left->setGrow(1.0f);
-    auto* name = new brls::Label();
-    name->setText(m.name);
-    name->setFontSize(style::kFontItemTitle);
-    name->setSingleLine(true);
-    left->addView(name);
-    auto* sub = new brls::Label();
-    sub->setText(m.package.empty() ? m.tid : m.tid + "  ·  " + "app/homebrew/sysmodules_from_store"_i18n);
-    sub->setFontSize(style::kFontCaption);
-    sub->setTextColor(style::textSecondary());
-    left->addView(sub);
-    row->addView(left);
-
-    auto* state = new brls::Label();
-    state->setFontSize(style::kFontSub);
-    state->setMarginRight(24.0f);
+    std::vector<std::pair<std::string, ChipTone>> rightChips;
     if (running) {
-        state->setText("app/homebrew/sysmodule_running"_i18n);
-        state->setTextColor(style::stateOk());
+        rightChips.emplace_back("app/homebrew/sysmodule_running"_i18n, ChipTone::Ok);
+    } else if (m.requires_reboot) {
+        rightChips.emplace_back("app/homebrew/sysmodule_reboot_chip"_i18n, ChipTone::Warn);
     } else {
-        state->setText("app/homebrew/sysmodule_stopped"_i18n);
-        state->setTextColor(style::textSecondary());
+        rightChips.emplace_back("app/homebrew/sysmodule_stopped"_i18n, ChipTone::Neutral);
     }
-    row->addView(state);
+    rightChips.emplace_back(
+        m.autostart ? "app/homebrew/autostart_on"_i18n : "app/homebrew/autostart_off"_i18n,
+        m.autostart ? ChipTone::Accent : ChipTone::Neutral);
 
-    auto* autostart = new brls::Label();
-    autostart->setFontSize(style::kFontSub);
-    autostart->setWidth(200.0f);
-    autostart->setText(m.autostart ? "app/homebrew/autostart_on"_i18n : "app/homebrew/autostart_off"_i18n);
-    autostart->setTextColor(m.autostart ? style::textPrimary() : style::textSecondary());
-    row->addView(autostart);
+    const NVGcolor iconCol = running ? style::stateOk() : ThemeManager::instance().getAccentColor();
+    auto* row = new HubManagedRow(
+        "hb_sysmodules",
+        iconCol,
+        false,
+        m.name,
+        sub,
+        {},
+        "",
+        rightChips,
+        false
+    );
 
     const std::string tid = m.tid, title = m.name;
     const bool requiresReboot = m.requires_reboot;

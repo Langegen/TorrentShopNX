@@ -4,6 +4,7 @@
 #include "FavoritesManager.hpp"
 #include "FilterSortDialog.hpp"
 #include "GameDetailView.hpp"
+#include "ThemeManager.hpp"
 #include "VirtualKeyboard.hpp"
 #include "../utils/log.h"
 #include "../catalog/game_stats_manager.h"
@@ -45,6 +46,11 @@ void FavoritesView::onContentAvailable() {
         return true;
     }, true);
 
+    this->registerAction("app/favorites/action_filter_tag"_i18n, brls::ControllerButton::BUTTON_BACK, [this](brls::View* view) {
+        openTagFilterDropdown();
+        return true;
+    });
+
     filterFavorites();
 }
 
@@ -65,8 +71,84 @@ void FavoritesView::willDisappear(bool resetState) {
 
 void FavoritesView::resetFilters() {
     filterState_.reset();
+    selectedTagId_.clear();
     filterFavorites();
     brls::Application::notify("app/catalog/filters_reset"_i18n);
+}
+
+void FavoritesView::openTagFilterDropdown() {
+    auto& fm = catalog::FavoritesManager::instance();
+    const auto allTags = fm.getAllTags();
+    const auto customTags = fm.getCustomTags();
+    const auto counts = fm.getTagUsageCounts();
+
+    std::vector<std::string> labels;
+    std::vector<std::string> tagIds;
+    labels.push_back("app/favorites/all_tags"_i18n + " (" + std::to_string(allFavorites_.size()) + ")");
+    tagIds.push_back("");
+
+    int initialSel = 0;
+    for (const auto& t : allTags) {
+        auto it = counts.find(t.id);
+        int cnt = (it != counts.end()) ? it->second : 0;
+        if (t.id == selectedTagId_) initialSel = static_cast<int>(tagIds.size());
+        labels.push_back(t.displayName + " (" + std::to_string(cnt) + ")");
+        tagIds.push_back(t.id);
+    }
+
+    const int deleteRowIndex = customTags.empty() ? -1 : static_cast<int>(labels.size());
+    if (!customTags.empty()) {
+        labels.push_back("app/favorites/manage_delete_tag"_i18n);
+    }
+
+    auto chosen = std::make_shared<int>(initialSel);
+    auto alive = alive_;
+    auto* dropdown = new brls::Dropdown(
+        "app/favorites/filter_tag_title"_i18n, labels,
+        [chosen](int sel) { *chosen = sel; },
+        initialSel,
+        [this, alive, chosen, tagIds, deleteRowIndex](int) {
+            if (!alive || !alive->load()) return;
+            const int sel = *chosen;
+            if (deleteRowIndex >= 0 && sel == deleteRowIndex) {
+                brls::sync([this, alive]() {
+                    if (alive && alive->load()) openDeleteTagDropdown();
+                });
+                return;
+            }
+            if (sel >= 0 && sel < static_cast<int>(tagIds.size())) {
+                selectedTagId_ = tagIds[static_cast<size_t>(sel)];
+                filterFavorites();
+            }
+        });
+    brls::Application::pushActivity(new brls::Activity(dropdown));
+}
+
+void FavoritesView::openDeleteTagDropdown() {
+    const auto customTags = catalog::FavoritesManager::instance().getCustomTags();
+    if (customTags.empty()) return;
+
+    auto chosen = std::make_shared<int>(0);
+    auto alive = alive_;
+    auto* dropdown = new brls::Dropdown(
+        "app/favorites/manage_delete_tag"_i18n, customTags,
+        [chosen](int sel) { *chosen = sel; },
+        0,
+        [this, alive, chosen, customTags](int) {
+            if (!alive || !alive->load()) return;
+            const int sel = *chosen;
+            if (sel >= 0 && sel < static_cast<int>(customTags.size())) {
+                const std::string& tagToDelete = customTags[static_cast<size_t>(sel)];
+                if (catalog::FavoritesManager::instance().deleteCustomTag(tagToDelete)) {
+                    if (selectedTagId_ == tagToDelete) {
+                        selectedTagId_.clear();
+                    }
+                    brls::Application::notify(brls::getStr("app/favorites/tag_deleted", tagToDelete));
+                    filterFavorites();
+                }
+            }
+        });
+    brls::Application::pushActivity(new brls::Activity(dropdown));
 }
 
 void FavoritesView::filterFavorites() {
@@ -77,10 +159,35 @@ void FavoritesView::filterFavorites() {
     }
     allFavorites_ = fm.getFavorites();
 
+    if (!selectedTagId_.empty()) {
+        const auto allTags = fm.getAllTags();
+        bool found = false;
+        for (const auto& t : allTags) {
+            if (t.id == selectedTagId_) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) selectedTagId_.clear();
+    }
+
+    if (tagFilterLabel) {
+        if (selectedTagId_.empty()) {
+            tagFilterLabel->setVisibility(brls::Visibility::GONE);
+        } else {
+            tagFilterLabel->setText("• " + catalog::FavoritesManager::getTagDisplayName(selectedTagId_));
+            tagFilterLabel->setTextColor(ThemeManager::instance().getAccentColor());
+            tagFilterLabel->setVisibility(brls::Visibility::VISIBLE);
+        }
+    }
+
     std::vector<Game> filtered;
     filtered.reserve(allFavorites_.size());
 
     for (const auto& g : allFavorites_) {
+        if (!selectedTagId_.empty() && !fm.gameHasTag(g, selectedTagId_)) {
+            continue;
+        }
         if (catalog::matchesGameFilter(g, filterState_, true)) {
             filtered.push_back(g);
         }
@@ -219,6 +326,13 @@ brls::RecyclerCell* FavoritesView::FavoritesDataSource::cellForRow(brls::Recycle
                 return true;
             });
 
+            cards[i].card->registerAction("app/favorites/action_tags"_i18n, brls::ControllerButton::BUTTON_START, [this, game](brls::View* view) {
+                ui::openFavoriteTagsDialog(game, [this]() {
+                    if (parent_) parent_->filterFavorites();
+                });
+                return true;
+            });
+
             cards[i].card->registerClickAction([game](brls::View* view) {
                 brls::Application::pushActivity(new GameDetailView(game));
                 return true;
@@ -230,6 +344,7 @@ brls::RecyclerCell* FavoritesView::FavoritesDataSource::cellForRow(brls::Recycle
             cards[i].card->getFocusLostEvent()->clear();
             cards[i].card->registerClickAction([](brls::View*) { return false; });
             cards[i].card->registerAction("", brls::ControllerButton::BUTTON_Y, [](brls::View*) { return false; });
+            cards[i].card->registerAction("", brls::ControllerButton::BUTTON_START, [](brls::View*) { return false; });
         }
     }
     

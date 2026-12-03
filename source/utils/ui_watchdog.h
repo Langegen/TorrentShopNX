@@ -17,6 +17,7 @@ namespace uiwd {
 
 void start();   // once, from main() before the main loop
 void beat();    // once per frame, from the UI thread
+void setFocused(bool focused); // notify on focus loss/regain (swkbd, HOME)
 void stop();    // before shutdown
 
 // Writes one "[uistall] gap=0ms <tag> ..." line with the calling thread's

@@ -254,7 +254,9 @@ bool installEmulatorPackage(const EmulatorPackage& pkg,
         p.stage = InstallProgress::Stage::Finishing;
         p.fraction = 1.0f;
         report(p);
-        std::string target = RetroEmulatorManager::resolvePlatformPath(pkg.install_path);
+        std::string targetSdmc = RetroEmulatorManager::instance().getTargetInstallPath(pkg.id);
+        if (targetSdmc.empty()) targetSdmc = pkg.install_path;
+        std::string target = RetroEmulatorManager::resolvePlatformPath(targetSdmc);
         tsnx_ensure_parent_dirs(target.c_str());
         fs::remove(target, ec);
         ec.clear();

@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 #include "../net/http_client.h"
 #include "../utils/log.h"
@@ -105,19 +107,86 @@ static std::string jsonEscape(const std::string& in) {
     return out;
 }
 
+static std::string buildUrlWithBase(const std::string& base_url, const std::string& path) {
+    if (path.empty()) return base_url;
+    if (path[0] == '/') return base_url + path;
+    return base_url + "/" + path;
+}
+
+static std::string urlEncode(const std::string& value) {
+    static const char* hex = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(value.size() * 3);
+    for (unsigned char c : value) {
+        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+            out.push_back(static_cast<char>(c));
+        } else {
+            out.push_back('%');
+            out.push_back(hex[(c >> 4) & 0x0F]);
+            out.push_back(hex[c & 0x0F]);
+        }
+    }
+    return out;
+}
+
+static std::string normalizeBaseUrl(std::string url) {
+    url = trim(url);
+    if (url.empty()) return "http://127.0.0.1:8090";
+    if (url.find("://") == std::string::npos) {
+        url = "http://" + url;
+    }
+    while (!url.empty() && url.back() == '/') {
+        url.pop_back();
+    }
+    return url;
+}
+
+static void appendUtf8Codepoint(std::string& out, uint32_t cp) {
+    if (cp <= 0x7Fu) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7FFu) {
+        out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+    } else if (cp <= 0xFFFFu) {
+        out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+    } else if (cp <= 0x10FFFFu) {
+        out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+    }
+}
+
+static bool parseHex4(const std::string& s, size_t pos, uint32_t& out) {
+    if (pos + 4 > s.size()) return false;
+    uint32_t val = 0;
+    for (size_t i = 0; i < 4; ++i) {
+        char c = s[pos + i];
+        val <<= 4;
+        if (c >= '0' && c <= '9') val |= static_cast<uint32_t>(c - '0');
+        else if (c >= 'a' && c <= 'f') val |= static_cast<uint32_t>(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') val |= static_cast<uint32_t>(c - 'A' + 10);
+        else return false;
+    }
+    out = val;
+    return true;
+}
+
 static std::string extractBtihHash(const std::string& magnet) {
+    std::string lower = magnet;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
     const std::string needle = "xt=urn:btih:";
-    auto p = magnet.find(needle);
+    auto p = lower.find(needle);
     if (p == std::string::npos) return "";
     p += needle.size();
 
-    auto e = magnet.find('&', p);
-    std::string hash = (e == std::string::npos) ? magnet.substr(p) : magnet.substr(p, e - p);
+    auto e = lower.find('&', p);
+    std::string hash = (e == std::string::npos) ? lower.substr(p) : lower.substr(p, e - p);
     if (hash.empty()) return "";
-
-    std::transform(hash.begin(), hash.end(), hash.begin(), [](unsigned char c) {
-        return static_cast<char>(std::toupper(c));
-    });
     return hash;
 }
 
@@ -130,15 +199,22 @@ TorrentManager::TorrentManager() {
     ensureDirs();
     loadConfig();
 
-    server_reachable_ = pingServer();
-    if (server_reachable_) {
-        util::logLine("torrent: TorrServer API reachable at " + torrserver_url_);
+    const bool reachable = pingServer();
+    server_reachable_.store(reachable);
+    last_ping_at_ = std::chrono::steady_clock::now();
+    if (reachable) {
+        util::logLine("torrent: TorrServer API reachable at " + getServerUrl());
     } else {
-        util::logLine("torrent: TorrServer API is not reachable at " + torrserver_url_);
+        util::logLine("torrent: TorrServer API is not reachable at " + getServerUrl());
     }
 }
 
 TorrentManager::~TorrentManager() = default;
+
+std::string TorrentManager::getServerUrl() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return torrserver_url_;
+}
 
 void TorrentManager::ensureDirs() const {
     ensureDirRecursiveImpl(config_dir_);
@@ -171,25 +247,28 @@ void TorrentManager::loadConfig() {
 
 void TorrentManager::setServerUrl(const std::string& url) {
     if (url.empty()) return;
-    
-    std::string new_url = url;
-    // Add http:// if missing
-    if (new_url.find("://") == std::string::npos) {
-        new_url = "http://" + new_url;
+
+    std::string new_url = normalizeBaseUrl(url);
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (torrserver_url_ != new_url) {
+            torrserver_url_ = new_url;
+            changed = true;
+        }
     }
-    
-    // Remove trailing slash
-    while (!new_url.empty() && new_url.back() == '/') {
-        new_url.pop_back();
-    }
-    
-    if (torrserver_url_ != new_url) {
-        torrserver_url_ = new_url;
-        util::logLine("torrent: server URL updated to: " + torrserver_url_);
-        
-        // Re-ping server with new URL
-        server_reachable_ = pingServer();
-        if (server_reachable_) {
+
+    if (changed) {
+        util::logLine("torrent: server URL updated to: " + new_url);
+        const bool reachable = pingServerUrl(new_url);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (torrserver_url_ == new_url) {
+                server_reachable_.store(reachable);
+                last_ping_at_ = std::chrono::steady_clock::now();
+            }
+        }
+        if (reachable) {
             util::logLine("torrent: new server URL is reachable");
         } else {
             util::logLine("torrent: new server URL is not reachable");
@@ -197,19 +276,55 @@ void TorrentManager::setServerUrl(const std::string& url) {
     }
 }
 
-bool TorrentManager::pingServer() {
+void TorrentManager::refreshReachability() {
+    std::string url;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        last_ping_at_ = std::chrono::steady_clock::time_point{};
+        url = torrserver_url_;
+    }
+    const bool reachable = pingServerUrl(url);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (torrserver_url_ == url) {
+        server_reachable_.store(reachable);
+        last_ping_at_ = std::chrono::steady_clock::now();
+    }
+}
+
+bool TorrentManager::pingServerUrl(const std::string& base_url) const {
     net::HttpClient http;
     http.setTimeout(2);
-    auto echo = http.httpGet(buildUrl("/echo"));
+    auto echo = http.httpGet(buildUrlWithBase(base_url, "/echo"));
     if (echo.status_code == 200) return true;
 
-    auto root = http.httpGet(buildUrl("/"));
+    auto root = http.httpGet(buildUrlWithBase(base_url, "/"));
     if (echo.status_code == 401 || root.status_code == 401) {
-        util::logLine(net::authHeaderFor(torrserver_url_).empty()
+        util::logLine(net::authHeaderFor(base_url).empty()
                           ? "torrent: TorrServer asks for a login (401), none is set"
                           : "torrent: TorrServer rejected the login (401)");
     }
     return root.status_code == 200;
+}
+
+bool TorrentManager::pingServer() {
+    return pingServerUrl(getServerUrl());
+}
+
+bool TorrentManager::ensureReachableForRequest(const std::string& base_url, std::chrono::seconds min_retry_interval) {
+    if (server_reachable_.load()) return true;
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (server_reachable_.load()) return true;
+        if (last_ping_at_.time_since_epoch().count() != 0 &&
+            (now - last_ping_at_) < min_retry_interval) {
+            return false;
+        }
+        last_ping_at_ = now;
+    }
+    const bool reachable = pingServerUrl(base_url);
+    server_reachable_.store(reachable);
+    return reachable;
 }
 
 int TorrentManager::allocateLocalId() {
@@ -217,28 +332,10 @@ int TorrentManager::allocateLocalId() {
 }
 
 std::string TorrentManager::buildUrl(const std::string& path) const {
-    if (path.empty()) return torrserver_url_;
-    if (!path.empty() && path[0] == '/') return torrserver_url_ + path;
-    return torrserver_url_ + "/" + path;
+    return buildUrlWithBase(getServerUrl(), path);
 }
 
-std::string TorrentManager::urlEncode(const std::string& value) const {
-    static const char* hex = "0123456789ABCDEF";
-    std::string out;
-    out.reserve(value.size() * 3);
-    for (unsigned char c : value) {
-        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
-            out.push_back(static_cast<char>(c));
-        } else {
-            out.push_back('%');
-            out.push_back(hex[(c >> 4) & 0x0F]);
-            out.push_back(hex[c & 0x0F]);
-        }
-    }
-    return out;
-}
-
-std::string TorrentManager::extractJsonValue(const std::string& obj, const std::string& key) const {
+static std::string extractJsonValue(const std::string& obj, const std::string& key) {
     const std::string needle = "\"" + key + "\"";
     auto kpos = obj.find(needle);
     if (kpos == std::string::npos) return "";
@@ -246,20 +343,47 @@ std::string TorrentManager::extractJsonValue(const std::string& obj, const std::
     auto colon = obj.find(':', kpos + needle.size());
     if (colon == std::string::npos) return "";
 
-    auto q1 = obj.find('"', colon + 1);
-    if (q1 == std::string::npos) return "";
+    size_t pos = colon + 1;
+    while (pos < obj.size() && std::isspace(static_cast<unsigned char>(obj[pos]))) ++pos;
+    if (pos >= obj.size() || obj[pos] != '"') return "";
 
     std::string value;
-    bool esc = false;
-    for (size_t i = q1 + 1; i < obj.size(); ++i) {
+    for (size_t i = pos + 1; i < obj.size(); ++i) {
         char ch = obj[i];
-        if (esc) {
-            value.push_back(ch);
-            esc = false;
-            continue;
-        }
         if (ch == '\\') {
-            esc = true;
+            if (i + 1 >= obj.size()) break;
+            char nxt = obj[++i];
+            switch (nxt) {
+                case '\"': value.push_back('\"'); break;
+                case '\\': value.push_back('\\'); break;
+                case '/':  value.push_back('/');  break;
+                case 'b':  value.push_back('\b'); break;
+                case 'f':  value.push_back('\f'); break;
+                case 'n':  value.push_back('\n'); break;
+                case 'r':  value.push_back('\r'); break;
+                case 't':  value.push_back('\t'); break;
+                case 'u': {
+                    uint32_t cp = 0;
+                    if (parseHex4(obj, i + 1, cp)) {
+                        i += 4;
+                        if (cp >= 0xD800u && cp <= 0xDBFFu &&
+                            i + 6 < obj.size() && obj[i + 1] == '\\' && obj[i + 2] == 'u') {
+                            uint32_t low = 0;
+                            if (parseHex4(obj, i + 3, low) && low >= 0xDC00u && low <= 0xDFFFu) {
+                                cp = 0x10000u + (((cp - 0xD800u) << 10) | (low - 0xDC00u));
+                                i += 6;
+                            }
+                        }
+                        appendUtf8Codepoint(value, cp);
+                    } else {
+                        value.push_back('u');
+                    }
+                    break;
+                }
+                default:
+                    value.push_back(nxt);
+                    break;
+            }
             continue;
         }
         if (ch == '"') {
@@ -270,7 +394,7 @@ std::string TorrentManager::extractJsonValue(const std::string& obj, const std::
     return "";
 }
 
-double TorrentManager::extractJsonNumber(const std::string& obj, const std::string& key) const {
+static double extractJsonNumber(const std::string& obj, const std::string& key) {
     const std::string needle = "\"" + key + "\"";
     auto kpos = obj.find(needle);
     if (kpos == std::string::npos) return NAN;
@@ -295,7 +419,7 @@ double TorrentManager::extractJsonNumber(const std::string& obj, const std::stri
     return std::strtod(obj.substr(pos, end - pos).c_str(), nullptr);
 }
 
-bool TorrentManager::extractJsonBool(const std::string& obj, const std::string& key, bool default_value) const {
+static bool extractJsonBool(const std::string& obj, const std::string& key, bool default_value) {
     const std::string needle = "\"" + key + "\"";
     auto kpos = obj.find(needle);
     if (kpos == std::string::npos) return default_value;
@@ -311,7 +435,7 @@ bool TorrentManager::extractJsonBool(const std::string& obj, const std::string& 
     return default_value;
 }
 
-std::vector<std::string> TorrentManager::splitTopLevelObjects(const std::string& json) const {
+static std::vector<std::string> splitTopLevelObjects(const std::string& json) {
     std::vector<std::string> out;
     int depth = 0;
     bool in_string = false;
@@ -360,12 +484,149 @@ std::vector<std::string> TorrentManager::splitTopLevelObjects(const std::string&
     return out;
 }
 
-bool TorrentManager::addMagnetViaApi(const std::string& magnet, std::string& out_remote_id) {
-    if (!server_reachable_) {
-        server_reachable_ = pingServer();
+static bool tryParseAddResponseBody(const net::HttpResponse& r, std::string& out_remote_id) {
+    if (r.status_code < 200 || r.status_code >= 300) return false;
+
+    std::string id = extractJsonValue(r.body, "hash");
+    if (id.empty()) id = extractJsonValue(r.body, "Hash");
+    if (id.empty()) id = extractJsonValue(r.body, "id");
+    if (id.empty()) id = extractJsonValue(r.body, "Id");
+    if (id.empty()) {
+        double n = extractJsonNumber(r.body, "id");
+        if (std::isfinite(n) && n >= 0.0) id = std::to_string(static_cast<int>(n));
+    }
+    if (id.empty()) {
+        std::string b = trim(r.body);
+        if (!b.empty() && b.front() == '"' && b.back() == '"' && b.size() >= 2) {
+            b = b.substr(1, b.size() - 2);
+        }
+        if (!b.empty()) id = b;
     }
 
-    if (!server_reachable_) {
+    if (id.empty()) return false;
+    out_remote_id = normalizeRemoteId(id);
+    return true;
+}
+
+static bool addMagnetWithBase(const std::string& base_url,
+                              const std::string& magnet,
+                              std::string& out_remote_id,
+                              bool& out_any_2xx) {
+    out_any_2xx = false;
+    net::HttpClient http;
+    http.setTimeout(5);
+    const std::string escaped = jsonEscape(magnet);
+
+    auto acceptResponse = [&](const net::HttpResponse& r) -> bool {
+        util::logLine("torrent: add try status=" + std::to_string(r.status_code));
+        if (r.status_code >= 200 && r.status_code < 300) {
+            out_any_2xx = true;
+        }
+        if (tryParseAddResponseBody(r, out_remote_id)) {
+            util::logLine("torrent: add accepted, remote id=" + out_remote_id);
+            return true;
+        }
+        return false;
+    };
+
+    // TorrServer vMatriX/v124+ style API (return immediately on first success).
+    if (acceptResponse(http.httpPost(
+            buildUrlWithBase(base_url, "/torrents"),
+            std::string("{\"action\":\"add\",\"link\":\"") + escaped + "\"}"))) {
+        return true;
+    }
+
+    const std::vector<std::string> json_bodies = {
+        std::string("{\"link\":\"") + escaped + "\"}",
+        std::string("{\"Link\":\"") + escaped + "\"}",
+        std::string("{\"url\":\"") + escaped + "\"}",
+        std::string("{\"Url\":\"") + escaped + "\"}",
+        std::string("{\"magnet\":\"") + escaped + "\"}"
+    };
+    const std::string add_post_url = buildUrlWithBase(base_url, "/torrent/add");
+    for (const auto& b : json_bodies) {
+        if (acceptResponse(http.httpPost(add_post_url, b))) {
+            return true;
+        }
+    }
+
+    const std::string encoded = urlEncode(magnet);
+    const std::vector<std::string> get_urls = {
+        buildUrlWithBase(base_url, "/torrent/add?link=") + encoded,
+        buildUrlWithBase(base_url, "/torrent/add?url=") + encoded,
+        buildUrlWithBase(base_url, "/torrent/add?magnet=") + encoded
+    };
+    for (const auto& u : get_urls) {
+        if (acceptResponse(http.httpGet(u))) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool removeWithBase(const std::string& base_url, const std::string& remote_id) {
+    net::HttpClient http;
+    http.setTimeout(3);
+    const std::string torrents_url = buildUrlWithBase(base_url, "/torrents");
+    auto rem_res = http.httpPost(
+        torrents_url,
+        std::string("{\"action\":\"rem\",\"hash\":\"") + jsonEscape(remote_id) + "\"}");
+    if (rem_res.status_code >= 200 && rem_res.status_code < 300) return true;
+
+    auto drop_res = http.httpPost(
+        torrents_url,
+        std::string("{\"action\":\"drop\",\"hash\":\"") + jsonEscape(remote_id) + "\"}");
+    if (drop_res.status_code >= 200 && drop_res.status_code < 300) return true;
+
+    const std::string enc = urlEncode(remote_id);
+    const std::vector<std::string> urls = {
+        buildUrlWithBase(base_url, "/torrent/rem?hash=") + enc,
+        buildUrlWithBase(base_url, "/torrent/rem?id=") + enc,
+        buildUrlWithBase(base_url, "/torrent/remove?hash=") + enc,
+        buildUrlWithBase(base_url, "/torrent/remove?id=") + enc
+    };
+    for (const auto& u : urls) {
+        auto res = http.httpGet(u);
+        if (res.status_code >= 200 && res.status_code < 300) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool getDetailsWithBase(const std::string& base_url, const std::string& remote_id, std::string& out_body) {
+    net::HttpClient http;
+    http.setTimeout(5);
+    // TorrServer modern API
+    auto post = http.httpPost(
+        buildUrlWithBase(base_url, "/torrents"),
+        std::string("{\"action\":\"get\",\"hash\":\"") + jsonEscape(remote_id) + "\"}");
+    if (post.status_code >= 200 && post.status_code < 300 && !post.body.empty()) {
+        out_body = post.body;
+        return true;
+    }
+
+    const std::string enc = urlEncode(remote_id);
+    const std::vector<std::string> urls = {
+        buildUrlWithBase(base_url, "/torrent/get?hash=") + enc,
+        buildUrlWithBase(base_url, "/torrent/get?id=") + enc,
+        buildUrlWithBase(base_url, "/torrent/files?hash=") + enc,
+        buildUrlWithBase(base_url, "/torrent/files?id=") + enc
+    };
+    for (const auto& u : urls) {
+        auto res = http.httpGet(u);
+        if (res.status_code >= 200 && res.status_code < 300 && !res.body.empty()) {
+            out_body = res.body;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool TorrentManager::addMagnetViaApi(const std::string& magnet, std::string& out_remote_id) {
+    const std::string base_url = getServerUrl();
+    if (!ensureReachableForRequest(base_url, std::chrono::seconds(2))) {
         std::string btih = extractBtihHash(magnet);
         if (!btih.empty()) {
             out_remote_id = normalizeRemoteId(btih);
@@ -375,65 +636,14 @@ bool TorrentManager::addMagnetViaApi(const std::string& magnet, std::string& out
         return false;
     }
 
-    net::HttpClient http;
-    http.setTimeout(2);
-    const std::string escaped = jsonEscape(magnet);
-
-    const std::vector<std::string> json_bodies = {
-        std::string("{\"link\":\"") + escaped + "\"}",
-        std::string("{\"Link\":\"") + escaped + "\"}",
-        std::string("{\"url\":\"") + escaped + "\"}",
-        std::string("{\"Url\":\"") + escaped + "\"}",
-        std::string("{\"magnet\":\"") + escaped + "\"}"
-    };
-
-    std::vector<net::HttpResponse> tries;
-    // TorrServer vMatriX/v124+ style API
-    tries.push_back(http.httpPost(buildUrl("/torrents"),
-                                  std::string("{\"action\":\"add\",\"link\":\"") + escaped + "\"}"));
-    for (const auto& b : json_bodies) {
-        tries.push_back(http.httpPost(buildUrl("/torrent/add"), b));
-    }
-    tries.push_back(http.httpGet(buildUrl("/torrent/add?link=") + urlEncode(magnet)));
-    tries.push_back(http.httpGet(buildUrl("/torrent/add?url=") + urlEncode(magnet)));
-    tries.push_back(http.httpGet(buildUrl("/torrent/add?magnet=") + urlEncode(magnet)));
-
-    for (const auto& r : tries) {
-        util::logLine("torrent: add try status=" + std::to_string(r.status_code));
-        if (r.status_code < 200 || r.status_code >= 300) continue;
-
-        std::string id = extractJsonValue(r.body, "hash");
-        if (id.empty()) id = extractJsonValue(r.body, "Hash");
-        if (id.empty()) id = extractJsonValue(r.body, "id");
-        if (id.empty()) id = extractJsonValue(r.body, "Id");
-        if (id.empty()) {
-            double n = extractJsonNumber(r.body, "id");
-            if (std::isfinite(n) && n >= 0.0) id = std::to_string(static_cast<int>(n));
-        }
-        if (id.empty()) {
-            std::string b = trim(r.body);
-            if (!b.empty() && b.front() == '"' && b.back() == '"' && b.size() >= 2) {
-                b = b.substr(1, b.size() - 2);
-            }
-            if (!b.empty()) id = b;
-        }
-
-        if (!id.empty()) {
-            out_remote_id = normalizeRemoteId(id);
-            util::logLine("torrent: add accepted, remote id=" + out_remote_id);
-            return true;
-        }
-    }
-
     bool any_success_status = false;
-    for (const auto& r : tries) {
-        if (r.status_code >= 200 && r.status_code < 300) {
-            any_success_status = true;
-            break;
-        }
+    if (addMagnetWithBase(base_url, magnet, out_remote_id, any_success_status)) {
+        server_reachable_.store(true);
+        return true;
     }
+
     if (!any_success_status) {
-        server_reachable_ = false;
+        server_reachable_.store(false);
     }
 
     // Fallback: many APIs use BTIH hash as remote id; can work even when /add response differs.
@@ -448,74 +658,34 @@ bool TorrentManager::addMagnetViaApi(const std::string& magnet, std::string& out
 }
 
 bool TorrentManager::removeViaApi(const std::string& remote_id) {
-    net::HttpClient http;
-    std::vector<net::HttpResponse> post_tries = {
-        http.httpPost(buildUrl("/torrents"),
-                      std::string("{\"action\":\"rem\",\"hash\":\"") + remote_id + "\"}"),
-        http.httpPost(buildUrl("/torrents"),
-                      std::string("{\"action\":\"drop\",\"hash\":\"") + remote_id + "\"}")
-    };
-    for (const auto& r : post_tries) {
-        if (r.status_code >= 200 && r.status_code < 300) return true;
-    }
+    return removeWithBase(getServerUrl(), remote_id);
+}
 
-    std::vector<std::string> urls = {
-        buildUrl("/torrent/rem?hash=") + urlEncode(remote_id),
-        buildUrl("/torrent/rem?id=") + urlEncode(remote_id),
-        buildUrl("/torrent/remove?hash=") + urlEncode(remote_id),
-        buildUrl("/torrent/remove?id=") + urlEncode(remote_id)
-    };
-
-    for (const auto& u : urls) {
-        auto res = http.httpGet(u);
-        if (res.status_code >= 200 && res.status_code < 300) {
-            return true;
-        }
-    }
-    return false;
+bool TorrentManager::removeTorrentByHash(const std::string& hash) {
+    const std::string norm = normalizeRemoteId(hash);
+    if (norm.empty()) return false;
+    return removeWithBase(getServerUrl(), norm);
 }
 
 bool TorrentManager::actionViaApi(const std::string& remote_id, const std::vector<std::string>& actions) {
+    const std::string base_url = getServerUrl();
     net::HttpClient http;
     for (const auto& a : actions) {
-        auto by_hash = http.httpGet(buildUrl("/torrent/") + a + "?hash=" + urlEncode(remote_id));
+        auto by_hash = http.httpGet(buildUrlWithBase(base_url, "/torrent/") + a + "?hash=" + urlEncode(remote_id));
         if (by_hash.status_code >= 200 && by_hash.status_code < 300) return true;
 
-        auto by_id = http.httpGet(buildUrl("/torrent/") + a + "?id=" + urlEncode(remote_id));
+        auto by_id = http.httpGet(buildUrlWithBase(base_url, "/torrent/") + a + "?id=" + urlEncode(remote_id));
         if (by_id.status_code >= 200 && by_id.status_code < 300) return true;
     }
     return false;
 }
 
 bool TorrentManager::getTorrentDetails(const std::string& remote_id, std::string& out_body) {
-    if (!server_reachable_) return false;
-
-    net::HttpClient http;
-    http.setTimeout(1);
-    // TorrServer modern API
-    auto post = http.httpPost(buildUrl("/torrents"),
-                              std::string("{\"action\":\"get\",\"hash\":\"") + remote_id + "\"}");
-    if (post.status_code >= 200 && post.status_code < 300 && !post.body.empty()) {
-        out_body = post.body;
-        return true;
+    const std::string base_url = getServerUrl();
+    if (!ensureReachableForRequest(base_url, std::chrono::seconds(3))) {
+        return false;
     }
-
-    std::vector<std::string> urls = {
-        buildUrl("/torrent/get?hash=") + urlEncode(remote_id),
-        buildUrl("/torrent/get?id=") + urlEncode(remote_id),
-        buildUrl("/torrent/files?hash=") + urlEncode(remote_id),
-        buildUrl("/torrent/files?id=") + urlEncode(remote_id)
-    };
-
-    for (const auto& u : urls) {
-        auto res = http.httpGet(u);
-        if (res.status_code >= 200 && res.status_code < 300 && !res.body.empty()) {
-            out_body = res.body;
-            return true;
-        }
-    }
-
-    return false;
+    return getDetailsWithBase(base_url, remote_id, out_body);
 }
 
 bool TorrentManager::parseAndCacheList(const std::string& body, std::vector<TorrentInfo>& out_list) {
@@ -544,15 +714,18 @@ bool TorrentManager::parseAndCacheList(const std::string& body, std::vector<Torr
         if (remote_id.empty()) continue;
 
         int local_id = -1;
-        for (const auto& it : refs_) {
-            if (it.second.remote_id == remote_id) {
-                local_id = it.first;
-                break;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (const auto& it : refs_) {
+                if (it.second.remote_id == remote_id) {
+                    local_id = it.first;
+                    break;
+                }
             }
-        }
-        if (local_id < 0) {
-            local_id = allocateLocalId();
-            refs_[local_id] = TorrentRef{local_id, remote_id};
+            if (local_id < 0) {
+                local_id = allocateLocalId();
+                refs_[local_id] = TorrentRef{local_id, remote_id};
+            }
         }
 
         std::string name = extractJsonValue(obj, "name");
@@ -635,6 +808,7 @@ bool TorrentManager::parseAndCacheList(const std::string& body, std::vector<Torr
         info.seeds = static_cast<int>(seeds_val);
         info.peers = static_cast<int>(peers_val);
         double known_val = extractJsonNumber(obj, "known_peers");
+        if (!std::isfinite(known_val)) known_val = extractJsonNumber(obj, "total_peers");
         info.known_peers = std::isfinite(known_val) && known_val >= 0.0 ? static_cast<int>(known_val) : 0;
         info.dht = static_cast<int>(dht_val);
         out_list.push_back(info);
@@ -644,16 +818,20 @@ bool TorrentManager::parseAndCacheList(const std::string& body, std::vector<Torr
 }
 
 bool TorrentManager::resolveRemoteId(int local_id, std::string& out_remote_id) {
-    auto it = refs_.find(local_id);
-    if (it != refs_.end() && !it->second.remote_id.empty()) {
-        out_remote_id = normalizeRemoteId(it->second.remote_id);
-        return true;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = refs_.find(local_id);
+        if (it != refs_.end() && !it->second.remote_id.empty()) {
+            out_remote_id = normalizeRemoteId(it->second.remote_id);
+            return true;
+        }
     }
 
     auto list = getTorrentList();
     (void)list;
 
-    it = refs_.find(local_id);
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = refs_.find(local_id);
     if (it != refs_.end() && !it->second.remote_id.empty()) {
         out_remote_id = normalizeRemoteId(it->second.remote_id);
         return true;
@@ -670,6 +848,7 @@ int TorrentManager::addMagnet(const std::string& magnet) {
     }
     remote_id = normalizeRemoteId(remote_id);
 
+    std::lock_guard<std::mutex> lock(mutex_);
     int local_id = allocateLocalId();
     refs_[local_id] = TorrentRef{local_id, remote_id};
     return local_id;
@@ -678,13 +857,14 @@ int TorrentManager::addMagnet(const std::string& magnet) {
 std::vector<TorrentInfo> TorrentManager::getTorrentList() {
     std::vector<TorrentInfo> list;
 
-    if (!server_reachable_) {
+    const std::string base_url = getServerUrl();
+    if (!ensureReachableForRequest(base_url, std::chrono::seconds(5))) {
         return list;
     }
 
     net::HttpClient http;
     http.setTimeout(2);
-    auto post = http.httpPost(buildUrl("/torrents"), "{\"action\":\"list\"}");
+    auto post = http.httpPost(buildUrlWithBase(base_url, "/torrents"), "{\"action\":\"list\"}");
     if (post.status_code >= 200 && post.status_code < 300 && !post.body.empty()) {
         if (parseAndCacheList(post.body, list)) {
             return list;
@@ -692,9 +872,9 @@ std::vector<TorrentInfo> TorrentManager::getTorrentList() {
     }
 
     std::vector<std::string> urls = {
-        buildUrl("/torrent/list"),
-        buildUrl("/torrents"),
-        buildUrl("/torrent")
+        buildUrlWithBase(base_url, "/torrent/list"),
+        buildUrlWithBase(base_url, "/torrents"),
+        buildUrlWithBase(base_url, "/torrent")
     };
 
     for (const auto& u : urls) {
@@ -736,14 +916,9 @@ bool TorrentManager::cancelTorrent(int id) {
     return removeViaApi(remote_id);
 }
 
-bool TorrentManager::getTorrentFiles(int id, std::vector<TorrentFileInfo>& out_files) {
+bool TorrentManager::parseTorrentFilesJson(const std::string& body, std::vector<TorrentFileInfo>& out_files) {
     out_files.clear();
-
-    std::string remote_id;
-    if (!resolveRemoteId(id, remote_id)) return false;
-
-    std::string body;
-    if (!getTorrentDetails(remote_id, body)) return false;
+    if (body.empty()) return false;
 
     auto parse_file_objects = [&](const std::vector<std::string>& objs, bool require_path) -> bool {
         int fallback_index = 0;
@@ -752,6 +927,16 @@ bool TorrentManager::getTorrentFiles(int id, std::vector<TorrentFileInfo>& out_f
             if (path.empty()) path = extractJsonValue(obj, "Path");
 
             if (require_path && path.empty()) continue;
+
+            if (!require_path && path.empty()) {
+                // Skip top-level torrent status objects before metadata is loaded.
+                const bool has_status_fields =
+                    !extractJsonValue(obj, "stat_string").empty() ||
+                    !extractJsonValue(obj, "hash").empty() ||
+                    !extractJsonValue(obj, "Hash").empty() ||
+                    std::isfinite(extractJsonNumber(obj, "torrent_size"));
+                if (has_status_fields) continue;
+            }
 
             double index_n = extractJsonNumber(obj, "id");
             if (!std::isfinite(index_n)) index_n = extractJsonNumber(obj, "index");
@@ -865,18 +1050,136 @@ bool TorrentManager::getTorrentFiles(int id, std::vector<TorrentFileInfo>& out_f
     return parse_file_objects(objs, false);
 }
 
+bool TorrentManager::getTorrentFiles(int id, std::vector<TorrentFileInfo>& out_files) {
+    out_files.clear();
+
+    std::string remote_id;
+    if (!resolveRemoteId(id, remote_id)) return false;
+
+    std::string body;
+    if (!getTorrentDetails(remote_id, body)) return false;
+
+    return parseTorrentFilesJson(body, out_files);
+}
+
+bool TorrentManager::fetchFilesFromServer(const std::string& base_url_raw,
+                                          const std::string& magnet_or_hash,
+                                          const std::string& known_hash,
+                                          std::vector<TorrentFileInfo>& out_files,
+                                          const std::atomic<bool>* cancel,
+                                          const std::atomic<bool>* pause,
+                                          int max_wait_sec,
+                                          std::string* out_error,
+                                          bool add_if_missing) {
+    out_files.clear();
+    if (out_error) out_error->clear();
+
+    auto isCancelled = [&]() {
+        return g_appExiting.load() || (cancel && cancel->load());
+    };
+
+    if (isCancelled()) {
+        if (out_error) *out_error = "metadata fetch cancelled";
+        return false;
+    }
+
+    const std::string base_url = normalizeBaseUrl(base_url_raw);
+    std::string hash = normalizeRemoteId(known_hash);
+    if (hash.empty() && !magnet_or_hash.empty()) {
+        hash = normalizeRemoteId(extractBtihHash(magnet_or_hash));
+    }
+
+    // Fast path: torrent might already be added on TorrServer.
+    if (!hash.empty()) {
+        std::string body;
+        if (getDetailsWithBase(base_url, hash, body) && parseTorrentFilesJson(body, out_files) && !out_files.empty()) {
+            return true;
+        }
+    }
+
+    if (isCancelled()) {
+        if (out_error) *out_error = "metadata fetch cancelled";
+        return false;
+    }
+
+    if (add_if_missing && !magnet_or_hash.empty()) {
+        std::string added_id;
+        bool any_2xx = false;
+        const bool added = addMagnetWithBase(base_url, magnet_or_hash, added_id, any_2xx);
+        if (added && !added_id.empty()) {
+            hash = normalizeRemoteId(added_id);
+        } else if (!any_2xx) {
+            net::HttpClient http;
+            http.setTimeout(2);
+            auto echo = http.httpGet(buildUrlWithBase(base_url, "/echo"));
+            if (echo.status_code != 200) {
+                auto root = http.httpGet(buildUrlWithBase(base_url, "/"));
+                if (root.status_code != 200) {
+                    if (out_error) {
+                        *out_error = (echo.status_code == 401 || root.status_code == 401)
+                            ? "TorrServer authentication failed (401)"
+                            : "TorrServer is unavailable";
+                    }
+                    return false;
+                }
+            }
+        }
+    }
+
+    if (hash.empty()) {
+        if (out_error) *out_error = "Failed to resolve torrent hash";
+        return false;
+    }
+
+    const int wait_ms = std::max(1, max_wait_sec) * 1000;
+    int active_elapsed_ms = 0;
+    auto last_tick = std::chrono::steady_clock::now();
+
+    while (!isCancelled()) {
+        if (pause && pause->load()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            last_tick = std::chrono::steady_clock::now();
+            continue;
+        }
+
+        std::string body;
+        if (getDetailsWithBase(base_url, hash, body) &&
+            parseTorrentFilesJson(body, out_files) &&
+            !out_files.empty()) {
+            return true;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        active_elapsed_ms += static_cast<int>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - last_tick).count());
+        last_tick = now;
+        if (active_elapsed_ms >= wait_ms) {
+            break;
+        }
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
+
+    if (out_error) {
+        *out_error = isCancelled() ? "metadata fetch cancelled"
+                                   : "Timeout while loading torrent file list";
+    }
+    return false;
+}
+
 bool TorrentManager::setFileWanted(int id, int file_index, bool wanted) {
     std::string remote_id;
     if (!resolveRemoteId(id, remote_id)) return false;
 
+    const std::string base_url = getServerUrl();
     net::HttpClient http;
     const std::string wanted_str = wanted ? "1" : "0";
 
     std::vector<std::string> urls = {
-        buildUrl("/torrent/set?hash=") + urlEncode(remote_id) + "&file=" + std::to_string(file_index) + "&wanted=" + wanted_str,
-        buildUrl("/torrent/set?id=") + urlEncode(remote_id) + "&file=" + std::to_string(file_index) + "&wanted=" + wanted_str,
-        buildUrl("/torrent/select?hash=") + urlEncode(remote_id) + "&file=" + std::to_string(file_index) + "&selected=" + wanted_str,
-        buildUrl("/torrent/select?id=") + urlEncode(remote_id) + "&file=" + std::to_string(file_index) + "&selected=" + wanted_str
+        buildUrlWithBase(base_url, "/torrent/set?hash=") + urlEncode(remote_id) + "&file=" + std::to_string(file_index) + "&wanted=" + wanted_str,
+        buildUrlWithBase(base_url, "/torrent/set?id=") + urlEncode(remote_id) + "&file=" + std::to_string(file_index) + "&wanted=" + wanted_str,
+        buildUrlWithBase(base_url, "/torrent/select?hash=") + urlEncode(remote_id) + "&file=" + std::to_string(file_index) + "&selected=" + wanted_str,
+        buildUrlWithBase(base_url, "/torrent/select?id=") + urlEncode(remote_id) + "&file=" + std::to_string(file_index) + "&selected=" + wanted_str
     };
 
     for (const auto& u : urls) {
@@ -894,12 +1197,13 @@ bool TorrentManager::preloadTorrentFile(int id, int file_index, const std::strin
     if (!resolveRemoteId(id, remote_id)) return false;
     if (file_index < 0) return false;
 
+    const std::string base_url = getServerUrl();
     net::HttpClient http;
     http.setTimeout(3);
 
     const std::string route_name = streamRouteName(stream_name, remote_id);
     // TorrServe Android client triggers preload via /stream with short timeout.
-    std::string url = buildUrl("/stream/" + urlEncode(route_name) + "?link=") + urlEncode(remote_id) +
+    std::string url = buildUrlWithBase(base_url, "/stream/" + urlEncode(route_name) + "?link=") + urlEncode(remote_id) +
                       "&index=" + std::to_string(file_index) + "&preload";
     auto res = http.httpGet(url);
     util::logLine("torrent: preload request status=" + std::to_string(res.status_code) +
@@ -915,12 +1219,13 @@ size_t TorrentManager::pumpStreamRead(int id, int file_index, uint64_t offset, s
     if (!resolveRemoteId(id, remote_id)) return 0;
     if (file_index < 0 || max_bytes == 0) return 0;
 
+    const std::string base_url = getServerUrl();
     net::HttpClient http;
     http.setTimeout(3);
     http.setKeepAlive(true);
 
     const std::string route_name = streamRouteName(stream_name, remote_id);
-    std::string url = buildUrl("/stream/" + urlEncode(route_name) + "?link=") + urlEncode(remote_id) +
+    std::string url = buildUrlWithBase(base_url, "/stream/" + urlEncode(route_name) + "?link=") + urlEncode(remote_id) +
                       "&index=" + std::to_string(file_index) + "&play";
 
     size_t received = 0;
@@ -964,10 +1269,13 @@ bool TorrentManager::getStreamFiles(int id, std::vector<std::string>& out_paths,
 // Определение getTorrentHash вынесено сюда, после всех методов
 bool torrent::TorrentManager::getTorrentHash(int id, std::string& out_hash) {
     // Сначала проверяем локальный кеш refs_
-    auto it = refs_.find(id);
-    if (it != refs_.end() && !it->second.remote_id.empty()) {
-        out_hash = it->second.remote_id;
-        return true;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = refs_.find(id);
+        if (it != refs_.end() && !it->second.remote_id.empty()) {
+            out_hash = it->second.remote_id;
+            return true;
+        }
     }
 
     // Пробуем обновить список и повторно проверить

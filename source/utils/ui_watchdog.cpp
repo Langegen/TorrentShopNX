@@ -27,6 +27,8 @@ constexpr int kMaxFrames    = 14;
 
 std::atomic<u64> g_last_beat_ns{0};
 std::atomic<bool> g_running{false};
+std::atomic<bool> g_focused{true};
+std::atomic<uint32_t> g_focus_gen{0};
 Thread g_thread;
 Handle g_ui_handle = INVALID_HANDLE;
 u64 g_code_lo = 0, g_code_hi = 0;
@@ -105,17 +107,25 @@ void logSample(u64 gap_ms, int idx, const Sample& s) {
 
 void threadMain(void*) {
     u64 stall_beat = 0;      // beat value the current stall started from
+    uint32_t stall_focus_gen = 0;
     int samples = 0;
     u64 next_sample = 0;
     int lines = 0;
     while (g_running.load(std::memory_order_relaxed)) {
         svcSleepThread(kPollNs);
+        if (!g_focused.load(std::memory_order_acquire) ||
+            appletGetFocusState() != AppletFocusState_InFocus) {
+            stall_beat = 0;
+            samples = 0;
+            continue;
+        }
         u64 beat = g_last_beat_ns.load(std::memory_order_relaxed);
         if (beat == 0) continue;
         u64 now = nowNs();
         u64 gap = now > beat ? now - beat : 0;
         if (gap < kStallNs || gap > 60ULL * 1000 * 1000 * 1000) {
-            if (stall_beat != 0 && samples > 0 && lines < kMaxLines) {
+            if (stall_beat != 0 && samples > 0 && lines < kMaxLines &&
+                stall_focus_gen == g_focus_gen.load(std::memory_order_acquire)) {
                 // The frame that stalled ended at the new beat
                 u64 total_ms = beat > stall_beat ? (beat - stall_beat) / 1000000ULL : 0;
                 char buf[96];
@@ -128,10 +138,9 @@ void threadMain(void*) {
             samples = 0;
             continue;
         }
-        // Home menu / sleep: the UI legitimately stops drawing.
-        if (appletGetFocusState() != AppletFocusState_InFocus) continue;
         if (stall_beat != beat) {   // a new stall
             stall_beat = beat;
+            stall_focus_gen = g_focus_gen.load(std::memory_order_acquire);
             samples = 0;
             next_sample = now;
         }
@@ -164,6 +173,12 @@ void start() {
 
 void beat() {
     g_last_beat_ns.store(nowNs(), std::memory_order_relaxed);
+}
+
+void setFocused(bool focused) {
+    g_focus_gen.fetch_add(1, std::memory_order_release);
+    g_focused.store(focused, std::memory_order_release);
+    g_last_beat_ns.store(focused ? nowNs() : 0, std::memory_order_relaxed);
 }
 
 void logCurrentStack(const char* tag) {
@@ -213,6 +228,7 @@ void stop() {
 namespace uiwd {
 void start() {}
 void beat() {}
+void setFocused(bool) {}
 void stop() {}
 void logCurrentStack(const char*) {}
 } // namespace uiwd

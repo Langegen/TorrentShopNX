@@ -1,0 +1,16 @@
+{
+    "hints": {
+        "ok": "ОК",
+        "back": "Назад",
+        "exit": "Вихід",
+        "cancel": "Скасувати",
+        "on": "Увімк.",
+        "off": "Вимк."
+    },
+    "crash_frame": {
+        "button": "ОК"
+    },
+    "thumbnail_sidebar": {
+        "save": "Зберегти"
+    }
+}

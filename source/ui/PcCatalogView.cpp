@@ -175,16 +175,43 @@ void PcCatalogView::onContentAvailable() {
         }));
     }
 
-    // Populate all games for this category
+    // Populate all games for this category (async if not yet loaded in memory)
     if (!catalog::PcCatalogManager::instance().isLoaded()) {
-        catalog::PcCatalogManager::instance().loadCatalog(false);
-    }
-    if (subforum_id_.empty()) {
-        const auto& all = catalog::PcCatalogManager::instance().getAllGames();
-        allGames_.reserve(all.size());
-        for (const auto& g : all) allGames_.push_back(&g);
+        if (emptyHolder && recycler) {
+            if (!emptyState_) {
+                emptyState_ = new EmptyState();
+                emptyHolder->addView(emptyState_);
+            }
+            emptyState_->setContent(DashboardIcon::Kind::Download, "app/pc/updating_catalog"_i18n, "app/common/loading"_i18n);
+            emptyHolder->setVisibility(brls::Visibility::VISIBLE);
+            recycler->setVisibility(brls::Visibility::GONE);
+        }
+        auto alive = alive_;
+        brls::async([this, alive]() {
+            catalog::PcCatalogManager::instance().loadCatalog(false);
+            brls::sync([this, alive]() {
+                if (!alive->load()) return;
+                if (subforum_id_.empty()) {
+                    const auto& all = catalog::PcCatalogManager::instance().getAllGames();
+                    allGames_.reserve(all.size());
+                    for (const auto& g : all) allGames_.push_back(&g);
+                } else {
+                    allGames_ = catalog::PcCatalogManager::instance().getGamesForSubforum(subforum_id_);
+                }
+                if (subforum_id_ == "635" && filterState_.sort == catalog::SortOption::DEFAULT) {
+                    filterState_.sort = catalog::SortOption::DATE_DESC;
+                }
+                filterCatalog();
+            });
+        });
     } else {
-        allGames_ = catalog::PcCatalogManager::instance().getGamesForSubforum(subforum_id_);
+        if (subforum_id_.empty()) {
+            const auto& all = catalog::PcCatalogManager::instance().getAllGames();
+            allGames_.reserve(all.size());
+            for (const auto& g : all) allGames_.push_back(&g);
+        } else {
+            allGames_ = catalog::PcCatalogManager::instance().getGamesForSubforum(subforum_id_);
+        }
     }
 
     // Special case for "Новинки" (subforum 635): sort by date by default
@@ -274,7 +301,9 @@ void PcCatalogView::onContentAvailable() {
     recycler->registerCell("Row", []() { return GameRowCell::create(); });
     recycler->setDataSource(new PcCatalogDataSource(this));
 
-    filterCatalog();
+    if (catalog::PcCatalogManager::instance().isLoaded()) {
+        filterCatalog();
+    }
 }
 
 void PcCatalogView::willAppear(bool resetState) {
@@ -328,7 +357,7 @@ void PcCatalogView::filterCatalog() {
         }
         statsHint->setText(ui::style::headerMeta(countStr, {
             ui::style::buttonHint(brls::ControllerButton::BUTTON_LT, brls::ControllerButton::BUTTON_RT, "app/header_hint/jump_az"_i18n),
-            ui::style::buttonHint(brls::ControllerButton::BUTTON_LB, "app/header_hint/reset"_i18n),
+            filterState_.isDefault() ? std::string() : ui::style::buttonHint(brls::ControllerButton::BUTTON_LB, "app/header_hint/reset"_i18n),
             ui::style::buttonHint(brls::ControllerButton::BUTTON_RB, "app/header_hint/filter"_i18n)
         }));
     }

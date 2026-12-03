@@ -1,4 +1,5 @@
 #include "game_stats_manager.h"
+#include "catalog_fallback.hpp"
 #include "../GameData.hpp"
 #include "../net/http_client.h"
 #include "../utils/app_paths.h"
@@ -261,78 +262,58 @@ void GameStatsManager::updateStatsInBackground(std::function<void(bool success)>
         try {
             net::HttpClient client;
             client.setTimeout(30);
+            client.setCancelFlag(&g_appExiting);
 
             bool anySuccess = false;
 
-            // 1. Download Switch stats
-            util::logLine("GameStatsManager: downloading switch stats from " + std::string(kSwitchStatsUrl));
-            auto switchRes = client.httpGet(kSwitchStatsUrl);
-            if (switchRes.status_code == 200 && !switchRes.body.empty()) {
-                std::unordered_map<std::string, GameStats> newMap;
-                if (parseStatsJson(switchRes.body, newMap)) {
-                    writeTextFile(getSwitchStatsCachePath(), switchRes.body);
-                    size_t switchCount = 0;
-                    {
-                        std::lock_guard<std::mutex> lock(mutex_);
-                        switch_stats_ = std::move(newMap);
-                        switchCount = switch_stats_.size();
+            auto fetchStatsWithMirrors = [&](const char* label,
+                                             const std::vector<std::string>& urls,
+                                             const std::string& cachePath,
+                                             std::unordered_map<std::string, GameStats>& targetMap,
+                                             bool warn404) {
+                int lastStatus = 0;
+                for (const auto& u : urls) {
+                    if (g_appExiting.load()) return;
+                    util::logLine(std::string("GameStatsManager: downloading ") + label + " stats from " + u);
+                    auto res = client.httpGet(u);
+                    if (g_appExiting.load()) return;
+                    if (res.status_code == 200 && !res.body.empty()) {
+                        std::unordered_map<std::string, GameStats> newMap;
+                        if (parseStatsJson(res.body, newMap)) {
+                            writeTextFile(cachePath, res.body);
+                            size_t count = 0;
+                            {
+                                std::lock_guard<std::mutex> lock(mutex_);
+                                targetMap = std::move(newMap);
+                                count = targetMap.size();
+                            }
+                            anySuccess = true;
+                            util::logLine(std::string("GameStatsManager: successfully updated ") + label +
+                                          " stats (" + std::to_string(count) + " entries)");
+                            return;
+                        }
                     }
-                    anySuccess = true;
-                    util::logLine("GameStatsManager: successfully updated switch stats (" +
-                                  std::to_string(switchCount) + " entries)");
+                    lastStatus = res.status_code;
+                    util::logLine(std::string("GameStatsManager: ") + label + " stats fetch failed from " +
+                                  u + " with status " + std::to_string(res.status_code));
                 }
-            } else {
-                util::logLine("GameStatsManager: switch stats fetch failed with status " +
-                              std::to_string(switchRes.status_code));
-            }
+                if (warn404 && lastStatus == 404) {
+                    util::logLine(std::string("GameStatsManager: ") + label +
+                                  " stats file not found (404), keeping existing");
+                }
+            };
 
-            // 2. Download Console stats (gracefully handles 404)
-            util::logLine("GameStatsManager: downloading console stats from " + std::string(kConsoleStatsUrl));
-            auto consoleRes = client.httpGet(kConsoleStatsUrl);
-            if (consoleRes.status_code == 200 && !consoleRes.body.empty()) {
-                std::unordered_map<std::string, GameStats> newMap;
-                if (parseStatsJson(consoleRes.body, newMap)) {
-                    writeTextFile(getConsoleStatsCachePath(), consoleRes.body);
-                    size_t consoleCount = 0;
-                    {
-                        std::lock_guard<std::mutex> lock(mutex_);
-                        console_stats_ = std::move(newMap);
-                        consoleCount = console_stats_.size();
-                    }
-                    anySuccess = true;
-                    util::logLine("GameStatsManager: successfully updated console stats (" +
-                                  std::to_string(consoleCount) + " entries)");
-                }
-            } else if (consoleRes.status_code == 404) {
-                util::logLine("GameStatsManager: console stats file not found on GitHub (404), keeping existing");
-            } else {
-                util::logLine("GameStatsManager: console stats fetch failed with status " +
-                              std::to_string(consoleRes.status_code));
-            }
+            // 1. Download Switch stats (GitHub + GitLab/GitVerse mirrors)
+            fetchStatsWithMirrors("switch", catalog::getFallbackUrls(kSwitchStatsUrl),
+                                  getSwitchStatsCachePath(), switch_stats_, false);
 
-            // 3. Download PC stats (gracefully handles 404)
-            util::logLine("GameStatsManager: downloading PC stats from " + std::string(kPcStatsUrl));
-            auto pcRes = client.httpGet(kPcStatsUrl);
-            if (pcRes.status_code == 200 && !pcRes.body.empty()) {
-                std::unordered_map<std::string, GameStats> newMap;
-                if (parseStatsJson(pcRes.body, newMap)) {
-                    writeTextFile(getPcStatsCachePath(), pcRes.body);
-                    size_t pcCount = 0;
-                    {
-                        std::lock_guard<std::mutex> lock(mutex_);
-                        pc_stats_ = std::move(newMap);
-                        pcCount = pc_stats_.size();
-                    }
-                    anySuccess = true;
-                    util::logLine("GameStatsManager: successfully updated PC stats (" +
-                                  std::to_string(pcCount) + " entries)");
-                }
-            } else if (pcRes.status_code == 404) {
-                util::logLine("GameStatsManager: PC stats file not found on GitHub (404), keeping existing");
-            } else {
-                util::logLine("GameStatsManager: PC stats fetch failed with status " +
-                              std::to_string(pcRes.status_code));
-            }
+            // 2. Download Console stats (GitHub + retro/data/ mirrors)
+            fetchStatsWithMirrors("console", catalog::getRetroDataFallbackUrls(kConsoleStatsUrl),
+                                  getConsoleStatsCachePath(), console_stats_, true);
+
+            // 3. Download PC stats (GitHub-only; not hosted on i3sey/catalog-data)
+            fetchStatsWithMirrors("PC", {kPcStatsUrl},
+                                  getPcStatsCachePath(), pc_stats_, true);
 
             if (onDone) {
                 brls::sync([onDone, anySuccess]() {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "image_policy.hpp"
 #include <borealis.hpp>
 #include <string>
 #include <vector>
@@ -104,11 +105,14 @@ private:
     struct HostCooldownInfo {
         std::chrono::steady_clock::time_point until;
         int consecutiveFails = 0;
+        int rateLimitFails = 0;
+        bool rateLimited = false;
     };
 
     bool isHostInCooldown(const std::string& host, bool& isHardCooldown, std::chrono::steady_clock::time_point& until);
     bool isHostInCooldown(const std::string& host);
     void markHostFailed(const std::string& host);
+    void markHostRateLimited(const std::string& host, int retryAfterSec);
     void markHostSuccess(const std::string& host);
     static std::string extractHost(const std::string& url);
 
@@ -125,6 +129,7 @@ private:
 
     std::mutex failedHostsMutex_;
     std::unordered_map<std::string, HostCooldownInfo> failedHosts_;
+    NotFoundUrlCache notFoundCache_;
 };
 
 } // namespace net

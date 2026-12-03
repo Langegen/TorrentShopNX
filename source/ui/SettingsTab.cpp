@@ -16,6 +16,7 @@
 #include "../config/config.h"
 #include "../utils/log.h"
 #include "../utils/switch_utils.h"
+#include "../utils/completion_sound.h"
 #include "../utils/update_journal.h"
 #include "../net/http_client.h"
 #include <borealis/extern/nlohmann/json.hpp>
@@ -407,7 +408,8 @@ brls::View* SettingsTab::buildGeneralTab() {
         "app/settings/lang_ar"_i18n,
         "app/settings/lang_hu"_i18n,
         "繁體中文",
-        "Tiếng Việt"
+        "Tiếng Việt",
+        "Українська"
     };
     int initialLang = 0;
     std::string curLang = cfg.getLanguage();
@@ -424,6 +426,7 @@ brls::View* SettingsTab::buildGeneralTab() {
     else if (curLang == "hu") initialLang = 11;
     else if (curLang == "zh-Hant" || curLang == "zh-TW" || curLang == "zh-HK") initialLang = 12;
     else if (curLang == "vi") initialLang = 13;
+    else if (curLang == "ua" || curLang == "uk") initialLang = 14;
 
     auto* languageCell = new brls::SelectorCell();
     languageCell->init("app/settings/language"_i18n, languages, initialLang, [](int selected) {}, [&cfg](int selected) {
@@ -441,6 +444,7 @@ brls::View* SettingsTab::buildGeneralTab() {
         else if (selected == 11) newLang = "hu";
         else if (selected == 12) newLang = "zh-Hant";
         else if (selected == 13) newLang = "vi";
+        else if (selected == 14) newLang = "ua";
 
         if (newLang != cfg.getLanguage()) {
             const std::string prevCatalogUrl = cfg.getEffectiveCatalogSourceUrl();
@@ -1006,6 +1010,40 @@ brls::View* SettingsTab::buildDownloadsTab() {
     });
     box->addView(backlightTimeoutCell);
 
+    // Автопауза при низком заряде батареи
+    const std::vector<int> batteryThresholds = {0, 10, 15, 20};
+    std::vector<std::string> batteryOptions = {
+        "app/settings/battery_auto_pause_off"_i18n,
+        "10%",
+        "15%",
+        "20%"
+    };
+    int initialBatteryIdx = 0;
+    for (size_t k = 0; k < batteryThresholds.size(); ++k) {
+        if (batteryThresholds[k] == cfg.getBatteryAutoPausePercent()) {
+            initialBatteryIdx = static_cast<int>(k);
+        }
+    }
+    auto* batteryAutoPauseCell = new brls::SelectorCell();
+    batteryAutoPauseCell->init("app/settings/battery_auto_pause"_i18n, batteryOptions, initialBatteryIdx,
+                               [](int) {}, [&cfg, batteryThresholds](int selected) {
+        if (selected < 0 || static_cast<size_t>(selected) >= batteryThresholds.size()) return;
+        cfg.setBatteryAutoPausePercent(batteryThresholds[selected]);
+    });
+    box->addView(batteryAutoPauseCell);
+
+    // Звуковой сигнал при завершении загрузки
+    auto* downloadCompleteSoundCell = new brls::BooleanCell();
+    downloadCompleteSoundCell->init("app/settings/download_complete_sound"_i18n,
+                                    cfg.getDownloadCompleteSound(),
+                                    [&cfg](bool value) {
+        cfg.setDownloadCompleteSound(value);
+        if (value) {
+            util::playDownloadCompleteSound(true);
+        }
+    });
+    box->addView(downloadCompleteSoundCell);
+
     // Медленная раздача уходит в конец очереди, если ждут другие
     const std::vector<int> slowSkipHours = {0, 1, 2, 3, 6};
     std::vector<std::string> slowSkipOptions = {
@@ -1061,6 +1099,9 @@ brls::View* SettingsTab::buildDownloadsTab() {
     // so it is re-applied whenever the address or the login changes.
     auto applyServerAuth = [&cfg]() {
         net::setServerAuth(cfg.getTorrServerUrl(), cfg.getTorrServerLogin(), cfg.getTorrServerPassword());
+        brls::async([]() {
+            ui::DownloadManager::instance().getImpl().refreshRemoteServer();
+        });
     };
     remoteUrlCell->registerClickAction([remoteUrlCell, updateRemoteUrlDisplay, applyServerAuth, &cfg, &dm, alive = aliveToken_](brls::View* view) {
         ui::openTextInput(
@@ -1068,8 +1109,8 @@ brls::View* SettingsTab::buildDownloadsTab() {
                 if (!alive || !*alive) return;
                 if (!text.empty()) {
                     cfg.setTorrServerUrl(text);
-                    applyServerAuth();
                     dm.dataSourceManager().setRemoteUrl(text);
+                    applyServerAuth();
                     cfg.save();
                     brls::Application::notify("app/settings/remote_url_updated"_i18n);
                     updateRemoteUrlDisplay();
@@ -1148,6 +1189,9 @@ brls::View* SettingsTab::buildDownloadsTab() {
         } else {
             cfg.setDataMode("torrserver");
             dm.dataSourceManager().setMode(datasource::DataSourceMode::Remote);
+            brls::async([]() {
+                ui::DownloadManager::instance().getImpl().refreshRemoteServer();
+            });
         }
         remoteUrlCell->setVisibility(vis);
         loginCell->setVisibility(vis);

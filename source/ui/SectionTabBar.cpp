@@ -1,24 +1,56 @@
 #include "SectionTabBar.hpp"
+#include "HubComponents.hpp"
 #include "ThemeManager.hpp"
 #include "homebrew/HomebrewGlue.hpp"
 #include "style/UiTokens.hpp"
 
 namespace ui {
 
-SectionTabBar::SectionTabBar(SectionTab activeTab) {
+SectionTabBar::SectionTabBar(SectionTab activeTab,
+                             std::function<void(SectionTab)> onSwitch)
+    : activeTab_(activeTab), onSwitch_(std::move(onSwitch)) {
     this->setAxis(brls::Axis::ROW);
     this->setAlignItems(brls::AlignItems::CENTER);
     this->setHeight(38.0f);
     this->setFocusable(false);
 
-    buildTabs(activeTab);
+    rebuild();
 }
 
-void SectionTabBar::buildTabs(SectionTab activeTab) {
+void SectionTabBar::setActiveTab(SectionTab tab) {
+    if (activeTab_ == tab) return;
+    activeTab_ = tab;
+    rebuild();
+}
+
+void SectionTabBar::setHomebrewUpdatesCount(int count) {
+    if (homebrewUpdates_ == count) return;
+    homebrewUpdates_ = count;
+    rebuild();
+}
+
+void SectionTabBar::refreshTheme() {
+    rebuild();
+}
+
+void SectionTabBar::rebuild() {
+    this->clearViews();
+
     const auto accent = ThemeManager::instance().getAccentColor();
     const auto cardBg = ThemeManager::instance().getCardBgColor();
     const auto cardBorder = ThemeManager::instance().getCardBorderColor();
     const auto textSec = style::textSecondary();
+
+    auto triggerTab = [this](SectionTab target) {
+        if (target == activeTab_) return;
+        if (onSwitch_) {
+            onSwitch_(target);
+            return;
+        }
+        if (target == SectionTab::Homebrew) hb::showHomebrewSection();
+        else if (target == SectionTab::Retro) hb::showRetroSection();
+        else hb::showPcSection();
+    };
 
     // 1. [L] bumper glyph
     auto* hintL = new brls::Label();
@@ -26,14 +58,14 @@ void SectionTabBar::buildTabs(SectionTab activeTab) {
     hintL->setFontSize(18.0f);
     hintL->setMarginRight(8.0f);
     hintL->setFocusable(false);
-    hintL->setTextColor(activeTab != SectionTab::Homebrew ? style::textPrimary() : textSec);
-    if (activeTab == SectionTab::Retro) {
-        hintL->addGestureRecognizer(new brls::TapGestureRecognizer(hintL, [] {
-            hb::showHomebrewSection();
+    hintL->setTextColor(activeTab_ != SectionTab::Retro ? style::textPrimary() : textSec);
+    if (activeTab_ == SectionTab::PcGames) {
+        hintL->addGestureRecognizer(new brls::TapGestureRecognizer(hintL, [triggerTab] {
+            triggerTab(SectionTab::Retro);
         }));
-    } else if (activeTab == SectionTab::PcGames) {
-        hintL->addGestureRecognizer(new brls::TapGestureRecognizer(hintL, [] {
-            hb::showRetroSection();
+    } else if (activeTab_ == SectionTab::Homebrew) {
+        hintL->addGestureRecognizer(new brls::TapGestureRecognizer(hintL, [triggerTab] {
+            triggerTab(SectionTab::PcGames);
         }));
     }
     this->addView(hintL);
@@ -50,86 +82,65 @@ void SectionTabBar::buildTabs(SectionTab activeTab) {
     pillBox->setPadding(3.0f, 3.0f, 3.0f, 3.0f);
     pillBox->setFocusable(false);
 
-    // Tab 1: Homebrew
-    auto* tabHb = new brls::Box();
-    tabHb->setHeight(32.0f);
-    tabHb->setCornerRadius(16.0f);
-    tabHb->setPadding(0.0f, 18.0f, 0.0f, 18.0f);
-    tabHb->setAlignItems(brls::AlignItems::CENTER);
-    tabHb->setJustifyContent(brls::JustifyContent::CENTER);
-    tabHb->setFocusable(false);
+    auto addTabPill = [&](SectionTab tab, const std::string& labelText, int badgeCount) {
+        const bool active = (activeTab_ == tab);
+        auto* tabBox = new brls::Box();
+        tabBox->setAxis(brls::Axis::ROW);
+        tabBox->setHeight(32.0f);
+        tabBox->setCornerRadius(16.0f);
+        tabBox->setPadding(0.0f, 16.0f, 0.0f, 16.0f);
+        tabBox->setAlignItems(brls::AlignItems::CENTER);
+        tabBox->setJustifyContent(brls::JustifyContent::CENTER);
+        tabBox->setFocusable(false);
 
-    auto* lblHb = new brls::Label();
-    lblHb->setText(brls::getStr("app/homebrew/title"));
-    lblHb->setFontSize(17.0f);
-    lblHb->setSingleLine(true);
-    tabHb->addView(lblHb);
+        auto* lbl = new brls::Label();
+        lbl->setFontSize(16.0f);
+        lbl->setSingleLine(true);
+        lbl->setIsWrapping(false);
+        lbl->setMaxLines(1);
+        lbl->setAutoAnimate(false);
+        lbl->setText(labelText);
+        tabBox->addView(lbl);
 
-    if (activeTab == SectionTab::Homebrew) {
-        tabHb->setBackgroundColor(accent);
-        lblHb->setTextColor(hb::textOn(accent));
-    } else {
-        tabHb->setBackgroundColor(nvgRGBA(0, 0, 0, 0));
-        lblHb->setTextColor(textSec);
-        tabHb->addGestureRecognizer(new brls::TapGestureRecognizer(tabHb, [] {
-            hb::showHomebrewSection();
-        }));
-    }
-    pillBox->addView(tabHb);
+        if (badgeCount > 0) {
+            auto* dot = new brls::Box();
+            dot->setCornerRadius(8.0f);
+            dot->setPadding(1.0f, 6.0f, 1.0f, 6.0f);
+            dot->setMarginLeft(7.0f);
+            dot->setAlignItems(brls::AlignItems::CENTER);
+            dot->setJustifyContent(brls::JustifyContent::CENTER);
+            NVGcolor badgeBg = active ? hubWithAlpha(hubTextOn(accent), 46) : nvgRGB(214, 120, 0);
+            NVGcolor badgeFg = active ? hubTextOn(accent) : nvgRGB(255, 255, 255);
+            dot->setBackgroundColor(badgeBg);
 
-    // Tab 2: Retro
-    auto* tabRetro = new brls::Box();
-    tabRetro->setHeight(32.0f);
-    tabRetro->setCornerRadius(16.0f);
-    tabRetro->setPadding(0.0f, 18.0f, 0.0f, 18.0f);
-    tabRetro->setAlignItems(brls::AlignItems::CENTER);
-    tabRetro->setJustifyContent(brls::JustifyContent::CENTER);
-    tabRetro->setFocusable(false);
+            auto* bLbl = new brls::Label();
+            bLbl->setFontSize(12.0f);
+            bLbl->setSingleLine(true);
+            bLbl->setIsWrapping(false);
+            bLbl->setMaxLines(1);
+            bLbl->setAutoAnimate(false);
+            bLbl->setTextColor(badgeFg);
+            bLbl->setText("↑" + std::to_string(badgeCount));
+            dot->addView(bLbl);
+            tabBox->addView(dot);
+        }
 
-    auto* lblRetro = new brls::Label();
-    lblRetro->setText(brls::getStr("app/homebrew/tab_retro"));
-    lblRetro->setFontSize(17.0f);
-    lblRetro->setSingleLine(true);
-    tabRetro->addView(lblRetro);
+        if (active) {
+            tabBox->setBackgroundColor(accent);
+            lbl->setTextColor(hubTextOn(accent));
+        } else {
+            tabBox->setBackgroundColor(nvgRGBA(0, 0, 0, 0));
+            lbl->setTextColor(textSec);
+            tabBox->addGestureRecognizer(new brls::TapGestureRecognizer(tabBox, [triggerTab, tab] {
+                triggerTab(tab);
+            }));
+        }
+        pillBox->addView(tabBox);
+    };
 
-    if (activeTab == SectionTab::Retro) {
-        tabRetro->setBackgroundColor(accent);
-        lblRetro->setTextColor(hb::textOn(accent));
-    } else {
-        tabRetro->setBackgroundColor(nvgRGBA(0, 0, 0, 0));
-        lblRetro->setTextColor(textSec);
-        tabRetro->addGestureRecognizer(new brls::TapGestureRecognizer(tabRetro, [] {
-            hb::showRetroSection();
-        }));
-    }
-    pillBox->addView(tabRetro);
-
-    // Tab 3: PC Games
-    auto* tabPc = new brls::Box();
-    tabPc->setHeight(32.0f);
-    tabPc->setCornerRadius(16.0f);
-    tabPc->setPadding(0.0f, 18.0f, 0.0f, 18.0f);
-    tabPc->setAlignItems(brls::AlignItems::CENTER);
-    tabPc->setJustifyContent(brls::JustifyContent::CENTER);
-    tabPc->setFocusable(false);
-
-    auto* lblPc = new brls::Label();
-    lblPc->setText(brls::getStr("app/homebrew/tab_pc"));
-    lblPc->setFontSize(17.0f);
-    lblPc->setSingleLine(true);
-    tabPc->addView(lblPc);
-
-    if (activeTab == SectionTab::PcGames) {
-        tabPc->setBackgroundColor(accent);
-        lblPc->setTextColor(hb::textOn(accent));
-    } else {
-        tabPc->setBackgroundColor(nvgRGBA(0, 0, 0, 0));
-        lblPc->setTextColor(textSec);
-        tabPc->addGestureRecognizer(new brls::TapGestureRecognizer(tabPc, [] {
-            hb::showPcSection();
-        }));
-    }
-    pillBox->addView(tabPc);
+    addTabPill(SectionTab::Retro, brls::getStr("app/homebrew/tab_retro"), 0);
+    addTabPill(SectionTab::PcGames, brls::getStr("app/homebrew/tab_pc"), 0);
+    addTabPill(SectionTab::Homebrew, brls::getStr("app/homebrew/title"), homebrewUpdates_);
 
     this->addView(pillBox);
 
@@ -139,14 +150,14 @@ void SectionTabBar::buildTabs(SectionTab activeTab) {
     hintR->setFontSize(18.0f);
     hintR->setMarginLeft(8.0f);
     hintR->setFocusable(false);
-    hintR->setTextColor(activeTab != SectionTab::PcGames ? style::textPrimary() : textSec);
-    if (activeTab == SectionTab::Homebrew) {
-        hintR->addGestureRecognizer(new brls::TapGestureRecognizer(hintR, [] {
-            hb::showRetroSection();
+    hintR->setTextColor(activeTab_ != SectionTab::Homebrew ? style::textPrimary() : textSec);
+    if (activeTab_ == SectionTab::Retro) {
+        hintR->addGestureRecognizer(new brls::TapGestureRecognizer(hintR, [triggerTab] {
+            triggerTab(SectionTab::PcGames);
         }));
-    } else if (activeTab == SectionTab::Retro) {
-        hintR->addGestureRecognizer(new brls::TapGestureRecognizer(hintR, [] {
-            hb::showPcSection();
+    } else if (activeTab_ == SectionTab::PcGames) {
+        hintR->addGestureRecognizer(new brls::TapGestureRecognizer(hintR, [triggerTab] {
+            triggerTab(SectionTab::Homebrew);
         }));
     }
     this->addView(hintR);

@@ -86,7 +86,7 @@ static int request_reply(int sock, const uint8_t *req, size_t reqlen,
             if (cancel && *cancel) return -3;
             ssize_t n = recv(sock, resp, respcap, 0);
             if (n < 0) {
-                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) continue;
+                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR || errno == ETIMEDOUT) continue;
                 break;
             }
             if (n < 16) continue;  // too short; keep waiting in this attempt

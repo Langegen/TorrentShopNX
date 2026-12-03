@@ -33,6 +33,8 @@
         <brls:ProgressSpinner id="progressSpinner" width="48px" height="48px" size="large" />
     </brls:Box>
 
+    <brls:Box id="emptyHolder" width="auto" height="auto" grow="1.0" axis="column" visibility="gone" />
+
     <!-- Games recycler -->
     <brls:RecyclerFrame
         id="recycler"

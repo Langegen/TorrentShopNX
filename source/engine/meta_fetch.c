@@ -149,6 +149,8 @@ typedef struct {
     uint8_t             *piece_state;
     uint64_t            *piece_req_ms;
     uint64_t             last_progress_ms;
+    uint64_t             start_ms;
+    uint64_t             last_peer_added_ms;
 
     /* Discovery tracking */
     torrent_meta        *announce_stub;
@@ -313,6 +315,9 @@ static void pool_add_locked(meta_ctx *ctx, const peer_addr *peers, int n,
             e->addr = peers[i];
             e->prio = prio;
             e->flags = f;
+            if (ctx->start_ms > 0) {
+                ctx->last_peer_added_ms = mf_now_ms();
+            }
         }
     }
     torrent_meta_peers_total = ctx->pool_count;
@@ -1233,6 +1238,9 @@ int meta_fetch_run(const meta_fetch_opts *opts,
 
     reg_add(ctx);
 
+    uint64_t start_ms = mf_now_ms();
+    ctx->start_ms = start_ms;
+
     if (opts->use_dht) {
         dht_bg_hungry_push();
         dht_background_add(ctx->info_hash, dht_peer_handler, ctx);
@@ -1267,10 +1275,11 @@ int meta_fetch_run(const meta_fetch_opts *opts,
         }
     }
 
-    uint64_t start_ms = mf_now_ms();
     int budget = opts->budget_ms > 0 ? opts->budget_ms : META_DEFAULT_BUDGET_MS;
     uint64_t base_deadline = start_ms + (uint64_t)budget;
-    uint64_t max_deadline  = start_ms + (uint64_t)budget + META_EXTRA_PROGRESS_MS;
+    uint64_t extra_cap = (uint64_t)META_EXTRA_PROGRESS_MS;
+    if ((uint64_t)budget < extra_cap) extra_cap = (uint64_t)budget;
+    uint64_t max_deadline  = base_deadline + extra_cap;
 
     while (!ctx->done && !mf_cancelled(ctx)) {
         uint64_t now_ms = mf_now_ms();
@@ -1280,6 +1289,39 @@ int meta_fetch_run(const meta_fetch_opts *opts,
             uint64_t ext = ctx->last_progress_ms + 8000;
             if (ext > eff_deadline) eff_deadline = ext;
             if (eff_deadline > max_deadline) eff_deadline = max_deadline;
+        } else if (now_ms >= base_deadline && now_ms < max_deadline &&
+                   (opts->use_dht || ctx->announce_stub)) {
+            uint64_t fresh_window = (budget >= 20000) ? 10000ULL : (uint64_t)(budget / 2);
+            uint64_t ext_span     = (budget >= 20000) ? 12000ULL : (uint64_t)(budget / 2);
+            bool any_sess = false;
+            for (int i = 0; i < ctx->max_sess; i++) {
+                if (ctx->S[i].active) { any_sess = true; break; }
+            }
+            mutexLock(&ctx->mu);
+            uint64_t last_added = ctx->last_peer_added_ms;
+            bool any_pool = any_sess;
+            if (!any_pool && last_added > ctx->start_ms &&
+                now_ms >= last_added && (now_ms - last_added) < fresh_window) {
+                for (int i = 0; i < ctx->pool_count; i++) {
+                    const meta_pool_entry *e = &ctx->pool[i];
+                    if (e->bad) continue;
+                    if ((!e->tried_plain && !e->tried_mse && !e->tried_utp && !e->tried_utp_mse) ||
+                        (e->need_mse && !e->tried_mse) ||
+                        (e->need_plain && !e->tried_plain) ||
+                        (e->need_utp && !e->tried_utp) ||
+                        (e->need_utp_mse && !e->tried_utp_mse)) {
+                        any_pool = true;
+                        break;
+                    }
+                }
+            }
+            mutexUnlock(&ctx->mu);
+            if (any_pool && last_added > ctx->start_ms &&
+                now_ms >= last_added && (now_ms - last_added) < fresh_window) {
+                uint64_t ext = last_added + ext_span;
+                if (ext > eff_deadline) eff_deadline = ext;
+                if (eff_deadline > max_deadline) eff_deadline = max_deadline;
+            }
         }
         if (now_ms >= eff_deadline) break;
 
@@ -1488,6 +1530,7 @@ int meta_fetch_run(const meta_fetch_opts *opts,
     /* Tear down cleanly before releasing ctx */
     ctx->stop_disc = true;
     reg_remove(ctx);
+
     if (opts->use_dht) {
         dht_background_remove_ctx(ctx->info_hash, dht_peer_handler, ctx);
         dht_bg_hungry_pop();

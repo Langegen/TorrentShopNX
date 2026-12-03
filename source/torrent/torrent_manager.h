@@ -1,9 +1,12 @@
 #pragma once
 
-#include <string>
-#include <vector>
-#include <unordered_map>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace torrent {
 
@@ -46,13 +49,31 @@ public:
     bool preloadTorrentFile(int id, int file_index, const std::string& stream_name = "");
     size_t pumpStreamRead(int id, int file_index, uint64_t offset, size_t max_bytes, const std::string& stream_name = "");
     void setServerUrl(const std::string& url);
-    bool isServerReachable() const { return server_reachable_; }
+    void refreshReachability();
+    bool isServerReachable() const { return server_reachable_.load(); }
 
     /// Получить хеш торрента по локальному ID (для DataSource стриминга)
     bool getTorrentHash(int id, std::string& out_hash);
 
+    /// Удалить торрент с удалённого сервера по хешу
+    bool removeTorrentByHash(const std::string& hash);
+
     /// Получить URL сервера TorrServer (для DataSourceManager)
-    std::string getServerUrl() const { return torrserver_url_; }
+    std::string getServerUrl() const;
+
+    /// Разобрать JSON ответа TorrServer (/torrents action=get, /torrent/get и др.) в список файлов.
+    static bool parseTorrentFilesJson(const std::string& body, std::vector<TorrentFileInfo>& out_files);
+
+    /// Потокобезопасное получение списка файлов с удалённого TorrServer (с ожиданием метаданных и поддержкой отмены/паузы).
+    static bool fetchFilesFromServer(const std::string& base_url,
+                                     const std::string& magnet_or_hash,
+                                     const std::string& known_hash,
+                                     std::vector<TorrentFileInfo>& out_files,
+                                     const std::atomic<bool>* cancel,
+                                     const std::atomic<bool>* pause,
+                                     int max_wait_sec,
+                                     std::string* out_error = nullptr,
+                                     bool add_if_missing = true);
 
 private:
     struct TorrentRef {
@@ -63,16 +84,12 @@ private:
     void ensureDirs() const;
     void loadConfig();
     bool pingServer();
+    bool pingServerUrl(const std::string& base_url) const;
+    bool ensureReachableForRequest(const std::string& base_url, std::chrono::seconds min_retry_interval);
     int allocateLocalId();
     bool resolveRemoteId(int local_id, std::string& out_remote_id);
 
-    std::string extractJsonValue(const std::string& obj, const std::string& key) const;
-    double extractJsonNumber(const std::string& obj, const std::string& key) const;
-    bool extractJsonBool(const std::string& obj, const std::string& key, bool default_value) const;
-
-    std::vector<std::string> splitTopLevelObjects(const std::string& json) const;
     std::string buildUrl(const std::string& path) const;
-    std::string urlEncode(const std::string& value) const;
 
     bool addMagnetViaApi(const std::string& magnet, std::string& out_remote_id);
     bool removeViaApi(const std::string& remote_id);
@@ -83,8 +100,10 @@ private:
     std::string config_dir_;
     std::string download_dir_;
     std::string config_file_;
+    mutable std::mutex mutex_;
     std::string torrserver_url_;
-    bool server_reachable_ = false;
+    std::atomic<bool> server_reachable_{false};
+    std::chrono::steady_clock::time_point last_ping_at_{};
     int next_local_id_ = 1;
     std::unordered_map<int, TorrentRef> refs_;
 };

@@ -64,6 +64,9 @@ public:
 
     EmulatorInstallStatus getInstallStatus(const std::string& emu_id) const;
     bool isInstalled(const std::string& emu_id) const;
+    std::string findInstalledPath(const std::string& emu_id) const;
+    std::string getTargetInstallPath(const std::string& emu_id) const;
+    static std::string readNroDisplayVersion(const std::string& resolved_path);
     std::string getInstalledVersion(const std::string& emu_id) const;
 
     void recordInstalledVersion(const std::string& emu_id, const std::string& version);
