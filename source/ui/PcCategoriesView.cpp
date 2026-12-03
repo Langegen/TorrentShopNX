@@ -18,6 +18,8 @@
 #include "../utils/string_utils.h"
 
 #include <algorithm>
+#include <cctype>
+#include <unordered_map>
 #include <unordered_set>
 
 using namespace brls::literals;
@@ -54,8 +56,12 @@ std::string pcBannerArtPathFor(const PcEntryMeta& meta) {
     return "";
 }
 
+bool isRetroSubforum(const catalog::PcSubforum& sf) {
+    return sf.is_retro || sf.parent == "Старые игры";
+}
+
 NVGcolor getSubforumColor(const catalog::PcSubforum& sf) {
-    if (sf.is_retro) return nvgRGB(212, 110, 48);
+    if (isRetroSubforum(sf)) return nvgRGB(212, 110, 48);
     if (sf.slug == "racing") return nvgRGB(230, 74, 25);
     if (sf.slug == "arcade") return nvgRGB(156, 39, 176);
     if (sf.slug == "puzzle") return nvgRGB(0, 150, 136);
@@ -81,6 +87,101 @@ std::string cleanRetroPcName(const std::string& raw) {
         if (pos != std::string::npos) s = s.substr(0, pos);
     }
     return s;
+}
+
+std::string humanizeSubforumSlug(std::string slug) {
+    if (slug.rfind("retro-", 0) == 0) {
+        slug = slug.substr(6);
+    }
+    bool newWord = true;
+    for (char& ch : slug) {
+        if (ch == '-' || ch == '_') {
+            ch = ' ';
+            newWord = true;
+        } else {
+            unsigned char uch = static_cast<unsigned char>(ch);
+            if (newWord) {
+                ch = static_cast<char>(std::toupper(uch));
+                newWord = false;
+            }
+        }
+    }
+    return slug;
+}
+
+std::string getSubforumName(const catalog::PcSubforum& sf) {
+    static const std::unordered_map<std::string, std::string> categoryKeys = {
+        {"962", "app/genres/racing"},
+        {"2118", "app/pc/category_collections"},
+        {"127", "app/genres/arcade"},
+        {"959", "app/pc/category_early_access"},
+        {"2204", "app/genres/puzzle"},
+        {"635", "app/pc/new_games"},
+        {"2115", "app/pc/category_online"},
+        {"53", "app/pc/category_quests"},
+        {"52", "app/genres/rpg"},
+        {"54", "app/genres/simulation"},
+        {"2187", "app/genres/sports"},
+        {"50", "app/genres/horror"},
+        {"1008", "app/genres/hidden_objects"},
+        {"2226", "app/pc/category_strategy_tbs"},
+        {"51", "app/pc/category_strategy_rts"},
+        {"647", "app/pc/category_action_fps"},
+        {"646", "app/pc/category_action_tps"},
+        {"2227", "app/genres/racing"},
+        {"2385", "app/genres/puzzle"},
+        {"1007", "app/genres/arcade"},
+        {"2225", "app/pc/category_quests"},
+        {"2410", "app/genres/rpg"},
+        {"2206", "app/genres/simulation"},
+        {"2205", "app/pc/category_strategies"},
+        {"1310", "app/genres/action"},
+        {"649", "app/pc/category_erotic"}
+    };
+
+    auto it = categoryKeys.find(sf.id);
+    if (it != categoryKeys.end()) {
+        std::string name = brls::getStr(it->second);
+        if (name != it->second && !name.empty()) {
+            return name;
+        }
+    }
+
+    if (brls::Application::getLocale().rfind("ru", 0) == 0 && !sf.name.empty()) {
+        return isRetroSubforum(sf) ? cleanRetroPcName(sf.name) : sf.name;
+    }
+    if (!sf.slug.empty()) {
+        return humanizeSubforumSlug(sf.slug);
+    }
+    return sf.id;
+}
+
+std::string getSubforumParent(const catalog::PcSubforum& sf) {
+    if (sf.parent.empty() || isRetroSubforum(sf)) return "";
+
+    static const std::unordered_map<std::string, std::string> parentKeys = {
+        {"2226", "app/pc/category_strategies"},
+        {"51", "app/pc/category_strategies"},
+        {"647", "app/genres/action"},
+        {"646", "app/genres/action"},
+        {"1008", "app/pc/category_quests"}
+    };
+    auto it = parentKeys.find(sf.id);
+    if (it != parentKeys.end()) {
+        std::string parent = brls::getStr(it->second);
+        if (parent != it->second && !parent.empty()) {
+            return parent;
+        }
+    }
+
+    if (sf.parent == "Стратегии") return "app/pc/category_strategies"_i18n;
+    if (sf.parent == "Экшены") return "app/genres/action"_i18n;
+    if (sf.parent == "Приключения и квесты") return "app/pc/category_quests"_i18n;
+
+    if (brls::Application::getLocale().rfind("ru", 0) == 0) {
+        return sf.parent;
+    }
+    return "";
 }
 
 std::string pcPreviewKey(const std::string& rawTitle) {
@@ -389,7 +490,7 @@ void PcPane::buildEntries() {
         int cnt = loaded ? static_cast<int>(mgr.getGamesCountForSubforum(sf.id)) : sf.games_count;
         if (cnt <= 0) continue;
         if (sf.id == "635") continue;
-        if (sf.is_retro || sf.parent == "Старые игры") {
+        if (isRetroSubforum(sf)) {
             retro.push_back(sf);
         } else {
             modern.push_back(sf);
@@ -415,17 +516,22 @@ void PcPane::buildEntries() {
     std::sort(modern.begin(), modern.end(), [&](const auto& a, const auto& b) {
         int oa = slugOrder(a.slug), ob = slugOrder(b.slug);
         if (oa != ob) return oa < ob;
-        return a.name < b.name;
+        return getSubforumName(a) < getSubforumName(b);
     });
 
     for (const auto& sf : modern) {
         int cnt = loaded ? static_cast<int>(mgr.getGamesCountForSubforum(sf.id)) : sf.games_count;
+        std::string title = getSubforumName(sf);
+        std::string parentLabel = getSubforumParent(sf);
+        std::string desc = !parentLabel.empty()
+            ? (parentLabel + " · " + "app/pc/download_hint"_i18n)
+            : "app/pc/download_hint"_i18n;
         entries_.push_back({
             sf.id,
             sf.slug,
-            sf.name,
-            sf.name,
-            !sf.parent.empty() ? (sf.parent + " · " + "app/pc/download_hint"_i18n) : "app/pc/download_hint"_i18n,
+            title,
+            title,
+            desc,
             getSubforumColor(sf),
             cnt,
             false,
@@ -435,7 +541,7 @@ void PcPane::buildEntries() {
 
     for (const auto& sf : retro) {
         int cnt = loaded ? static_cast<int>(mgr.getGamesCountForSubforum(sf.id)) : sf.games_count;
-        std::string cleanName = cleanRetroPcName(sf.name);
+        std::string cleanName = getSubforumName(sf);
         entries_.push_back({
             sf.id,
             sf.slug,

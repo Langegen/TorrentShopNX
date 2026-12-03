@@ -1668,7 +1668,17 @@
         "download_catalog_btn": "Завантажити каталог ПК",
         "retro_prefix": "Ретро ПК · {0}",
         "retro_hero_desc": "Класичні ПК-ігри минулих років · Зберігаються у sdmc:/pc_games/",
-        "badge_retro_pc": "Ретро ПК"
+        "badge_retro_pc": "Ретро ПК",
+        "category_collections": "Антології та збірки ігор",
+        "category_early_access": "Демо та ранній доступ",
+        "category_online": "Онлайн-ігри",
+        "category_quests": "Пригоди та квести",
+        "category_strategies": "Стратегії",
+        "category_strategy_tbs": "Покрокові стратегії",
+        "category_strategy_rts": "Стратегії в реальному часі",
+        "category_action_fps": "Екшени від першої особи",
+        "category_action_tps": "Екшени від третьої особи",
+        "category_erotic": "Еротичні ігри"
     },
     "keyboard": {
         "space": "Пробіл",

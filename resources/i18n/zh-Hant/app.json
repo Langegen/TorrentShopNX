@@ -1647,7 +1647,17 @@
         "download_catalog_btn": "下載 PC 目錄",
         "retro_prefix": "復古 PC · {0}",
         "retro_hero_desc": "經典懷舊 PC 遊戲 · 儲存至 sdmc:/pc_games/",
-        "badge_retro_pc": "復古 PC"
+        "badge_retro_pc": "復古 PC",
+        "category_collections": "遊戲選集與合輯",
+        "category_early_access": "試玩版與搶先體驗",
+        "category_online": "線上遊戲",
+        "category_quests": "冒險與解謎",
+        "category_strategies": "策略",
+        "category_strategy_tbs": "回合制策略",
+        "category_strategy_rts": "即時戰略",
+        "category_action_fps": "第一人稱動作遊戲",
+        "category_action_tps": "第三人稱動作遊戲",
+        "category_erotic": "成人遊戲"
     },
     "keyboard": {
         "space": "空白鍵",

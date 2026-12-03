@@ -1647,7 +1647,17 @@
         "download_catalog_btn": "Tải danh mục PC",
         "retro_prefix": "PC Cổ điển · {0}",
         "retro_hero_desc": "Game PC kinh điển · Lưu tại sdmc:/pc_games/",
-        "badge_retro_pc": "PC Cổ điển"
+        "badge_retro_pc": "PC Cổ điển",
+        "category_collections": "Tuyển tập và bộ sưu tập trò chơi",
+        "category_early_access": "Bản demo và truy cập sớm",
+        "category_online": "Game trực tuyến",
+        "category_quests": "Phiêu lưu & giải đố",
+        "category_strategies": "Chiến lược",
+        "category_strategy_tbs": "Chiến thuật theo lượt",
+        "category_strategy_rts": "Chiến thuật thời gian thực",
+        "category_action_fps": "Hành động góc nhìn thứ nhất",
+        "category_action_tps": "Hành động góc nhìn thứ ba",
+        "category_erotic": "Game người lớn"
     },
     "keyboard": {
         "space": "Dấu cách",

@@ -1647,7 +1647,17 @@
         "download_catalog_btn": "PC-katalógus letöltése",
         "retro_prefix": "Retró PC · {0}",
         "retro_hero_desc": "Klasszikus PC-játékok · Mentés: sdmc:/pc_games/",
-        "badge_retro_pc": "Retró PC"
+        "badge_retro_pc": "Retró PC",
+        "category_collections": "Játékantológiák és gyűjtemények",
+        "category_early_access": "Demók és korai hozzáférés",
+        "category_online": "Online játékok",
+        "category_quests": "Kalandjátékok",
+        "category_strategies": "Stratégia",
+        "category_strategy_tbs": "Körökre osztott stratégia",
+        "category_strategy_rts": "Valós idejű stratégia",
+        "category_action_fps": "Belső nézetű akciójátékok",
+        "category_action_tps": "Külső nézetű akciójátékok",
+        "category_erotic": "Erotikus játékok"
     },
     "keyboard": {
         "space": "Szóköz",

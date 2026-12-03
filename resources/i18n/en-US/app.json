@@ -1668,7 +1668,17 @@
         "download_catalog_btn": "Download PC Catalog",
         "retro_prefix": "Retro PC · {0}",
         "retro_hero_desc": "Classic PC games of past eras · Saved to sdmc:/pc_games/",
-        "badge_retro_pc": "Retro PC"
+        "badge_retro_pc": "Retro PC",
+        "category_collections": "Game Anthologies & Collections",
+        "category_early_access": "Demos & Early Access",
+        "category_online": "Online Games",
+        "category_quests": "Adventure & Quests",
+        "category_strategies": "Strategy",
+        "category_strategy_tbs": "Turn-Based Strategy",
+        "category_strategy_rts": "Real-Time Strategy",
+        "category_action_fps": "First-Person Action",
+        "category_action_tps": "Third-Person Action",
+        "category_erotic": "Erotic Games"
     },
     "keyboard": {
         "space": "Space",

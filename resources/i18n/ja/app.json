@@ -1647,7 +1647,17 @@
         "download_catalog_btn": "PC カタログを取得",
         "retro_prefix": "レトロ PC · {0}",
         "retro_hero_desc": "名作クラシック PC ゲーム · sdmc:/pc_games/ に保存",
-        "badge_retro_pc": "レトロ PC"
+        "badge_retro_pc": "レトロ PC",
+        "category_collections": "ゲームアンソロジー・コレクション",
+        "category_early_access": "デモ版・早期アクセス",
+        "category_online": "オンラインゲーム",
+        "category_quests": "アドベンチャー＆クエスト",
+        "category_strategies": "ストラテジー",
+        "category_strategy_tbs": "ターン制ストラテジー",
+        "category_strategy_rts": "リアルタイムストラテジー",
+        "category_action_fps": "一人称アクション",
+        "category_action_tps": "三人称アクション",
+        "category_erotic": "成人向けゲーム"
     },
     "keyboard": {
         "space": "スペース",

@@ -1647,7 +1647,17 @@
         "download_catalog_btn": "Baixar catálogo de PC",
         "retro_prefix": "PC Retrô · {0}",
         "retro_hero_desc": "Jogos clássicos de PC · Salvos em sdmc:/pc_games/",
-        "badge_retro_pc": "PC Retrô"
+        "badge_retro_pc": "PC Retrô",
+        "category_collections": "Antologias e coletâneas de jogos",
+        "category_early_access": "Demos e acesso antecipado",
+        "category_online": "Jogos online",
+        "category_quests": "Aventura e quests",
+        "category_strategies": "Estratégia",
+        "category_strategy_tbs": "Estratégia por turnos",
+        "category_strategy_rts": "Estratégia em tempo real",
+        "category_action_fps": "Ação em primeira pessoa",
+        "category_action_tps": "Ação em terceira pessoa",
+        "category_erotic": "Jogos eróticos"
     },
     "keyboard": {
         "space": "Espaço",

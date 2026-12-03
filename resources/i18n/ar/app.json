@@ -1647,7 +1647,17 @@
         "download_catalog_btn": "تنزيل كتالوج PC",
         "retro_prefix": "ألعاب PC كلاسيكية · {0}",
         "retro_hero_desc": "ألعاب PC الكلاسيكية · تُحفظ في sdmc:/pc_games/",
-        "badge_retro_pc": "PC كلاسيك"
+        "badge_retro_pc": "PC كلاسيك",
+        "category_collections": "مختارات ومجموعات الألعاب",
+        "category_early_access": "نسخ تجريبية ووصول مبكر",
+        "category_online": "ألعاب عبر الإنترنت",
+        "category_quests": "مغامرات وألغاز",
+        "category_strategies": "استراتيجية",
+        "category_strategy_tbs": "استراتيجية تناوب الأدوار",
+        "category_strategy_rts": "استراتيجية الوقت الحقيقي",
+        "category_action_fps": "ألعاب حركة بمنظور الشخص الأول",
+        "category_action_tps": "ألعاب حركة بمنظور الشخص الثالث",
+        "category_erotic": "ألعاب إيروتيكية"
     },
     "keyboard": {
         "space": "مسافة",
