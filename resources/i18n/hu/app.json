@@ -136,7 +136,22 @@
         "title": "Kedvencek",
         "added": "Hozzáadva a kedvencekhez",
         "removed": "Eltávolítva a kedvencekből",
-        "remove_action": "Eltávolítás a kedvencekből"
+        "remove_action": "Eltávolítás a kedvencekből",
+        "tag_play_first": "Elsőként játszani",
+        "tag_backlog": "Későbbre",
+        "tag_coop": "Kooperatív",
+        "tag_completed": "Végigjátszva",
+        "action_tags": "Címkék",
+        "action_filter_tag": "Szűrés címke szerint",
+        "filter_tag_title": "Szűrés címke szerint",
+        "all_tags": "Összes címke",
+        "tags_dialog_title": "Címkék",
+        "hint_toggle_tag": "Kapcsolás",
+        "create_tag": "Új címke",
+        "create_tag_hint": "Add meg a címke nevét",
+        "tag_create_failed": "Nem sikerült létrehozni a címkét",
+        "manage_delete_tag": "Egyéni címke törlése...",
+        "tag_deleted": "„{0}” címke törölve"
     },
     "downloads": {
         "title": "Letöltések",
@@ -237,7 +252,10 @@
         "err_meta_failed": "Egyetlen partner sem küldte el a torrent metaadatait. Próbáld újra később, vagy válassz másik kiadást.",
         "err_add_torrent": "Nem sikerült elindítani a torrentet: a partnerek nem válaszoltak vagy a motor foglalt. Próbáld újra később.",
         "err_engine_busy": "Túl sok aktív torrentfeladat fut a motorban. Várd meg az aktuális letöltés végét, és próbáld újra.",
-        "err_bad_file": "A fájl sérült vagy nem támogatott. Próbálj másik kiadást."
+        "err_bad_file": "A fájl sérült vagy nem támogatott. Próbálj másik kiadást.",
+        "battery_auto_paused": "Letöltés szüneteltetve: alacsony akkumulátorszint ({0}%)",
+        "battery_auto_resumed": "Töltő csatlakoztatva — letöltés folytatva",
+        "state_paused_battery": "Szüneteltetve (alacsony akku)"
     },
     "detail": {
         "modcd_has_mods_btn": "Módosítások a ModCD-ben",
@@ -843,7 +861,10 @@
         "retro_folder_auto": "Automatikus (Tico, Vita3K, Cemu)",
         "retro_folder_hint": "Automatikus: a játékok a Tico mappáiba (sdmc:/tico/roms/<console>) kerülnek, a PS Vita-játékok a Vita3K-ba, a Wii U-játékok a Cemu-ba. Egyéni mappa: <folder>/<console>/ — a Ticóban add hozzá a Beállítások › Általános › Játékmappák alatt.",
         "use_builtin_keyboard": "Beépített billentyűzet",
-        "use_builtin_keyboard_hint": "A beépített képernyő-billentyűzet használata a Nintendo Switch rendszerbillentyűzete helyett (segít azokon a firmware-eken, ahol a rendszerbillentyűzet újraindítja a konzolt)."
+        "use_builtin_keyboard_hint": "A beépített képernyő-billentyűzet használata a Nintendo Switch rendszerbillentyűzete helyett (segít azokon a firmware-eken, ahol a rendszerbillentyűzet újraindítja a konzolt).",
+        "battery_auto_pause": "Automatikus szünet alacsony akkunál",
+        "battery_auto_pause_off": "Ki",
+        "download_complete_sound": "Hangjelzés letöltés végén"
     },
     "applet": {
         "title": "Az Applet mód nem támogatott",

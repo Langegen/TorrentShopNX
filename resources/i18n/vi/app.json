@@ -136,7 +136,22 @@
         "title": "Yêu thích",
         "added": "Đã thêm vào yêu thích",
         "removed": "Đã xóa khỏi yêu thích",
-        "remove_action": "Xóa khỏi yêu thích"
+        "remove_action": "Xóa khỏi yêu thích",
+        "tag_play_first": "Chơi trước",
+        "tag_backlog": "Chơi sau",
+        "tag_coop": "Co-op",
+        "tag_completed": "Đã hoàn thành",
+        "action_tags": "Thẻ",
+        "action_filter_tag": "Lọc theo thẻ",
+        "filter_tag_title": "Lọc theo thẻ",
+        "all_tags": "Tất cả thẻ",
+        "tags_dialog_title": "Thẻ",
+        "hint_toggle_tag": "Bật / tắt",
+        "create_tag": "Thẻ mới",
+        "create_tag_hint": "Nhập tên thẻ",
+        "tag_create_failed": "Không thể tạo thẻ",
+        "manage_delete_tag": "Xóa thẻ tùy chỉnh...",
+        "tag_deleted": "Đã xóa thẻ \"{0}\""
     },
     "downloads": {
         "title": "Tải xuống",
@@ -237,7 +252,10 @@
         "err_meta_failed": "Không có peer nào cung cấp metadata torrent. Hãy thử lại sau hoặc chọn bản phát hành khác.",
         "err_add_torrent": "Không thể bắt đầu torrent: peer không phản hồi hoặc engine đang bận. Hãy thử lại sau.",
         "err_engine_busy": "Quá nhiều tác vụ torrent đang chạy. Hãy đợi lượt tải hiện tại hoàn tất rồi thử lại.",
-        "err_bad_file": "Tệp bị hỏng hoặc không được hỗ trợ. Hãy thử bản phát hành khác."
+        "err_bad_file": "Tệp bị hỏng hoặc không được hỗ trợ. Hãy thử bản phát hành khác.",
+        "battery_auto_paused": "Đã tạm dừng tải: pin yếu ({0}%)",
+        "battery_auto_resumed": "Đã cắm sạc — tiếp tục tải",
+        "state_paused_battery": "Tạm dừng (pin yếu)"
     },
     "detail": {
         "modcd_has_mods_btn": "Mod trong ModCD",
@@ -843,7 +861,10 @@
         "retro_folder_auto": "Tự động (Tico, Vita3K, Cemu)",
         "retro_folder_hint": "Tự động: game lưu vào thư mục Tico (sdmc:/tico/roms/<hệ máy>), PS Vita vào Vita3K, Wii U vào Cemu. Thư mục tùy chỉnh: <thư mục>/<hệ máy>/ — thêm trong Tico tại Settings › General › Game folders.",
         "use_builtin_keyboard": "Bàn phím tích hợp",
-        "use_builtin_keyboard_hint": "Sử dụng bàn phím ảo tích hợp thay cho bàn phím hệ thống Nintendo Switch (hữu ích trên các firmware mà bàn phím hệ thống làm khởi động lại máy)."
+        "use_builtin_keyboard_hint": "Sử dụng bàn phím ảo tích hợp thay cho bàn phím hệ thống Nintendo Switch (hữu ích trên các firmware mà bàn phím hệ thống làm khởi động lại máy).",
+        "battery_auto_pause": "Tự tạm dừng khi pin yếu",
+        "battery_auto_pause_off": "Tắt",
+        "download_complete_sound": "Âm báo khi tải xong"
     },
     "applet": {
         "title": "Không hỗ trợ chế độ Applet",

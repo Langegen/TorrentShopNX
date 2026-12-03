@@ -136,7 +136,22 @@
         "title": "Favoritos",
         "added": "Añadido a favoritos",
         "removed": "Eliminado de favoritos",
-        "remove_action": "Quitar de favoritos"
+        "remove_action": "Quitar de favoritos",
+        "tag_play_first": "Jugar primero",
+        "tag_backlog": "Pendientes",
+        "tag_coop": "Cooperativo",
+        "tag_completed": "Completado",
+        "action_tags": "Etiquetas",
+        "action_filter_tag": "Filtrar por etiqueta",
+        "filter_tag_title": "Filtrar por etiqueta",
+        "all_tags": "Todas las etiquetas",
+        "tags_dialog_title": "Etiquetas",
+        "hint_toggle_tag": "Activar / desactivar",
+        "create_tag": "Nueva etiqueta",
+        "create_tag_hint": "Introduce el nombre de la etiqueta",
+        "tag_create_failed": "No se pudo crear la etiqueta",
+        "manage_delete_tag": "Eliminar etiqueta personalizada...",
+        "tag_deleted": "Etiqueta «{0}» eliminada"
     },
     "downloads": {
         "title": "Descargas",
@@ -237,7 +252,10 @@
         "err_meta_failed": "Ningún par proporcionó los metadatos del torrent. Inténtalo más tarde o elige otra versión.",
         "err_add_torrent": "No se pudo iniciar el torrent: los pares no responden o el motor está ocupado. Inténtalo más tarde.",
         "err_engine_busy": "Demasiadas tareas de torrent activas. Espera a que termine la descarga actual e inténtalo de nuevo.",
-        "err_bad_file": "El archivo está dañado o no es compatible. Prueba otra versión."
+        "err_bad_file": "El archivo está dañado o no es compatible. Prueba otra versión.",
+        "battery_auto_paused": "Descarga pausada: batería baja ({0}%)",
+        "battery_auto_resumed": "Cargador conectado — descarga reanudada",
+        "state_paused_battery": "En pausa (batería baja)"
     },
     "detail": {
         "unknown_publisher": "Editor desconocido",
@@ -818,7 +836,10 @@
         "retro_folder_auto": "Automático (Tico, Vita3K, Cemu)",
         "retro_folder_hint": "Automático: los juegos van a las carpetas de Tico (sdmc:/tico/roms/<consola>), PS Vita a Vita3K, Wii U a Cemu. Carpeta propia: <carpeta>/<consola>/ — añádela en Tico en Ajustes › General › Carpetas de juegos.",
         "use_builtin_keyboard": "Teclado integrado",
-        "use_builtin_keyboard_hint": "Usar el teclado integrado en pantalla en lugar del teclado del sistema de Nintendo Switch (ayuda en firmwares donde el teclado del sistema reinicia la consola)."
+        "use_builtin_keyboard_hint": "Usar el teclado integrado en pantalla en lugar del teclado del sistema de Nintendo Switch (ayuda en firmwares donde el teclado del sistema reinicia la consola).",
+        "battery_auto_pause": "Pausa automática con batería baja",
+        "battery_auto_pause_off": "Desactivado",
+        "download_complete_sound": "Sonido al completar descarga"
     },
     "applet": {
         "title": "Modo Applet detectado",

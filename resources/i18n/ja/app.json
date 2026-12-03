@@ -136,7 +136,22 @@
         "title": "お気に入り",
         "added": "お気に入りに追加しました",
         "removed": "お気に入りから解除しました",
-        "remove_action": "お気に入り解除"
+        "remove_action": "お気に入り解除",
+        "tag_play_first": "最優先で遊ぶ",
+        "tag_backlog": "積みゲー",
+        "tag_coop": "協力プレイ",
+        "tag_completed": "クリア済み",
+        "action_tags": "タグ",
+        "action_filter_tag": "タグで絞り込む",
+        "filter_tag_title": "タグで絞り込む",
+        "all_tags": "すべてのタグ",
+        "tags_dialog_title": "タグ",
+        "hint_toggle_tag": "切り替え",
+        "create_tag": "新しいタグ",
+        "create_tag_hint": "タグ名を入力",
+        "tag_create_failed": "タグを作成できませんでした",
+        "manage_delete_tag": "カスタムタグを削除...",
+        "tag_deleted": "タグ「{0}」を削除しました"
     },
     "downloads": {
         "title": "ダウンロード",
@@ -237,7 +252,10 @@
         "err_meta_failed": "メタデータを提供したピアがありませんでした。後でもう一度試すか、別のリリースを選んでください。",
         "err_add_torrent": "トレントを開始できませんでした（ピアが応答しないかエンジンがビジーです）。後でもう一度お試しください。",
         "err_engine_busy": "エンジンの同時タスク数が上限に達しています。現在のダウンロード完了後に再試行してください。",
-        "err_bad_file": "ファイルが破損しているか、対応していません。別のリリースをお試しください。"
+        "err_bad_file": "ファイルが破損しているか、対応していません。別のリリースをお試しください。",
+        "battery_auto_paused": "ダウンロードを一時停止：バッテリー残量低下 ({0}%)",
+        "battery_auto_resumed": "充電器を接続しました — ダウンロードを再開しました",
+        "state_paused_battery": "一時停止（バッテリー残量低下）"
     },
     "detail": {
         "unknown_publisher": "発売元不明",
@@ -818,7 +836,10 @@
         "retro_folder_auto": "自動（Tico、Vita3K、Cemu）",
         "retro_folder_hint": "自動：ゲームは Tico のフォルダ（sdmc:/tico/roms/<機種>）に、PS Vita は Vita3K に、Wii U は Cemu に保存されます。カスタムフォルダ：<フォルダ>/<機種>/ — Tico の 設定 › 一般 › ゲームフォルダ で追加してください。",
         "use_builtin_keyboard": "内蔵キーボード",
-        "use_builtin_keyboard_hint": "Nintendo Switchのシステムキーボードの代わりにアプリ内蔵のオンスクリーンキーボードを使用します（システムキーボードで本体が再起動するファームウェア対策）。"
+        "use_builtin_keyboard_hint": "Nintendo Switchのシステムキーボードの代わりにアプリ内蔵のオンスクリーンキーボードを使用します（システムキーボードで本体が再起動するファームウェア対策）。",
+        "battery_auto_pause": "低バッテリー時に自動一時停止",
+        "battery_auto_pause_off": "オフ",
+        "download_complete_sound": "ダウンロード完了時の通知音"
     },
     "applet": {
         "title": "アプレットモードを検出しました",

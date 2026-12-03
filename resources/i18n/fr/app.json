@@ -136,7 +136,22 @@
         "title": "Favoris",
         "added": "Ajouté aux favoris",
         "removed": "Retiré des favoris",
-        "remove_action": "Retirer des favoris"
+        "remove_action": "Retirer des favoris",
+        "tag_play_first": "À jouer en premier",
+        "tag_backlog": "À faire plus tard",
+        "tag_coop": "Coop",
+        "tag_completed": "Terminé",
+        "action_tags": "Étiquettes",
+        "action_filter_tag": "Filtrer par étiquette",
+        "filter_tag_title": "Filtrer par étiquette",
+        "all_tags": "Toutes les étiquettes",
+        "tags_dialog_title": "Étiquettes",
+        "hint_toggle_tag": "Basculer",
+        "create_tag": "Nouvelle étiquette",
+        "create_tag_hint": "Saisir le nom de l'étiquette",
+        "tag_create_failed": "Impossible de créer l'étiquette",
+        "manage_delete_tag": "Supprimer une étiquette personnalisée...",
+        "tag_deleted": "Étiquette « {0} » supprimée"
     },
     "downloads": {
         "title": "Téléchargements",
@@ -237,7 +252,10 @@
         "err_meta_failed": "Aucun pair n'a fourni les métadonnées du torrent. Réessayez plus tard ou choisissez une autre version.",
         "err_add_torrent": "Impossible de démarrer le torrent : les pairs ne répondent pas ou le moteur est occupé. Réessayez plus tard.",
         "err_engine_busy": "Trop de tâches torrent actives. Attendez la fin du téléchargement en cours et réessayez.",
-        "err_bad_file": "Le fichier est endommagé ou non pris en charge. Essayez une autre version."
+        "err_bad_file": "Le fichier est endommagé ou non pris en charge. Essayez une autre version.",
+        "battery_auto_paused": "Téléchargement en pause : batterie faible ({0}%)",
+        "battery_auto_resumed": "Chargeur connecté — téléchargement repris",
+        "state_paused_battery": "En pause (batterie faible)"
     },
     "detail": {
         "unknown_publisher": "Éditeur inconnu",
@@ -818,7 +836,10 @@
         "retro_folder_auto": "Automatique (Tico, Vita3K, Cemu)",
         "retro_folder_hint": "Automatique : les jeux vont dans les dossiers de Tico (sdmc:/tico/roms/<console>), PS Vita dans Vita3K, Wii U dans Cemu. Dossier personnalisé : <dossier>/<console>/ — ajoutez-le dans Tico sous Paramètres › Général › Dossiers de jeux.",
         "use_builtin_keyboard": "Clavier intégré",
-        "use_builtin_keyboard_hint": "Utiliser le clavier virtuel intégré au lieu du clavier système de la Nintendo Switch (utile sur les firmwares où le clavier système fait redémarrer la console)."
+        "use_builtin_keyboard_hint": "Utiliser le clavier virtuel intégré au lieu du clavier système de la Nintendo Switch (utile sur les firmwares où le clavier système fait redémarrer la console).",
+        "battery_auto_pause": "Pause auto sur batterie faible",
+        "battery_auto_pause_off": "Désactivé",
+        "download_complete_sound": "Son de fin de téléchargement"
     },
     "applet": {
         "title": "Mode Applet détecté",

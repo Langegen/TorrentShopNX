@@ -136,7 +136,22 @@
         "title": "Favoritos",
         "added": "Adicionado aos favoritos",
         "removed": "Removido dos favoritos",
-        "remove_action": "Remover dos favoritos"
+        "remove_action": "Remover dos favoritos",
+        "tag_play_first": "Jogar primeiro",
+        "tag_backlog": "Para depois",
+        "tag_coop": "Cooperativo",
+        "tag_completed": "Concluído",
+        "action_tags": "Etiquetas",
+        "action_filter_tag": "Filtrar por etiqueta",
+        "filter_tag_title": "Filtrar por etiqueta",
+        "all_tags": "Todas as etiquetas",
+        "tags_dialog_title": "Etiquetas",
+        "hint_toggle_tag": "Alternar",
+        "create_tag": "Nova etiqueta",
+        "create_tag_hint": "Digite o nome da etiqueta",
+        "tag_create_failed": "Não foi possível criar a etiqueta",
+        "manage_delete_tag": "Excluir etiqueta personalizada...",
+        "tag_deleted": "Etiqueta \"{0}\" excluída"
     },
     "downloads": {
         "title": "Downloads",
@@ -237,7 +252,10 @@
         "err_meta_failed": "Nenhum peer forneceu os metadados do torrent. Tente mais tarde ou escolha outra versão.",
         "err_add_torrent": "Não foi possível iniciar o torrent: os peers não responderam ou o motor está ocupado. Tente novamente mais tarde.",
         "err_engine_busy": "Muitas tarefas de torrent ativas. Aguarde a conclusão do download atual e tente novamente.",
-        "err_bad_file": "O arquivo está corrompido ou não é suportado. Tente outra versão."
+        "err_bad_file": "O arquivo está corrompido ou não é suportado. Tente outra versão.",
+        "battery_auto_paused": "Download pausado: bateria fraca ({0}%)",
+        "battery_auto_resumed": "Carregador conectado — download retomado",
+        "state_paused_battery": "Pausado (bateria fraca)"
     },
     "detail": {
         "unknown_publisher": "Distribuidora desconhecida",
@@ -818,7 +836,10 @@
         "retro_folder_auto": "Automático (Tico, Vita3K, Cemu)",
         "retro_folder_hint": "Automático: os jogos vão para as pastas do Tico (sdmc:/tico/roms/<console>), PS Vita para o Vita3K, Wii U para o Cemu. Pasta personalizada: <pasta>/<console>/ — adicione-a no Tico em Configurações › Geral › Pastas de jogos.",
         "use_builtin_keyboard": "Teclado integrado",
-        "use_builtin_keyboard_hint": "Usar o teclado virtual integrado em vez do teclado do sistema Nintendo Switch (ajuda em firmwares onde o teclado do sistema reinicia o console)."
+        "use_builtin_keyboard_hint": "Usar o teclado virtual integrado em vez do teclado do sistema Nintendo Switch (ajuda em firmwares onde o teclado do sistema reinicia o console).",
+        "battery_auto_pause": "Pausa automática com bateria fraca",
+        "battery_auto_pause_off": "Desativado",
+        "download_complete_sound": "Som ao concluir download"
     },
     "applet": {
         "title": "Modo Applet detectado",

@@ -136,7 +136,22 @@
         "title": "我的收藏",
         "added": "已加入收藏",
         "removed": "已從收藏移除",
-        "remove_action": "移除收藏"
+        "remove_action": "移除收藏",
+        "tag_play_first": "優先遊玩",
+        "tag_backlog": "待玩清單",
+        "tag_coop": "多人合作",
+        "tag_completed": "已通關",
+        "action_tags": "標籤",
+        "action_filter_tag": "依標籤篩選",
+        "filter_tag_title": "依標籤篩選",
+        "all_tags": "全部標籤",
+        "tags_dialog_title": "標籤",
+        "hint_toggle_tag": "切換",
+        "create_tag": "新增標籤",
+        "create_tag_hint": "輸入標籤名稱",
+        "tag_create_failed": "無法建立標籤",
+        "manage_delete_tag": "刪除自訂標籤...",
+        "tag_deleted": "標籤「{0}」已刪除"
     },
     "downloads": {
         "title": "下載任務",
@@ -237,7 +252,10 @@
         "err_meta_failed": "沒有節點提供種子中繼資料。請稍後重試或選擇其他發佈版本。",
         "err_add_torrent": "無法啟動種子任務：節點無回應或引擎忙碌中。請稍後重試。",
         "err_engine_busy": "引擎活動任務過多。請等待目前下載完成後重試。",
-        "err_bad_file": "檔案已損毀或不支援。請嘗試其他發佈版本。"
+        "err_bad_file": "檔案已損毀或不支援。請嘗試其他發佈版本。",
+        "battery_auto_paused": "下載已暫停：電量不足 ({0}%)",
+        "battery_auto_resumed": "已連接充電器 — 下載已恢復",
+        "state_paused_battery": "已暫停（電量低）"
     },
     "detail": {
         "unknown_publisher": "未知發行商",
@@ -818,7 +836,10 @@
         "retro_folder_auto": "自動（Tico、Vita3K、Cemu）",
         "retro_folder_hint": "自動：遊戲會儲存至 Tico 資料夾（sdmc:/tico/roms/<主機>），PS Vita 至 Vita3K，Wii U 至 Cemu。自訂資料夾：<資料夾>/<主機>/ — 請在 Tico 的 設定 › 一般 › 遊戲資料夾 中加入。",
         "use_builtin_keyboard": "內建螢幕鍵盤",
-        "use_builtin_keyboard_hint": "使用應用程式內建的螢幕鍵盤代替 Nintendo Switch 系統鍵盤（適用於呼叫系統鍵盤會導致主機重新啟動的系統韌體）。"
+        "use_builtin_keyboard_hint": "使用應用程式內建的螢幕鍵盤代替 Nintendo Switch 系統鍵盤（適用於呼叫系統鍵盤會導致主機重新啟動的系統韌體）。",
+        "battery_auto_pause": "低電量自動暫停",
+        "battery_auto_pause_off": "關閉",
+        "download_complete_sound": "下載完成提示音"
     },
     "applet": {
         "title": "目前執行於 Applet 模式",

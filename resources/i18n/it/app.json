@@ -136,7 +136,22 @@
         "title": "Preferiti",
         "added": "Aggiunto ai preferiti",
         "removed": "Rimosso dai preferiti",
-        "remove_action": "Rimuovi dai preferiti"
+        "remove_action": "Rimuovi dai preferiti",
+        "tag_play_first": "Gioca per primo",
+        "tag_backlog": "Da giocare",
+        "tag_coop": "Co-op",
+        "tag_completed": "Completato",
+        "action_tags": "Tag",
+        "action_filter_tag": "Filtra per tag",
+        "filter_tag_title": "Filtra per tag",
+        "all_tags": "Tutti i tag",
+        "tags_dialog_title": "Tag",
+        "hint_toggle_tag": "Attiva / disattiva",
+        "create_tag": "Nuovo tag",
+        "create_tag_hint": "Inserisci il nome del tag",
+        "tag_create_failed": "Impossibile creare il tag",
+        "manage_delete_tag": "Elimina tag personalizzato...",
+        "tag_deleted": "Tag \"{0}\" eliminato"
     },
     "downloads": {
         "title": "Download",
@@ -237,7 +252,10 @@
         "err_meta_failed": "Nessun peer ha fornito i metadati del torrent. Riprova più tardi o scegli un'altra release.",
         "err_add_torrent": "Impossibile avviare il torrent: i peer non rispondono o il motore è occupato. Riprova più tardi.",
         "err_engine_busy": "Troppe attività torrent attive. Attendi il completamento del download attuale e riprova.",
-        "err_bad_file": "Il file è danneggiato o non supportato. Prova un'altra release."
+        "err_bad_file": "Il file è danneggiato o non supportato. Prova un'altra release.",
+        "battery_auto_paused": "Download in pausa: batteria scarica ({0}%)",
+        "battery_auto_resumed": "Caricatore collegato — download ripreso",
+        "state_paused_battery": "In pausa (batteria scarica)"
     },
     "detail": {
         "unknown_publisher": "Editore sconosciuto",
@@ -818,7 +836,10 @@
         "retro_folder_auto": "Automatico (Tico, Vita3K, Cemu)",
         "retro_folder_hint": "Automatico: i giochi vanno nelle cartelle di Tico (sdmc:/tico/roms/<console>), PS Vita in Vita3K, Wii U in Cemu. Cartella personalizzata: <cartella>/<console>/ — aggiungila in Tico in Impostazioni › Generali › Cartelle giochi.",
         "use_builtin_keyboard": "Tastiera integrata",
-        "use_builtin_keyboard_hint": "Usa la tastiera su schermo integrata invece della tastiera di sistema Nintendo Switch (utile sui firmware in cui la tastiera di sistema riavvia la console)."
+        "use_builtin_keyboard_hint": "Usa la tastiera su schermo integrata invece della tastiera di sistema Nintendo Switch (utile sui firmware in cui la tastiera di sistema riavvia la console).",
+        "battery_auto_pause": "Pausa automatica con batteria scarica",
+        "battery_auto_pause_off": "Disattivato",
+        "download_complete_sound": "Suono al termine del download"
     },
     "applet": {
         "title": "Modalità Applet rilevata",

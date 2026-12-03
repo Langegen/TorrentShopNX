@@ -18,7 +18,7 @@
     <!-- Master-Detail Body -->
     <brls:Box id="bodyRow" width="auto" height="0px" axis="row" grow="1.0" shrink="1.0" alignItems="stretch">
         <brls:Box id="leftSlot" width="308px" height="100%" shrink="0.0" axis="column" marginRight="20" />
-        <brls:ScrollingFrame id="scroll" width="auto" height="0px" grow="1.0" shrink="1.0">
+        <brls:ScrollingFrame id="scroll" width="0px" height="100%" grow="1.0" shrink="1.0">
             <brls:Box id="listBox" width="auto" height="auto" axis="column" paddingRight="20" paddingBottom="30" />
         </brls:ScrollingFrame>
     </brls:Box>

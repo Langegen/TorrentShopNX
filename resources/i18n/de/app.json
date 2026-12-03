@@ -136,7 +136,22 @@
         "title": "Favoriten",
         "added": "Zu Favoriten hinzugefügt",
         "removed": "Aus Favoriten entfernt",
-        "remove_action": "Aus Favoriten entfernen"
+        "remove_action": "Aus Favoriten entfernen",
+        "tag_play_first": "Zuerst spielen",
+        "tag_backlog": "Später spielen",
+        "tag_coop": "Koop",
+        "tag_completed": "Abgeschlossen",
+        "action_tags": "Tags",
+        "action_filter_tag": "Nach Tag filtern",
+        "filter_tag_title": "Nach Tag filtern",
+        "all_tags": "Alle Tags",
+        "tags_dialog_title": "Tags",
+        "hint_toggle_tag": "Umschalten",
+        "create_tag": "Neuer Tag",
+        "create_tag_hint": "Tag-Namen eingeben",
+        "tag_create_failed": "Tag konnte nicht erstellt werden",
+        "manage_delete_tag": "Eigenen Tag löschen...",
+        "tag_deleted": "Tag „{0}“ gelöscht"
     },
     "downloads": {
         "title": "Downloads",
@@ -237,7 +252,10 @@
         "err_meta_failed": "Kein Peer hat die Torrent-Metadaten geliefert. Versuche es später erneut oder wähle ein anderes Release.",
         "err_add_torrent": "Torrent konnte nicht gestartet werden: Peers antworten nicht oder die Engine ist ausgelastet. Versuche es später erneut.",
         "err_engine_busy": "Zu viele aktive Torrent-Aufgaben. Warte, bis der aktuelle Download abgeschlossen ist, und versuche es erneut.",
-        "err_bad_file": "Die Datei ist beschädigt oder wird nicht unterstützt. Versuche ein anderes Release."
+        "err_bad_file": "Die Datei ist beschädigt oder wird nicht unterstützt. Versuche ein anderes Release.",
+        "battery_auto_paused": "Download pausiert: schwacher Akku ({0}%)",
+        "battery_auto_resumed": "Ladegerät verbunden — Download fortgesetzt",
+        "state_paused_battery": "Pausiert (schwacher Akku)"
     },
     "detail": {
         "unknown_publisher": "Unbekannter Publisher",
@@ -818,7 +836,10 @@
         "retro_folder_auto": "Automatisch (Tico, Vita3K, Cemu)",
         "retro_folder_hint": "Automatisch: Spiele landen in den Tico-Ordnern (sdmc:/tico/roms/<Konsole>), PS Vita in Vita3K, Wii U in Cemu. Eigener Ordner: <Ordner>/<Konsole>/ — in Tico unter Einstellungen › Allgemein › Spielordner hinzufügen.",
         "use_builtin_keyboard": "Integrierte Tastatur",
-        "use_builtin_keyboard_hint": "Integrierte Bildschirmtastatur anstelle der Nintendo Switch-Systemtastatur verwenden (hilft bei Firmwares, auf denen die Systemtastatur die Konsole neu startet)."
+        "use_builtin_keyboard_hint": "Integrierte Bildschirmtastatur anstelle der Nintendo Switch-Systemtastatur verwenden (hilft bei Firmwares, auf denen die Systemtastatur die Konsole neu startet).",
+        "battery_auto_pause": "Auto-Pause bei schwachem Akku",
+        "battery_auto_pause_off": "Aus",
+        "download_complete_sound": "Ton bei abgeschlossenem Download"
     },
     "applet": {
         "title": "Applet-Modus erkannt",
