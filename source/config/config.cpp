@@ -557,12 +557,16 @@ void ConfigManager::setReportContact(const std::string& contact) {
 
 std::string ConfigManager::getHomebrewSection() const {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    return homebrew_section_ == "retro" ? "retro" : "homebrew";
+    if (homebrew_section_ == "pc") return "pc";
+    if (homebrew_section_ == "homebrew") return "homebrew";
+    return "retro";
 }
 
 void ConfigManager::setHomebrewSection(const std::string& tab) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    const std::string v = tab == "retro" ? "retro" : "homebrew";
+    std::string v = "retro";
+    if (tab == "pc") v = "pc";
+    else if (tab == "homebrew") v = "homebrew";
     if (homebrew_section_ != v) {
         homebrew_section_ = v;
         save();

@@ -58,14 +58,14 @@ void SectionTabBar::rebuild() {
     hintL->setFontSize(18.0f);
     hintL->setMarginRight(8.0f);
     hintL->setFocusable(false);
-    hintL->setTextColor(activeTab_ != SectionTab::Homebrew ? style::textPrimary() : textSec);
-    if (activeTab_ == SectionTab::Retro) {
-        hintL->addGestureRecognizer(new brls::TapGestureRecognizer(hintL, [triggerTab] {
-            triggerTab(SectionTab::Homebrew);
-        }));
-    } else if (activeTab_ == SectionTab::PcGames) {
+    hintL->setTextColor(activeTab_ != SectionTab::Retro ? style::textPrimary() : textSec);
+    if (activeTab_ == SectionTab::PcGames) {
         hintL->addGestureRecognizer(new brls::TapGestureRecognizer(hintL, [triggerTab] {
             triggerTab(SectionTab::Retro);
+        }));
+    } else if (activeTab_ == SectionTab::Homebrew) {
+        hintL->addGestureRecognizer(new brls::TapGestureRecognizer(hintL, [triggerTab] {
+            triggerTab(SectionTab::PcGames);
         }));
     }
     this->addView(hintL);
@@ -138,9 +138,9 @@ void SectionTabBar::rebuild() {
         pillBox->addView(tabBox);
     };
 
-    addTabPill(SectionTab::Homebrew, brls::getStr("app/homebrew/title"), homebrewUpdates_);
     addTabPill(SectionTab::Retro, brls::getStr("app/homebrew/tab_retro"), 0);
     addTabPill(SectionTab::PcGames, brls::getStr("app/homebrew/tab_pc"), 0);
+    addTabPill(SectionTab::Homebrew, brls::getStr("app/homebrew/title"), homebrewUpdates_);
 
     this->addView(pillBox);
 
@@ -150,14 +150,14 @@ void SectionTabBar::rebuild() {
     hintR->setFontSize(18.0f);
     hintR->setMarginLeft(8.0f);
     hintR->setFocusable(false);
-    hintR->setTextColor(activeTab_ != SectionTab::PcGames ? style::textPrimary() : textSec);
-    if (activeTab_ == SectionTab::Homebrew) {
-        hintR->addGestureRecognizer(new brls::TapGestureRecognizer(hintR, [triggerTab] {
-            triggerTab(SectionTab::Retro);
-        }));
-    } else if (activeTab_ == SectionTab::Retro) {
+    hintR->setTextColor(activeTab_ != SectionTab::Homebrew ? style::textPrimary() : textSec);
+    if (activeTab_ == SectionTab::Retro) {
         hintR->addGestureRecognizer(new brls::TapGestureRecognizer(hintR, [triggerTab] {
             triggerTab(SectionTab::PcGames);
+        }));
+    } else if (activeTab_ == SectionTab::PcGames) {
+        hintR->addGestureRecognizer(new brls::TapGestureRecognizer(hintR, [triggerTab] {
+            triggerTab(SectionTab::Homebrew);
         }));
     }
     this->addView(hintR);

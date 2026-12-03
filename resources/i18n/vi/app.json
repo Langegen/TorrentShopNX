@@ -7,7 +7,7 @@
         "settings": "Cài đặt",
         "footer": "TorrentShopNX v2.4 | Số game trong danh mục: {0}",
         "disclaimer": "Tuyên bố miễn trừ trách nhiệm: Ứng dụng sử dụng giao thức torrent. Hãy kiểm tra quy định pháp luật tại địa phương trước khi sử dụng. Tác giả không chịu trách nhiệm nếu dùng sai mục đích.",
-        "retro_games": "Homebrew, Retro & PC",
+        "retro_games": "Retro, PC & Homebrew",
         "exit_confirm_active_download": "Bạn có chắc chắn muốn thoát không?\nĐang có tác vụ tải xuống hoạt động."
     },
     "common": {
@@ -73,7 +73,7 @@
         "item_new_release_desc": "Các bản phát hành mới nhất",
         "item_top_100_name": "Top 100",
         "item_top_100_desc": "Điểm cao nhất trên Metacritic",
-        "item_ports_homebrew_name": "Port & Homebrew",
+        "item_ports_homebrew_name": "Port",
         "item_ports_homebrew_desc": "Game PC port và game do fan làm",
         "item_action_adventure_name": "Hành động & Phiêu lưu",
         "item_action_adventure_desc": "Chiến đấu, rượt đuổi, săn kho báu",
@@ -1560,8 +1560,8 @@
         "autostart_on": "Tự khởi chạy: bật",
         "dash_card_title": "HOMEBREW",
         "dash_loading": "Đang tải danh mục",
-        "dash_meta": "Ứng dụng, giả lập và danh mục PC",
-        "dash_title": "HOMEBREW, RETRO & PC",
+        "dash_meta": "Giả lập, danh mục PC và ứng dụng",
+        "dash_title": "RETRO, PC & HOMEBREW",
         "dash_total_sub": "ứng dụng, đã cài {}",
         "dash_updates_sub": "bản cập nhật cho ứng dụng đã cài",
         "later": "Để sau",

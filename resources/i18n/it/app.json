@@ -7,7 +7,7 @@
         "settings": "Impostazioni",
         "footer": "TorrentShopNX v2.4 | Giochi nel catalogo: {0}",
         "disclaimer": "Nota: Utilizza protocolli torrent. Rispettare le leggi locali prima dell'uso. Gli autori declinano ogni responsabilità.",
-        "retro_games": "Homebrew, retrò e PC",
+        "retro_games": "Retrò, PC e Homebrew",
         "exit_confirm_active_download": "Vuoi davvero uscire?\nC'è un download attivo in corso."
     },
     "common": {
@@ -73,7 +73,7 @@
         "item_new_release_desc": "Le ultime aggiunte",
         "item_top_100_name": "Top 100",
         "item_top_100_desc": "Il meglio su Metacritic",
-        "item_ports_homebrew_name": "Port e Homebrew",
+        "item_ports_homebrew_name": "Port",
         "item_ports_homebrew_desc": "Giochi da PC e amatoriali",
         "item_action_adventure_name": "Azione e Avventura",
         "item_action_adventure_desc": "Lotte e tesori",
@@ -1558,8 +1558,8 @@
         "autostart_on": "Avvio automatico: sì",
         "dash_card_title": "HOMEBREW",
         "dash_loading": "Caricamento del catalogo",
-        "dash_meta": "App, emulatori e catalogo PC",
-        "dash_title": "HOMEBREW, RETRO E PC",
+        "dash_meta": "Emulatori, catalogo PC e app",
+        "dash_title": "RETRO, PC E HOMEBREW",
         "dash_total_sub": "app, {} installate",
         "dash_updates_sub": "aggiornamenti per le app installate",
         "later": "Più tardi",

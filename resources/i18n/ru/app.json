@@ -7,7 +7,7 @@
         "settings": "Настройки",
         "footer": "TorrentShopNX v2.4 | Игр в каталоге: {0}",
         "disclaimer": "Disclaimer: Uses torrent protocols. Verify local torrent laws before use. Authors accept no liability for misuse.",
-        "retro_games": "Хоумбрю, ретро и ПК",
+        "retro_games": "Ретро, ПК и Хоумбрю",
         "exit_confirm_active_download": "Вы действительно хотите выйти?\nИмеется активная загрузка."
     },
     "common": {
@@ -73,7 +73,7 @@
         "item_new_release_desc": "Свежие раздачи",
         "item_top_100_name": "Топ-100",
         "item_top_100_desc": "Лучшие по Metacritic",
-        "item_ports_homebrew_name": "Порты и Homebrew",
+        "item_ports_homebrew_name": "Порты",
         "item_ports_homebrew_desc": "Игры с ПК и самоделки",
         "item_action_adventure_name": "Экшены и приключения",
         "item_action_adventure_desc": "Бои, погони, сокровища",
@@ -1581,8 +1581,8 @@
         "autostart_on": "Автозапуск: вкл.",
         "dash_card_title": "ХОУМБРЮ",
         "dash_loading": "Каталог загружается",
-        "dash_meta": "Программы, эмуляторы и каталог ПК",
-        "dash_title": "ХОУМБРЮ, РЕТРО И ПК",
+        "dash_meta": "Эмуляторы, каталог ПК и программы",
+        "dash_title": "РЕТРО, ПК И ХОУМБРЮ",
         "dash_total_sub": "программ, установлено {}",
         "dash_updates_sub": "обновлений для установленных программ",
         "later": "Позже",

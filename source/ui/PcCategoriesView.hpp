@@ -17,6 +17,7 @@ namespace ui {
 
 class HubSidebarPanel;
 class HubSidebarRow;
+class HubHeroBanner;
 
 struct PcEntryMeta {
     std::string id;        // "all_catalog" or subforum id ("635", "50", ...)
@@ -60,8 +61,10 @@ private:
     void buildEntries();
     void buildSidebar();
     void selectItem(const std::string& id, bool immediate);
-    void rebuildPreviewPanel(bool animateFade);
-    void updateNavigationRoutes();
+    void updateBanner(bool animateCrossfade);
+    void rebuildPreviewCards(bool animateFade);
+    void flushPreviewCards(bool animateFade);
+    void updateRightNavigationRoutes();
     void returnFocusToSidebar();
     void openCatalogFor(const std::string& id);
     void loadPreviewAsync(const std::string& id);
@@ -75,8 +78,8 @@ private:
     std::vector<HubSidebarRow*> sidebarOrder_;
 
     brls::Box* rightPanel_ = nullptr;
-    brls::Box* previewRoot_ = nullptr;
-    brls::Box* primaryActionBtn_ = nullptr;
+    HubHeroBanner* banner_ = nullptr;
+    brls::Box* previewContentHost_ = nullptr;
     std::vector<brls::View*> previewCards_;
 
     std::vector<PcEntryMeta> entries_;
@@ -84,9 +87,11 @@ private:
     std::unordered_set<std::string> previewLoading_;
     std::string selectedId_;
     bool catalogLoadingBg_ = false;
+    bool prewarmed_ = false;
 
     uint64_t previewDebounceGen_ = 0;
-    std::chrono::steady_clock::time_point lastPreviewRebuild_{};
+    size_t debounceDelayId_ = 0;
+    bool previewCardsPending_ = false;
     std::shared_ptr<bool> previewImageToken_;
     std::shared_ptr<std::atomic<bool>> alive_;
 };

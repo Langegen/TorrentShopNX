@@ -7,7 +7,7 @@
         "settings": "設定",
         "footer": "TorrentShopNX v2.4 | 目錄中遊戲總數: {0}",
         "disclaimer": "免責聲明: 使用 BT 協定。請在使用前確認當地法律法規。開發者對濫用概不負責。",
-        "retro_games": "自製軟體、復古與 PC",
+        "retro_games": "復古、PC與自製軟體",
         "exit_confirm_active_download": "確定要離開嗎？\n目前有正在進行的下載任務。"
     },
     "common": {
@@ -73,7 +73,7 @@
         "item_new_release_desc": "最近加入的遊戲",
         "item_top_100_name": "Top 100 佳作",
         "item_top_100_desc": "Metacritic 高分作品",
-        "item_ports_homebrew_name": "移植與自製軟體",
+        "item_ports_homebrew_name": "移植遊戲",
         "item_ports_homebrew_desc": "PC 移植與同人遊戲",
         "item_action_adventure_name": "動作與冒險",
         "item_action_adventure_desc": "戰鬥、追逐與尋寶",
@@ -1558,8 +1558,8 @@
         "autostart_on": "自動啟動: 開",
         "dash_card_title": "自製軟體",
         "dash_loading": "正在載入目錄",
-        "dash_meta": "應用、模擬器與 PC 遊戲目錄",
-        "dash_title": "自製軟體、復古與 PC",
+        "dash_meta": "模擬器、PC 遊戲目錄與應用",
+        "dash_title": "復古、PC 與自製軟體",
         "dash_total_sub": "個應用，已安裝 {} 個",
         "dash_updates_sub": "個可更新",
         "later": "稍後",

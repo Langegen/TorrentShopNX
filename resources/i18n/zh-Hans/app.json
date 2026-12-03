@@ -7,7 +7,7 @@
         "settings": "设置",
         "footer": "TorrentShopNX v2.4 | 目录中游戏总数: {0}",
         "disclaimer": "免责声明: 使用BT协议。请在使用前确认当地法律法规。开发者对滥用概不负责。",
-        "retro_games": "自制软件、复古与PC",
+        "retro_games": "复古、PC与自制软件",
         "exit_confirm_active_download": "您确定要退出吗？\n当前有正在进行的下载任务。"
     },
     "common": {
@@ -73,7 +73,7 @@
         "item_new_release_desc": "最近加入的游戏",
         "item_top_100_name": "Top 100 佳作",
         "item_top_100_desc": "Metacritic 高分",
-        "item_ports_homebrew_name": "移植与自制软件",
+        "item_ports_homebrew_name": "移植游戏",
         "item_ports_homebrew_desc": "PC 移植与同人游戏",
         "item_action_adventure_name": "动作与冒险",
         "item_action_adventure_desc": "战斗、追逐与寻宝",
@@ -1558,8 +1558,8 @@
         "autostart_on": "自动启动: 开",
         "dash_card_title": "自制软件",
         "dash_loading": "正在加载目录",
-        "dash_meta": "应用、模拟器与 PC 游戏目录",
-        "dash_title": "自制软件、复古与 PC",
+        "dash_meta": "模拟器、PC 游戏目录与应用",
+        "dash_title": "复古、PC 与自制软件",
         "dash_total_sub": "个应用, 已安装 {} 个",
         "dash_updates_sub": "个可更新",
         "later": "稍后",

@@ -7,7 +7,7 @@
         "settings": "設定",
         "footer": "TorrentShopNX v2.4 | カタログ内ゲーム数: {0}",
         "disclaimer": "免責事項: トレントプロトコルを使用します。ご利用地域の法律を確認してください。開発者は不正使用に関して一切の責任を負いません。",
-        "retro_games": "自作ソフト、レトロ＆PC",
+        "retro_games": "レトロ、PC＆自作ソフト",
         "exit_confirm_active_download": "本当に終了しますか？\n実行中のダウンロードがあります。"
     },
     "common": {
@@ -73,7 +73,7 @@
         "item_new_release_desc": "新着リリース",
         "item_top_100_name": "名作 Top 100",
         "item_top_100_desc": "Metacritic 高評価",
-        "item_ports_homebrew_name": "移植作品＆自作ソフト",
+        "item_ports_homebrew_name": "移植作品",
         "item_ports_homebrew_desc": "PC 移植と同人ゲーム",
         "item_action_adventure_name": "アクション＆アドベンチャー",
         "item_action_adventure_desc": "戦い・追跡・宝探し",
@@ -1558,8 +1558,8 @@
         "autostart_on": "自動起動: オン",
         "dash_card_title": "自作ソフト",
         "dash_loading": "カタログを読み込み中",
-        "dash_meta": "アプリ、エミュレータ、PCカタログ",
-        "dash_title": "HOMEBREW・レトロ・PC",
+        "dash_meta": "エミュレータ、PCカタログ、アプリ",
+        "dash_title": "レトロ・PC・HOMEBREW",
         "dash_total_sub": "本のアプリ・{} 本インストール済み",
         "dash_updates_sub": "件のアップデート",
         "later": "あとで",

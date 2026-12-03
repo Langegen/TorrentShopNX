@@ -1,5 +1,6 @@
 #include "PcCategoriesView.hpp"
 
+#include "BannerArtCache.hpp"
 #include "EmptyState.hpp"
 #include "HubComponents.hpp"
 #include "HubGamePreviewCard.hpp"
@@ -25,10 +26,33 @@ namespace ui {
 
 namespace {
 
-constexpr int kDebounceMs = 130;
+constexpr int kDebounceMs = 70;
 constexpr size_t kPreviewMaxGames = 5;
 
 std::string s_lastPcId = "all_catalog";
+
+std::string pcBannerArtPathFor(const PcEntryMeta& meta) {
+    static const std::unordered_set<std::string> kKnownPcArts = {
+        "all_catalog", "new_release",
+        "action-fps", "action-tps", "adventure", "hidden-object",
+        "rpg", "strategy-rts", "strategy-tbs", "simulators",
+        "racing", "arcade", "puzzle", "horror",
+        "collections", "sports", "online"
+    };
+
+    std::string key = meta.iconId;
+    if (key.rfind("retro-", 0) == 0) {
+        key = key.substr(6);
+    }
+    if (key == "action") key = "action-tps";
+    else if (key == "strategy") key = "strategy-rts";
+    else if (key == "early-access") key = "new_release";
+
+    if (kKnownPcArts.count(key) > 0) {
+        return "img/pc/" + key + ".jpg";
+    }
+    return "";
+}
 
 NVGcolor getSubforumColor(const catalog::PcSubforum& sf) {
     if (sf.is_retro) return nvgRGB(212, 110, 48);
@@ -157,6 +181,16 @@ PcPane::PcPane(HubHostCallbacks callbacks)
     rightPanel_->setShrink(1.0f);
     this->addView(rightPanel_);
 
+    banner_ = new HubHeroBanner();
+    rightPanel_->addView(banner_);
+
+    previewContentHost_ = new brls::Box();
+    previewContentHost_->setAxis(brls::Axis::COLUMN);
+    previewContentHost_->setWidthPercentage(100.0f);
+    previewContentHost_->setGrow(1.0f);
+    previewContentHost_->setShrink(1.0f);
+    rightPanel_->addView(previewContentHost_);
+
     // Fast disk/memory load of subforums metadata
     catalog::PcCatalogManager::instance().loadSubforums(false);
     buildEntries();
@@ -164,12 +198,17 @@ PcPane::PcPane(HubHostCallbacks callbacks)
         selectedId_ = "all_catalog";
     }
     buildSidebar();
-    rebuildPreviewPanel(false);
+    updateBanner(false);
+    rebuildPreviewCards(false);
     startBackgroundCatalogLoad();
 }
 
 PcPane::~PcPane() {
     alive_->store(false);
+    if (debounceDelayId_ != 0) {
+        brls::cancelDelay(debounceDelayId_);
+        debounceDelayId_ = 0;
+    }
     if (previewImageToken_) *previewImageToken_ = false;
 }
 
@@ -191,7 +230,8 @@ void PcPane::startBackgroundCatalogLoad() {
             if (ok) {
                 buildEntries();
                 buildSidebar();
-                rebuildPreviewPanel(true);
+                updateBanner(false);
+                rebuildPreviewCards(true);
                 notifyMetaChanged();
             }
         });
@@ -200,6 +240,18 @@ void PcPane::startBackgroundCatalogLoad() {
 
 void PcPane::onActivated() {
     config::ConfigManager::instance().setHomebrewSection("pc");
+    if (!prewarmed_) {
+        prewarmed_ = true;
+        std::vector<std::string> paths;
+        std::unordered_set<std::string> seen;
+        auto pushArt = [&](const PcEntryMeta& e) {
+            std::string p = pcBannerArtPathFor(e);
+            if (!p.empty() && seen.insert(p).second) paths.push_back(std::move(p));
+        };
+        if (const PcEntryMeta* sel = findEntry(selectedId_)) pushArt(*sel);
+        for (const auto& e : entries_) pushArt(e);
+        BannerArtCache::instance().prewarm(paths);
+    }
     startBackgroundCatalogLoad();
 
     if (catalog::PcCatalogManager::instance().isLoaded() &&
@@ -210,7 +262,8 @@ void PcPane::onActivated() {
             previewCache_.clear();
             buildEntries();
             buildSidebar();
-            rebuildPreviewPanel(false);
+            updateBanner(false);
+            rebuildPreviewCards(false);
             notifyMetaChanged();
         });
     }
@@ -228,7 +281,8 @@ void PcPane::onThemeChanged() {
     if (sidebarPanel_) sidebarPanel_->applyTheme();
     buildEntries();
     buildSidebar();
-    rebuildPreviewPanel(false);
+    updateBanner(false);
+    rebuildPreviewCards(false);
 }
 
 std::string PcPane::headerStats() const {
@@ -441,18 +495,32 @@ void PcPane::buildSidebar() {
             }
         );
         row->setSelected(selectedId_ == eid);
+        row->setRightNavigationHandler([this]() -> brls::View* {
+            flushPreviewCards(false);
+            if (!previewCards_.empty()) return previewCards_[0];
+            return banner_ ? banner_->button() : nullptr;
+        });
         sidebarRows_[eid] = row;
         sidebarOrder_.push_back(row);
         list->addView(row);
     }
 
-    updateNavigationRoutes();
+    for (size_t i = 0; i < sidebarOrder_.size(); ++i) {
+        HubSidebarRow* row = sidebarOrder_[i];
+        if (!row) continue;
+        row->setCustomNavigationRoute(brls::FocusDirection::UP,
+            (i > 0) ? static_cast<brls::View*>(sidebarOrder_[i - 1]) : nullptr);
+        row->setCustomNavigationRoute(brls::FocusDirection::DOWN,
+            (i + 1 < sidebarOrder_.size()) ? static_cast<brls::View*>(sidebarOrder_[i + 1]) : nullptr);
+        row->setCustomNavigationRoute(brls::FocusDirection::LEFT, nullptr);
+    }
+    updateRightNavigationRoutes();
     if (hadFocus) returnFocusToSidebar();
 }
 
 void PcPane::selectItem(const std::string& id, bool immediate) {
     const bool changed = (selectedId_ != id);
-    if (!changed && !immediate && previewRoot_ != nullptr) return;
+    if (!changed && !immediate && !previewCardsPending_) return;
 
     if (changed) {
         if (auto itOld = sidebarRows_.find(selectedId_); itOld != sidebarRows_.end() && itOld->second) {
@@ -465,22 +533,41 @@ void PcPane::selectItem(const std::string& id, bool immediate) {
         }
     }
 
-    const auto now = std::chrono::steady_clock::now();
-    if (immediate || (now - lastPreviewRebuild_) >= std::chrono::milliseconds(kDebounceMs)) {
+    updateBanner(changed);
+
+    if (debounceDelayId_ != 0) {
+        brls::cancelDelay(debounceDelayId_);
+        debounceDelayId_ = 0;
+    }
+
+    if (immediate) {
+        previewCardsPending_ = false;
         ++previewDebounceGen_;
-        lastPreviewRebuild_ = now;
-        rebuildPreviewPanel(true);
+        rebuildPreviewCards(false);
         return;
     }
 
+    previewCardsPending_ = true;
     const uint64_t gen = ++previewDebounceGen_;
     auto flag = alive_;
-    brls::delay(kDebounceMs, [this, flag, gen, id]() {
+    debounceDelayId_ = brls::delay(kDebounceMs, [this, flag, gen, id]() {
         if (!flag->load()) return;
+        debounceDelayId_ = 0;
         if (gen != previewDebounceGen_ || selectedId_ != id) return;
-        lastPreviewRebuild_ = std::chrono::steady_clock::now();
-        rebuildPreviewPanel(true);
+        previewCardsPending_ = false;
+        rebuildPreviewCards(true);
     });
+}
+
+void PcPane::flushPreviewCards(bool animateFade) {
+    if (!previewCardsPending_) return;
+    if (debounceDelayId_ != 0) {
+        brls::cancelDelay(debounceDelayId_);
+        debounceDelayId_ = 0;
+    }
+    previewCardsPending_ = false;
+    ++previewDebounceGen_;
+    rebuildPreviewCards(animateFade);
 }
 
 void PcPane::loadPreviewAsync(const std::string& id) {
@@ -514,7 +601,8 @@ void PcPane::loadPreviewAsync(const std::string& id) {
                 if (cnt >= 0) itRow->second->setCountText(std::to_string(cnt));
             }
             if (selectedId_ == id) {
-                rebuildPreviewPanel(true);
+                updateBanner(false);
+                rebuildPreviewCards(true);
             }
         });
     });
@@ -532,8 +620,42 @@ void PcPane::openCatalogFor(const std::string& id) {
     brls::Application::pushActivity(new PcCatalogView(sfId, meta->heroTitle));
 }
 
-void PcPane::rebuildPreviewPanel(bool animateFade) {
-    if (!rightPanel_) return;
+void PcPane::updateBanner(bool animateCrossfade) {
+    if (!banner_) return;
+    const PcEntryMeta* meta = findEntry(selectedId_);
+    if (!meta) return;
+
+    auto itPrev = previewCache_.find(meta->id);
+    int displayCount = meta->knownCount;
+    if (itPrev != previewCache_.end() && itPrev->second.totalCount >= 0) {
+        displayCount = itPrev->second.totalCount;
+    }
+
+    HubHeroBanner::Content content;
+    content.iconId = meta->iconId;
+    content.artResPath = pcBannerArtPathFor(*meta);
+    content.title = meta->heroTitle;
+    content.desc = meta->desc;
+    content.baseColor = meta->color;
+    if (displayCount > 0) {
+        content.chips.push_back({util::pluralize("app/plural/games", displayCount), ChipTone::OnBanner});
+    }
+    if (meta->isRetro) {
+        content.chips.push_back({"app/pc/badge_retro_pc"_i18n, ChipTone::OnBannerGold});
+    } else {
+        content.chips.push_back({"app/pc/badge_pc"_i18n, ChipTone::OnBanner});
+    }
+    content.ctaText = "app/collections/open_all"_i18n + "  \u2192";
+    const std::string idCopy = meta->id;
+    content.onCta = [this, idCopy]() { openCatalogFor(idCopy); };
+    content.onBack = [this]() { returnFocusToSidebar(); };
+
+    banner_->setContent(content, animateCrossfade);
+    updateRightNavigationRoutes();
+}
+
+void PcPane::rebuildPreviewCards(bool animateFade) {
+    if (!previewContentHost_) return;
     const PcEntryMeta* meta = findEntry(selectedId_);
     if (!meta) return;
 
@@ -541,28 +663,20 @@ void PcPane::rebuildPreviewPanel(bool animateFade) {
     previewImageToken_ = std::make_shared<bool>(true);
 
     brls::View* curFocus = brls::Application::getCurrentFocus();
-    const bool focusWasInRight = hubIsDescendantOf(curFocus, rightPanel_);
+    const bool focusWasInCards = hubIsDescendantOf(curFocus, previewContentHost_);
     int focusedCardIdx = -1;
-    const bool focusWasOnPrimary = (primaryActionBtn_ != nullptr && curFocus == primaryActionBtn_);
-    if (focusWasInRight && !focusWasOnPrimary) {
+    if (focusWasInCards) {
         for (size_t i = 0; i < previewCards_.size(); ++i) {
             if (curFocus == previewCards_[i]) {
                 focusedCardIdx = static_cast<int>(i);
                 break;
             }
         }
+        returnFocusToSidebar();
     }
-    if (focusWasInRight) returnFocusToSidebar();
 
-    previewRoot_ = nullptr;
-    primaryActionBtn_ = nullptr;
     previewCards_.clear();
-    rightPanel_->clearViews();
-
-    previewRoot_ = new brls::Box();
-    previewRoot_->setAxis(brls::Axis::COLUMN);
-    previewRoot_->setWidthPercentage(100.0f);
-    previewRoot_->setGrow(1.0f);
+    previewContentHost_->clearViews();
 
     auto& mgr = catalog::PcCatalogManager::instance();
     const bool loaded = mgr.isLoaded();
@@ -573,36 +687,7 @@ void PcPane::rebuildPreviewPanel(bool animateFade) {
         loadPreviewAsync(meta->id);
     }
 
-    int displayCount = meta->knownCount;
-    if (itPrev != previewCache_.end() && itPrev->second.totalCount >= 0) {
-        displayCount = itPrev->second.totalCount;
-    }
-
-    std::vector<HubHeroBanner::ChipSpec> chips;
-    if (displayCount > 0) {
-        chips.push_back({util::pluralize("app/plural/games", displayCount), ChipTone::OnBanner});
-    }
-    if (meta->isRetro) {
-        chips.push_back({"app/pc/badge_retro_pc"_i18n, ChipTone::OnBannerGold});
-    } else {
-        chips.push_back({"app/pc/badge_pc"_i18n, ChipTone::OnBanner});
-    }
-
-    const std::string idCopy = meta->id;
-    auto* banner = new HubHeroBanner(
-        meta->iconId,
-        meta->heroTitle,
-        meta->desc,
-        chips,
-        meta->color,
-        "app/collections/open_all"_i18n + "  \u2192",
-        [this, idCopy]() { openCatalogFor(idCopy); },
-        [this]() { returnFocusToSidebar(); }
-    );
-    primaryActionBtn_ = banner->button();
-    previewRoot_->addView(banner);
-
-    previewRoot_->addView(makeHubSectionHeading("app/collections/preview_heading"_i18n, hubReadableAccent(meta->color)));
+    previewContentHost_->addView(makeHubSectionHeading("app/collections/preview_heading"_i18n, hubReadableAccent(meta->color)));
 
     if (!loaded && !hasCache) {
         auto* empty = new EmptyState();
@@ -617,7 +702,7 @@ void PcPane::rebuildPreviewPanel(bool animateFade) {
             return true;
         });
         previewCards_.push_back(empty->actionView());
-        previewRoot_->addView(empty);
+        previewContentHost_->addView(empty);
     } else if (!loaded || itPrev == previewCache_.end() || !itPrev->second.loaded) {
         auto* loadingBox = new brls::Box();
         loadingBox->setGrow(1.0f);
@@ -628,7 +713,7 @@ void PcPane::rebuildPreviewPanel(bool animateFade) {
         lbl->setTextColor(style::textSecondary());
         lbl->setText("app/common/loading"_i18n);
         loadingBox->addView(lbl);
-        previewRoot_->addView(loadingBox);
+        previewContentHost_->addView(loadingBox);
     } else if (itPrev->second.topGames.empty()) {
         auto* empty = new EmptyState();
         empty->setPaddingBottom(8.0f);
@@ -636,7 +721,7 @@ void PcPane::rebuildPreviewPanel(bool animateFade) {
                           "app/empty/collection_title"_i18n,
                           "app/pc/not_cached_sub"_i18n);
         empty->setFocusable(false);
-        previewRoot_->addView(empty);
+        previewContentHost_->addView(empty);
     } else {
         auto* row = new brls::Box();
         row->setAxis(brls::Axis::ROW);
@@ -661,62 +746,46 @@ void PcPane::rebuildPreviewPanel(bool animateFade) {
             previewCards_.push_back(card);
             row->addView(card);
         }
-        previewRoot_->addView(row);
+        previewContentHost_->addView(row);
     }
 
-    rightPanel_->addView(previewRoot_);
-    updateNavigationRoutes();
+    updateRightNavigationRoutes();
 
-    if (focusWasInRight) {
-        if (focusWasOnPrimary && primaryActionBtn_) {
-            brls::Application::giveFocus(primaryActionBtn_);
-        } else if (!previewCards_.empty()) {
+    if (focusWasInCards) {
+        if (!previewCards_.empty()) {
             int idx = (focusedCardIdx >= 0)
                 ? std::min(focusedCardIdx, static_cast<int>(previewCards_.size()) - 1)
                 : 0;
             brls::Application::giveFocus(previewCards_[static_cast<size_t>(idx)]);
-        } else if (primaryActionBtn_) {
-            brls::Application::giveFocus(primaryActionBtn_);
+        } else if (banner_ && banner_->button()) {
+            brls::Application::giveFocus(banner_->button());
         }
     }
 
-    if (animateFade && previewRoot_) {
-        previewRoot_->alpha.stop();
-        previewRoot_->alpha.reset(0.0f);
-        previewRoot_->alpha.addStep(1.0f, 160, brls::EasingFunction::quadraticOut);
-        previewRoot_->alpha.start();
+    if (animateFade && previewContentHost_) {
+        previewContentHost_->alpha.stop();
+        previewContentHost_->alpha.reset(0.0f);
+        previewContentHost_->alpha.addStep(1.0f, 90, brls::EasingFunction::quadraticOut);
+        previewContentHost_->alpha.start();
     }
 }
 
-void PcPane::updateNavigationRoutes() {
+void PcPane::updateRightNavigationRoutes() {
     brls::View* activeRow = defaultFocusView();
-    brls::View* rightTarget = !previewCards_.empty()
-        ? static_cast<brls::View*>(previewCards_[0])
-        : static_cast<brls::View*>(primaryActionBtn_);
+    brls::View* primaryActionBtn = banner_ ? banner_->button() : nullptr;
 
-    for (size_t i = 0; i < sidebarOrder_.size(); ++i) {
-        HubSidebarRow* row = sidebarOrder_[i];
-        if (!row) continue;
-        row->setCustomNavigationRoute(brls::FocusDirection::UP,
-            (i > 0) ? static_cast<brls::View*>(sidebarOrder_[i - 1]) : nullptr);
-        row->setCustomNavigationRoute(brls::FocusDirection::DOWN,
-            (i + 1 < sidebarOrder_.size()) ? static_cast<brls::View*>(sidebarOrder_[i + 1]) : nullptr);
-        row->setCustomNavigationRoute(brls::FocusDirection::LEFT, nullptr);
-        row->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightTarget);
-    }
-
-    if (primaryActionBtn_) {
-        primaryActionBtn_->setCustomNavigationRoute(brls::FocusDirection::LEFT, activeRow);
-        primaryActionBtn_->setCustomNavigationRoute(brls::FocusDirection::DOWN,
+    if (primaryActionBtn) {
+        primaryActionBtn->setCustomNavigationRoute(brls::FocusDirection::LEFT, activeRow);
+        primaryActionBtn->setCustomNavigationRoute(brls::FocusDirection::DOWN,
             !previewCards_.empty() ? static_cast<brls::View*>(previewCards_[0]) : nullptr);
-        primaryActionBtn_->setCustomNavigationRoute(brls::FocusDirection::UP, nullptr);
-        primaryActionBtn_->setCustomNavigationRoute(brls::FocusDirection::RIGHT, nullptr);
+        primaryActionBtn->setCustomNavigationRoute(brls::FocusDirection::UP, nullptr);
+        primaryActionBtn->setCustomNavigationRoute(brls::FocusDirection::RIGHT, nullptr);
     }
 
     for (size_t i = 0; i < previewCards_.size(); ++i) {
         brls::View* card = previewCards_[i];
         if (!card || !card->isFocusable()) continue;
-        card->setCustomNavigationRoute(brls::FocusDirection::UP, primaryActionBtn_);
+        card->setCustomNavigationRoute(brls::FocusDirection::UP, primaryActionBtn);
         card->setCustomNavigationRoute(brls::FocusDirection::DOWN, nullptr);
         card->setCustomNavigationRoute(brls::FocusDirection::LEFT,
             (i > 0) ? static_cast<brls::View*>(previewCards_[i - 1]) : activeRow);
@@ -819,7 +888,8 @@ void PcPane::loadCatalogWithProgress() {
                     previewCache_.clear();
                     buildEntries();
                     buildSidebar();
-                    rebuildPreviewPanel(true);
+                    updateBanner(false);
+                    rebuildPreviewCards(true);
                     notifyMetaChanged();
                     brls::Application::notify("app/pc/catalog_updated"_i18n);
                 } else {
@@ -879,6 +949,7 @@ void PcCategoriesView::onContentAvailable() {
         return true;
     }, true);
     registerAction("", brls::ControllerButton::BUTTON_RB, [](brls::View*) {
+        hb::showHomebrewSection();
         return true;
     }, true);
     registerAction("app/actions/search"_i18n, brls::ControllerButton::BUTTON_X, [this](brls::View*) {

@@ -1,5 +1,6 @@
 #include "HubComponents.hpp"
 
+#include "BannerArtCache.hpp"
 #include "ThemeManager.hpp"
 #include "VectorIcons.hpp"
 #include "style/UiTokens.hpp"
@@ -12,6 +13,13 @@ using namespace brls::literals;
 namespace ui {
 
 namespace {
+
+constexpr float kBannerCrossfadeMs = 90.0f;
+
+float cubicOut(float u) {
+    float inv = 1.0f - std::clamp(u, 0.0f, 1.0f);
+    return 1.0f - inv * inv * inv;
+}
 
 float srgbLuminance(NVGcolor c) {
     auto lin = [](float v) {
@@ -34,53 +42,6 @@ std::string flattenSingleParagraph(std::string text) {
     while (!out.empty() && out.back() == ' ') out.pop_back();
     return out;
 }
-
-class HeroScrimOverlay : public brls::View {
-public:
-    HeroScrimOverlay(std::string iconId, HubBannerPalette pal)
-        : iconId_(std::move(iconId)), pal_(pal) {
-        this->setFocusable(false);
-    }
-
-    void draw(NVGcontext* vg, float x, float y, float width, float height,
-              brls::Style, brls::FrameContext*) override {
-        // Atmospheric radial spotlight behind the right-hand watermark
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, x, y, width, height, 18.0f);
-        nvgFillPaint(vg, this->a(nvgRadialGradient(
-            vg, x + width * 0.68f, y + height * 0.46f, 18.0f, width * 0.54f,
-            nvgRGBA(255, 255, 255, 42), nvgRGBA(255, 255, 255, 0))));
-        nvgFill(vg);
-
-        // Large decorative vector watermark (uniformly soft frosted opacity)
-        nvgSave(vg);
-        nvgIntersectScissor(vg, x, y, width, height);
-        nvgGlobalAlpha(vg, 0.20f * this->getAlpha());
-        drawVectorIcon(vg, iconId_, x + width * 0.70f, y + height * 0.50f, 2.25f,
-                       nvgRGBA(255, 255, 255, 220),
-                       hubWithAlpha(pal_.midCol, 220));
-        nvgRestore(vg);
-
-        // Top glass sheen
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, x + 1.0f, y + 1.0f, width - 2.0f, height * 0.42f, 17.0f);
-        nvgFillPaint(vg, this->a(nvgLinearGradient(
-            vg, x, y, x, y + height * 0.42f,
-            nvgRGBA(255, 255, 255, 40), nvgRGBA(255, 255, 255, 0))));
-        nvgFill(vg);
-
-        // Subtle inner light rim
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, x + 0.5f, y + 0.5f, width - 1.0f, height - 1.0f, 18.0f);
-        nvgStrokeColor(vg, this->a(nvgRGBA(255, 255, 255, 62)));
-        nvgStrokeWidth(vg, 1.2f);
-        nvgStroke(vg);
-    }
-
-private:
-    std::string iconId_;
-    HubBannerPalette pal_;
-};
 
 void chipColors(ChipTone tone, NVGcolor& bg, NVGcolor& fg, NVGcolor& border) {
     const bool light = style::isLight();
@@ -301,6 +262,7 @@ HubSidebarRow::HubSidebarRow(const std::string& iconId,
     : iconId_(iconId),
       iconColor_(hubReadableAccent(iconColor)),
       iconPreserveOwnColors_(iconPreserveOwnColors),
+      lastCountText_(countText),
       onFocus_(std::move(onFocus)),
       onActivate_(std::move(onActivate)),
       onTouchSelect_(std::move(onTouchSelect)) {
@@ -380,7 +342,22 @@ void HubSidebarRow::setSelected(bool selected) {
 }
 
 void HubSidebarRow::setCountText(const std::string& text) {
+    if (text == lastCountText_) return;
+    lastCountText_ = text;
     if (countLabel_) countLabel_->setText(text);
+}
+
+void HubSidebarRow::setRightNavigationHandler(std::function<brls::View*()> handler) {
+    onNavigateRight_ = std::move(handler);
+}
+
+brls::View* HubSidebarRow::getNextFocus(brls::FocusDirection direction, brls::View* currentView) {
+    if (direction == brls::FocusDirection::RIGHT && onNavigateRight_) {
+        if (brls::View* target = onNavigateRight_()) {
+            return target;
+        }
+    }
+    return Box::getNextFocus(direction, currentView);
 }
 
 void HubSidebarRow::setStatusDot(bool visible, NVGcolor color) {
@@ -534,7 +511,6 @@ void HubSidebarRow::draw(NVGcontext* vg, float x, float y, float width, float he
         nvgFill(vg);
     }
 
-    updateTextColors();
     Box::draw(vg, x, y, width, height, style, ctx);
 }
 
@@ -544,7 +520,10 @@ HubHeroButton::HubHeroButton(const std::string& text,
                              NVGcolor focusTextColor,
                              std::function<void()> onClick,
                              std::function<void()> onBack)
-    : focusTextColor_(focusTextColor) {
+    : focusTextColor_(focusTextColor),
+      lastText_(text),
+      onClick_(std::move(onClick)),
+      onBack_(std::move(onBack)) {
     this->setFocusable(true);
     this->setHideHighlight(true);
     this->setHeight(48.0f);
@@ -565,17 +544,32 @@ HubHeroButton::HubHeroButton(const std::string& text,
     label_->setText(text);
     this->addView(label_);
 
-    this->registerClickAction([onClick](brls::View*) {
-        if (onClick) onClick();
+    this->registerClickAction([this](brls::View*) {
+        if (onClick_) onClick_();
         return true;
     });
 
-    if (onBack) {
-        this->registerAction("hints/back"_i18n, brls::ControllerButton::BUTTON_B, [onBack](brls::View*) {
-            onBack();
+    this->registerAction("hints/back"_i18n, brls::ControllerButton::BUTTON_B, [this](brls::View*) {
+        if (onBack_) {
+            onBack_();
             return true;
-        });
+        }
+        return false;
+    });
+}
+
+void HubHeroButton::setContent(const std::string& text,
+                               NVGcolor focusTextColor,
+                               std::function<void()> onClick,
+                               std::function<void()> onBack) {
+    focusTextColor_ = focusTextColor;
+    onClick_ = std::move(onClick);
+    onBack_ = std::move(onBack);
+    if (label_ && lastText_ != text) {
+        lastText_ = text;
+        label_->setText(text);
     }
+    this->invalidate();
 }
 
 void HubHeroButton::draw(NVGcontext* vg, float x, float y, float width, float height,
@@ -641,29 +635,14 @@ void HubHeroButton::draw(NVGcontext* vg, float x, float y, float width, float he
 
 // ---- HubHeroBanner ---------------------------------------------------------
 
-HubHeroBanner::HubHeroBanner(const std::string& iconId,
-                             const std::string& title,
-                             const std::string& desc,
-                             const std::vector<ChipSpec>& chips,
-                             NVGcolor baseColor,
-                             const std::string& ctaText,
-                             std::function<void()> onCta,
-                             std::function<void()> onBack)
-    : iconId_(iconId), pal_(hubPaletteFromColor(baseColor)) {
+HubHeroBanner::HubHeroBanner()
+    : alive_(std::make_shared<std::atomic<bool>>(true)) {
     this->setFocusable(false);
     this->setWidthPercentage(100.0f);
     this->setHeight(178.0f);
     this->setCornerRadius(18.0f);
     this->setAxis(brls::Axis::COLUMN);
     this->setMarginBottom(16.0f);
-
-    auto* scrim = new HeroScrimOverlay(iconId, pal_);
-    scrim->setPositionType(brls::PositionType::ABSOLUTE);
-    scrim->setPositionTop(0.0f);
-    scrim->setPositionLeft(0.0f);
-    scrim->setWidthPercentage(100.0f);
-    scrim->setHeightPercentage(100.0f);
-    this->addView(scrim);
 
     // Explicit 178px height so Yoga never misresolves 100% height inside rightPanel
     auto* fgRow = new brls::Box();
@@ -682,55 +661,260 @@ HubHeroBanner::HubHeroBanner(const std::string& iconId,
     infoCol->setShrink(1.0f);
     infoCol->setMarginRight(24.0f);
 
-    if (!chips.empty()) {
-        auto* pillsRow = new brls::Box();
-        pillsRow->setAxis(brls::Axis::ROW);
-        pillsRow->setAlignItems(brls::AlignItems::CENTER);
-        for (size_t i = 0; i < chips.size(); ++i) {
-            if (chips[i].text.empty()) continue;
-            pillsRow->addView(makeStatusChip(chips[i].text, chips[i].tone, pillsRow->getChildren().empty() ? 0.0f : 8.0f));
-        }
-        if (!pillsRow->getChildren().empty()) {
-            infoCol->addView(pillsRow);
-        }
-    }
+    pillsRow_ = new brls::Box();
+    pillsRow_->setAxis(brls::Axis::ROW);
+    pillsRow_->setAlignItems(brls::AlignItems::CENTER);
+    pillsRow_->setVisibility(brls::Visibility::GONE);
+    infoCol->addView(pillsRow_);
 
-    auto* titleLbl = new brls::Label();
-    titleLbl->setFontSize(30.0f);
-    titleLbl->setSingleLine(true);
-    titleLbl->setIsWrapping(false);
-    titleLbl->setMaxLines(1);
-    titleLbl->setAutoAnimate(false);
-    titleLbl->setTextColor(nvgRGB(255, 255, 255));
-    titleLbl->setMarginTop(10.0f);
-    titleLbl->setText(title);
-    infoCol->addView(titleLbl);
+    titleLbl_ = new brls::Label();
+    titleLbl_->setFontSize(30.0f);
+    titleLbl_->setSingleLine(true);
+    titleLbl_->setIsWrapping(false);
+    titleLbl_->setMaxLines(1);
+    titleLbl_->setAutoAnimate(false);
+    titleLbl_->setTextColor(nvgRGB(255, 255, 255));
+    titleLbl_->setMarginTop(0.0f);
+    infoCol->addView(titleLbl_);
 
-    std::string cleanDesc = flattenSingleParagraph(desc);
-    if (!cleanDesc.empty()) {
-        auto* descLbl = new brls::Label();
-        descLbl->setFontSize(style::kFontBody);
-        descLbl->setMaxLines(2);
-        descLbl->setLineHeight(1.25f);
-        descLbl->setAutoAnimate(false);
-        descLbl->setTextColor(nvgRGBA(255, 255, 255, 225));
-        descLbl->setMarginTop(5.0f);
-        descLbl->setText(cleanDesc);
-        infoCol->addView(descLbl);
-    }
+    descLbl_ = new brls::Label();
+    descLbl_->setFontSize(style::kFontBody);
+    descLbl_->setMaxLines(2);
+    descLbl_->setLineHeight(1.25f);
+    descLbl_->setAutoAnimate(false);
+    descLbl_->setTextColor(nvgRGBA(255, 255, 255, 225));
+    descLbl_->setMarginTop(5.0f);
+    descLbl_->setVisibility(brls::Visibility::GONE);
+    infoCol->addView(descLbl_);
 
     fgRow->addView(infoCol);
 
-    if (!ctaText.empty() && onCta) {
-        ctaBtn_ = new HubHeroButton(ctaText, pal_.startCol, std::move(onCta), std::move(onBack));
-        fgRow->addView(ctaBtn_);
-    }
+    ctaBtn_ = new HubHeroButton(
+        "",
+        nvgRGB(255, 255, 255),
+        [this]() { if (onCta_) onCta_(); },
+        [this]() { if (onBack_) onBack_(); }
+    );
+    ctaBtn_->setVisibility(brls::Visibility::GONE);
+    fgRow->addView(ctaBtn_);
 
     this->addView(fgRow);
 }
 
+HubHeroBanner::HubHeroBanner(const std::string& iconId,
+                             const std::string& title,
+                             const std::string& desc,
+                             const std::vector<ChipSpec>& chips,
+                             NVGcolor baseColor,
+                             const std::string& ctaText,
+                             std::function<void()> onCta,
+                             std::function<void()> onBack)
+    : HubHeroBanner() {
+    Content c;
+    c.iconId = iconId;
+    c.title = title;
+    c.desc = desc;
+    c.chips = chips;
+    c.baseColor = baseColor;
+    c.ctaText = ctaText;
+    c.onCta = std::move(onCta);
+    c.onBack = std::move(onBack);
+    setContent(c, false);
+}
+
+HubHeroBanner::~HubHeroBanner() {
+    if (alive_) alive_->store(false);
+}
+
+HubBannerPalette HubHeroBanner::blendedPalette(float t) const {
+    if (!hasPrev_ || t >= 1.0f) return currPal_;
+    return {
+        hubBlendColor(prevPal_.startCol, currPal_.startCol, t),
+        hubBlendColor(prevPal_.midCol, currPal_.midCol, t),
+        hubBlendColor(prevPal_.endCol, currPal_.endCol, t)
+    };
+}
+
+void HubHeroBanner::setContent(const Content& c, bool animateCrossfade) {
+    const HubBannerPalette targetPal = c.paletteOverride.has_value()
+        ? *c.paletteOverride
+        : hubPaletteFromColor(c.baseColor);
+
+    if (animateCrossfade && hasContent_) {
+        float prevT = 1.0f;
+        if (hasPrev_) {
+            float elapsed = std::chrono::duration<float, std::milli>(
+                std::chrono::steady_clock::now() - transitionStart_).count();
+            prevT = cubicOut(elapsed / kBannerCrossfadeMs);
+        }
+        prevPal_ = blendedPalette(prevT);
+        prevIconId_ = currIconId_;
+        prevArtPath_ = currArtPath_;
+        hasPrev_ = true;
+        transitionStart_ = std::chrono::steady_clock::now();
+    } else {
+        hasPrev_ = false;
+        prevPal_ = targetPal;
+        prevIconId_.clear();
+        prevArtPath_.clear();
+    }
+
+    currIconId_ = c.iconId;
+    currArtPath_ = c.artResPath;
+    currPal_ = targetPal;
+    hasContent_ = true;
+    onCta_ = c.onCta;
+    onBack_ = c.onBack;
+    artFading_ = false;
+
+    if (!currArtPath_.empty()) {
+        auto tex = BannerArtCache::instance().getTexture(currArtPath_);
+        if (tex.handle <= 0) {
+            auto alive = alive_;
+            std::string pathCopy = currArtPath_;
+            BannerArtCache::instance().request(pathCopy, alive, [this, alive, pathCopy]() {
+                if (!alive->load()) return;
+                if (currArtPath_ == pathCopy) {
+                    artFadeStart_ = std::chrono::steady_clock::now();
+                    artFading_ = true;
+                    this->invalidate();
+                }
+            });
+        }
+    }
+
+    if (pillsRow_ && lastChips_ != c.chips) {
+        lastChips_ = c.chips;
+        pillsRow_->clearViews();
+        for (const auto& chip : c.chips) {
+            if (chip.text.empty()) continue;
+            pillsRow_->addView(makeStatusChip(
+                chip.text, chip.tone,
+                pillsRow_->getChildren().empty() ? 0.0f : 8.0f));
+        }
+        const bool hasPills = !pillsRow_->getChildren().empty();
+        pillsRow_->setVisibility(hasPills ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        if (titleLbl_) titleLbl_->setMarginTop(hasPills ? 10.0f : 0.0f);
+    }
+
+    if (titleLbl_ && lastTitle_ != c.title) {
+        lastTitle_ = c.title;
+        titleLbl_->setText(c.title);
+    }
+
+    if (descLbl_) {
+        std::string cleanDesc = flattenSingleParagraph(c.desc);
+        if (cleanDesc.empty()) {
+            if (!lastDesc_.empty() || descLbl_->getVisibility() != brls::Visibility::GONE) {
+                lastDesc_.clear();
+                descLbl_->setText("");
+                descLbl_->setVisibility(brls::Visibility::GONE);
+            }
+        } else {
+            if (descLbl_->getVisibility() != brls::Visibility::VISIBLE) {
+                descLbl_->setVisibility(brls::Visibility::VISIBLE);
+            }
+            if (lastDesc_ != cleanDesc) {
+                lastDesc_ = cleanDesc;
+                descLbl_->setText(cleanDesc);
+            }
+        }
+    }
+
+    if (ctaBtn_) {
+        if (!c.ctaText.empty() && c.onCta) {
+            ctaBtn_->setVisibility(brls::Visibility::VISIBLE);
+            ctaBtn_->setContent(
+                c.ctaText,
+                currPal_.startCol,
+                [this]() { if (onCta_) onCta_(); },
+                [this]() { if (onBack_) onBack_(); }
+            );
+        } else {
+            ctaBtn_->setVisibility(brls::Visibility::GONE);
+        }
+    }
+
+    this->invalidate();
+}
+
+void HubHeroBanner::drawArtLayer(NVGcontext* vg,
+                                 float x, float y, float width, float height,
+                                 const std::string& artPath,
+                                 const std::string& iconId,
+                                 const HubBannerPalette& pal,
+                                 float layerAlpha) {
+    if (layerAlpha <= 0.005f) return;
+
+    BannerArtCache::TexInfo tex;
+    if (!artPath.empty()) {
+        tex = BannerArtCache::instance().getTexture(artPath);
+    }
+
+    if (tex.handle > 0 && tex.width > 0 && tex.height > 0) {
+        const float artW = std::min(470.0f, width * 0.62f);
+        const float scale = std::max(artW / static_cast<float>(tex.width),
+                                     height / static_cast<float>(tex.height));
+        const float drawW = static_cast<float>(tex.width) * scale;
+        const float drawH = static_cast<float>(tex.height) * scale;
+        const float ox = x + width - drawW;
+        const float oy = y + (height - drawH) * 0.5f;
+
+        NVGpaint imgPaint = nvgImagePattern(vg, ox, oy, drawW, drawH, 0.0f, tex.handle, layerAlpha);
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, x, y, width, height, 18.0f);
+        nvgFillPaint(vg, this->a(imgPaint));
+        nvgFill(vg);
+        return;
+    }
+
+    // Fallback atmospheric spotlight + vector watermark when artwork is absent or still decoding
+    const unsigned char spotA = static_cast<unsigned char>(42.0f * layerAlpha);
+    nvgBeginPath(vg);
+    nvgRoundedRect(vg, x, y, width, height, 18.0f);
+    nvgFillPaint(vg, this->a(nvgRadialGradient(
+        vg, x + width * 0.68f, y + height * 0.46f, 18.0f, width * 0.54f,
+        nvgRGBA(255, 255, 255, spotA), nvgRGBA(255, 255, 255, 0))));
+    nvgFill(vg);
+
+    if (!iconId.empty()) {
+        nvgSave(vg);
+        nvgIntersectScissor(vg, x, y, width, height);
+        nvgGlobalAlpha(vg, 0.20f * layerAlpha * this->getAlpha());
+        drawVectorIcon(vg, iconId, x + width * 0.70f, y + height * 0.50f, 2.25f,
+                       nvgRGBA(255, 255, 255, 220),
+                       hubWithAlpha(pal.midCol, 220));
+        nvgRestore(vg);
+    }
+}
+
 void HubHeroBanner::draw(NVGcontext* vg, float x, float y, float width, float height,
                          brls::Style style, brls::FrameContext* ctx) {
+    float t = 1.0f;
+    if (hasPrev_) {
+        const float elapsed = std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - transitionStart_).count();
+        t = cubicOut(elapsed / kBannerCrossfadeMs);
+        if (t >= 1.0f) {
+            hasPrev_ = false;
+            t = 1.0f;
+        }
+    }
+
+    float artFade = 1.0f;
+    if (artFading_) {
+        const float elapsed = std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - artFadeStart_).count();
+        artFade = cubicOut(elapsed / kBannerCrossfadeMs);
+        if (artFade >= 1.0f) {
+            artFading_ = false;
+            artFade = 1.0f;
+        }
+    }
+
+    const HubBannerPalette pal = blendedPalette(t);
+
+    // 1. Soft ambient drop shadow
     NVGpaint shadow = nvgBoxGradient(
         vg, x + 2.0f, y + 6.0f, width - 4.0f, height, 18.0f, 18.0f,
         this->a(nvgRGBA(12, 18, 32, style::isLight() ? 48 : 110)),
@@ -740,13 +924,68 @@ void HubHeroBanner::draw(NVGcontext* vg, float x, float y, float width, float he
     nvgFillPaint(vg, shadow);
     nvgFill(vg);
 
+    // 2. Base gradient rounded banner
     nvgBeginPath(vg);
     nvgRoundedRect(vg, x, y, width, height, 18.0f);
     nvgFillPaint(vg, this->a(nvgLinearGradient(
-        vg, x, y, x + width, y + height, pal_.startCol, pal_.endCol)));
+        vg, x, y, x + width, y + height, pal.startCol, pal.endCol)));
     nvgFill(vg);
 
+    // 3. Artwork / watermark layer(s) drawn inside the unified rounded banner contour
+    if (hasPrev_ && t < 1.0f) {
+        const bool sameArt = (!currArtPath_.empty() && currArtPath_ == prevArtPath_ &&
+                              BannerArtCache::instance().getTexture(currArtPath_).handle > 0);
+        if (sameArt) {
+            drawArtLayer(vg, x, y, width, height, currArtPath_, currIconId_, pal, 1.0f);
+        } else {
+            drawArtLayer(vg, x, y, width, height, prevArtPath_, prevIconId_, pal, 1.0f - t);
+            drawArtLayer(vg, x, y, width, height, currArtPath_, currIconId_, pal, t * artFade);
+        }
+    } else {
+        if (artFading_ && artFade < 1.0f) {
+            drawArtLayer(vg, x, y, width, height, "", currIconId_, pal, 1.0f - artFade);
+        }
+        drawArtLayer(vg, x, y, width, height, currArtPath_, currIconId_, pal, artFade);
+    }
+
+    // 4. Subtle left-side text-readability color wash + bottom dark vignette
+    const bool currArtReady = !currArtPath_.empty() &&
+        BannerArtCache::instance().getTexture(currArtPath_).handle > 0;
+    if (currArtReady || (hasPrev_ && !prevArtPath_.empty())) {
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, x, y, width, height, 18.0f);
+        nvgFillPaint(vg, this->a(nvgLinearGradient(
+            vg, x + width * 0.25f, y, x + width * 0.65f, y,
+            hubWithAlpha(pal.startCol, 150), hubWithAlpha(pal.startCol, 0))));
+        nvgFill(vg);
+
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, x, y, width, height, 18.0f);
+        nvgFillPaint(vg, this->a(nvgLinearGradient(
+            vg, x, y + height * 0.45f, x, y + height,
+            nvgRGBA(0, 0, 0, 0), nvgRGBA(0, 0, 0, 48))));
+        nvgFill(vg);
+    }
+
+    // 5. Top glass sheen & inner light rim
+    nvgBeginPath(vg);
+    nvgRoundedRect(vg, x + 1.0f, y + 1.0f, width - 2.0f, height * 0.42f, 17.0f);
+    nvgFillPaint(vg, this->a(nvgLinearGradient(
+        vg, x, y, x, y + height * 0.42f,
+        nvgRGBA(255, 255, 255, currArtReady ? 30 : 40), nvgRGBA(255, 255, 255, 0))));
+    nvgFill(vg);
+
+    nvgBeginPath(vg);
+    nvgRoundedRect(vg, x + 0.5f, y + 0.5f, width - 1.0f, height - 1.0f, 18.0f);
+    nvgStrokeColor(vg, this->a(nvgRGBA(255, 255, 255, 62)));
+    nvgStrokeWidth(vg, 1.2f);
+    nvgStroke(vg);
+
     Box::draw(vg, x, y, width, height, style, ctx);
+
+    if (hasPrev_ || artFading_) {
+        this->invalidate();
+    }
 }
 
 // ---- Section Heading & Managed List Row -----------------------------------

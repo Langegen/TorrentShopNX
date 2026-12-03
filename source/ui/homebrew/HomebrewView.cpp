@@ -991,10 +991,10 @@ void HomebrewView::onContentAvailable() {
     }
 
     registerAction("", brls::ControllerButton::BUTTON_RB, [](brls::View*) {
-        hb::showRetroSection();
         return true;
     }, true);
     registerAction("", brls::ControllerButton::BUTTON_LB, [](brls::View*) {
+        hb::showPcSection();
         return true;
     }, true);
     registerAction("", brls::ControllerButton::BUTTON_RT, [this](brls::View*) {

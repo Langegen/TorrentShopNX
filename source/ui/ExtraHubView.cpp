@@ -30,14 +30,14 @@ void ExtraHubView::onContentAvailable() {
     }
 
     registerAction("", brls::ControllerButton::BUTTON_LB, [this](brls::View*) {
-        if (activeTab_ == SectionTab::Retro) switchToTab(SectionTab::Homebrew, true);
-        else if (activeTab_ == SectionTab::PcGames) switchToTab(SectionTab::Retro, true);
+        if (activeTab_ == SectionTab::PcGames) switchToTab(SectionTab::Retro, true);
+        else if (activeTab_ == SectionTab::Homebrew) switchToTab(SectionTab::PcGames, true);
         return true;
     }, true);
 
     registerAction("", brls::ControllerButton::BUTTON_RB, [this](brls::View*) {
-        if (activeTab_ == SectionTab::Homebrew) switchToTab(SectionTab::Retro, true);
-        else if (activeTab_ == SectionTab::Retro) switchToTab(SectionTab::PcGames, true);
+        if (activeTab_ == SectionTab::Retro) switchToTab(SectionTab::PcGames, true);
+        else if (activeTab_ == SectionTab::PcGames) switchToTab(SectionTab::Homebrew, true);
         return true;
     }, true);
 

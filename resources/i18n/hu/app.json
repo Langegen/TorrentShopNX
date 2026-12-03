@@ -7,7 +7,7 @@
         "settings": "Beállítások",
         "footer": "TorrentShopNX v2.4 | Játékok a katalógusban: {0}",
         "disclaimer": "Az alkalmazás torrentprotokollokat használ. Használat előtt tájékozódj a helyi szabályokról. A szerzők a visszaélésekért nem vállalnak felelősséget.",
-        "retro_games": "Homebrew, retro és PC",
+        "retro_games": "Retro, PC és Homebrew",
         "exit_confirm_active_download": "Biztosan kilépsz?\nMég folyamatban van egy letöltés."
     },
     "common": {
@@ -73,7 +73,7 @@
         "item_new_release_desc": "Friss kiadások",
         "item_top_100_name": "Top 100",
         "item_top_100_desc": "A legjobbra értékeltek a Metacriticen",
-        "item_ports_homebrew_name": "Portok és homebrew",
+        "item_ports_homebrew_name": "Portok",
         "item_ports_homebrew_desc": "PC-s játékok és rajongói átiratok",
         "item_action_adventure_name": "Akció és kaland",
         "item_action_adventure_desc": "Küzdelem, üldözés, kincs",
@@ -1560,8 +1560,8 @@
         "autostart_on": "Automatikus indítás: be",
         "dash_card_title": "HOMEBREW",
         "dash_loading": "A katalógus betöltése",
-        "dash_meta": "Appok, emulátorok és PC-katalógus",
-        "dash_title": "HOMEBREW, RETRÓ ÉS PC",
+        "dash_meta": "Emulátorok, PC-katalógus és appok",
+        "dash_title": "RETRÓ, PC ÉS HOMEBREW",
         "dash_total_sub": "alkalmazás, ebből {} telepítve",
         "dash_updates_sub": "telepített alkalmazások frissítései",
         "later": "Később.",

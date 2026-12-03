@@ -16,6 +16,7 @@
 namespace ui {
 
 class CollectionSidebarRow;
+class HubHeroBanner;
 
 struct PreviewGameItem {
     Game game;
@@ -53,9 +54,11 @@ private:
     void applyPanelTheme();
     void buildEntriesList();
     void rebuildSidebar();
-    void rebuildPreviewPanel(bool animateFade);
+    void updateBanner(bool animateCrossfade);
+    void rebuildPreviewCards(bool animateFade);
+    void flushPreviewCards(bool animateFade);
     void updateHeaderStats();
-    void updateNavigationRoutes();
+    void updateRightNavigationRoutes();
 
     void selectItem(const std::string& id, bool immediate);
     void openSection(const std::string& id);
@@ -72,7 +75,8 @@ private:
 
     std::string selectedId_ = "all_catalog";
     uint64_t previewDebounceGen_ = 0;
-    std::chrono::steady_clock::time_point lastPreviewRebuild_{};
+    size_t debounceDelayId_ = 0;
+    bool previewCardsPending_ = false;
 
     std::mutex priorityMutex_;
     std::string priorityCollectionId_;
@@ -86,8 +90,8 @@ private:
     size_t cachedOfficialCount_ = 0;
     bool cachedOfficialValid_ = false;
 
-    brls::Box* previewRoot_ = nullptr;
-    brls::Box* openAllBtn_ = nullptr;
+    HubHeroBanner* banner_ = nullptr;
+    brls::Box* previewContentHost_ = nullptr;
     std::vector<brls::Box*> previewCards_;
 
     BRLS_BIND(brls::Label, headerTitle, "headerTitle");

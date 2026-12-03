@@ -7,7 +7,7 @@
         "settings": "Settings",
         "footer": "TorrentShopNX v2.4 | Games in catalog: {0}",
         "disclaimer": "Disclaimer: Uses torrent protocols. Verify local torrent laws before use. Authors accept no liability for misuse.",
-        "retro_games": "Homebrew, Retro & PC",
+        "retro_games": "Retro, PC & Homebrew",
         "exit_confirm_active_download": "Are you sure you want to exit?\nAn active download is in progress."
     },
     "common": {
@@ -73,7 +73,7 @@
         "item_new_release_desc": "Fresh releases",
         "item_top_100_name": "Top 100",
         "item_top_100_desc": "Top rated on Metacritic",
-        "item_ports_homebrew_name": "Ports & Homebrew",
+        "item_ports_homebrew_name": "Ports",
         "item_ports_homebrew_desc": "PC games and fan-made",
         "item_action_adventure_name": "Action & Adventure",
         "item_action_adventure_desc": "Fights, chases, treasure",
@@ -1581,8 +1581,8 @@
         "autostart_on": "Autostart: on",
         "dash_card_title": "HOMEBREW",
         "dash_loading": "Loading the catalog",
-        "dash_meta": "Apps, emulators and PC catalog",
-        "dash_title": "HOMEBREW, RETRO & PC",
+        "dash_meta": "Emulators, PC catalog and apps",
+        "dash_title": "RETRO, PC & HOMEBREW",
         "dash_total_sub": "apps, {} installed",
         "dash_updates_sub": "updates for installed apps",
         "later": "Later",

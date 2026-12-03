@@ -17,6 +17,7 @@ namespace ui {
 
 class HubSidebarPanel;
 class HubSidebarRow;
+class HubHeroBanner;
 class HubGamePreviewCard;
 
 struct RetroPreviewData {
@@ -51,9 +52,11 @@ public:
 private:
     void buildSidebar();
     void selectItem(const std::string& id, bool immediate);
-    void rebuildPreviewPanel(bool animateFade);
-    void buildEmulatorSummaryPreview();
-    void updateNavigationRoutes();
+    void updateBanner(bool animateCrossfade);
+    void rebuildPreviewCards(bool animateFade);
+    void flushPreviewCards(bool animateFade);
+    void buildEmulatorSummaryCards();
+    void updateRightNavigationRoutes();
     void returnFocusToSidebar();
 
     void refreshGameCountsAndStatuses();
@@ -65,8 +68,8 @@ private:
     std::vector<HubSidebarRow*> sidebarOrder_;
 
     brls::Box* rightPanel_ = nullptr;
-    brls::Box* previewRoot_ = nullptr;
-    brls::Box* primaryActionBtn_ = nullptr;
+    HubHeroBanner* banner_ = nullptr;
+    brls::Box* previewContentHost_ = nullptr;
     std::vector<brls::View*> previewCards_;
 
     std::string selectedId_;
@@ -75,7 +78,9 @@ private:
     std::unordered_set<std::string> previewLoading_;
 
     uint64_t previewDebounceGen_ = 0;
-    std::chrono::steady_clock::time_point lastPreviewRebuild_{};
+    size_t debounceDelayId_ = 0;
+    bool previewCardsPending_ = false;
+    bool prewarmed_ = false;
     std::shared_ptr<bool> previewImageToken_;
     std::shared_ptr<std::atomic<bool>> alive_;
 };

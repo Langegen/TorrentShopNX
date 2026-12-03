@@ -7,7 +7,7 @@
         "settings": "الإعدادات",
         "footer": "TorrentShopNX v2.17 | الألعاب في الكتالوج: {0}",
         "disclaimer": "إخلاء مسؤولية: يستخدم هذا التطبيق بروتوكولات التورنت. يرجى مراجعة القوانين المحلية قبل الاستخدام. لا يتحمل المطورون أي مسؤولية عن سوء الاستخدام.",
-        "retro_games": "هوم برو، ريترو وحاسوب",
+        "retro_games": "ريترو، حاسوب وهوم برو",
         "exit_confirm_active_download": "هل أنت متأكد من رغبتك في الخروج؟\nهناك تنزيل نشط قيد التقدم."
     },
     "common": {
@@ -73,7 +73,7 @@
         "item_new_release_desc": "أحدث الإضافات",
         "item_top_100_name": "أفضل 100",
         "item_top_100_desc": "الأعلى تقييمًا",
-        "item_ports_homebrew_name": "بورتات وهومبرو",
+        "item_ports_homebrew_name": "بورتات",
         "item_ports_homebrew_desc": "منقولة ومستقلة",
         "item_action_adventure_name": "أكشن ومغامرات",
         "item_action_adventure_desc": "قتال ومطاردة وكنوز",
@@ -1558,8 +1558,8 @@
         "autostart_on": "التشغيل التلقائي: مفعّل",
         "dash_card_title": "هوم برو",
         "dash_loading": "جارٍ تحميل الكتالوج",
-        "dash_meta": "التطبيقات والمحاكيات وكتالوج PC",
-        "dash_title": "التطبيقات والريترو وPC",
+        "dash_meta": "المحاكيات وكتالوج PC والتطبيقات",
+        "dash_title": "الريترو وPC والتطبيقات",
         "dash_total_sub": "تطبيقات، {} مثبتة",
         "dash_updates_sub": "تحديثات للتطبيقات المثبتة",
         "later": "لاحقًا",

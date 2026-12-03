@@ -7,7 +7,7 @@
         "settings": "Налаштування",
         "footer": "TorrentShopNX v2.4 | Ігор у каталозі: {0}",
         "disclaimer": "Disclaimer: Uses torrent protocols. Verify local torrent laws before use. Authors accept no liability for misuse.",
-        "retro_games": "Хоумбрю, ретро та ПК",
+        "retro_games": "Ретро, ПК та Хоумбрю",
         "exit_confirm_active_download": "Ви справді хочете вийти?\nЄ активне завантаження."
     },
     "common": {
@@ -73,7 +73,7 @@
         "item_new_release_desc": "Свіжі роздачі",
         "item_top_100_name": "Топ-100",
         "item_top_100_desc": "Найкращі за Metacritic",
-        "item_ports_homebrew_name": "Порти та Homebrew",
+        "item_ports_homebrew_name": "Порти",
         "item_ports_homebrew_desc": "Ігри з ПК і саморобки",
         "item_action_adventure_name": "Екшени та пригоди",
         "item_action_adventure_desc": "Бої, погоні, скарби",
@@ -1581,8 +1581,8 @@
         "autostart_on": "Автозапуск: увімк.",
         "dash_card_title": "ХОУМБРЮ",
         "dash_loading": "Каталог завантажується",
-        "dash_meta": "Програми, емулятори та каталог ПК",
-        "dash_title": "ХОУМБРЮ, РЕТРО І ПК",
+        "dash_meta": "Емулятори, каталог ПК та програми",
+        "dash_title": "РЕТРО, ПК ТА ХОУМБРЮ",
         "dash_total_sub": "програм, встановлено {}",
         "dash_updates_sub": "оновлень для встановлених програм",
         "later": "Пізніше",

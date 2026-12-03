@@ -6,9 +6,9 @@
 namespace ui {
 
 enum class SectionTab {
-    Homebrew,
     Retro,
-    PcGames
+    PcGames,
+    Homebrew
 };
 
 class SectionTabBar : public brls::Box {

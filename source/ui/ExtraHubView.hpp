@@ -20,7 +20,7 @@ class ExtraHubView : public brls::Activity {
 public:
     CONTENT_FROM_XML_RES("extra_hub_view.xml");
 
-    explicit ExtraHubView(SectionTab initialTab = SectionTab::Homebrew);
+    explicit ExtraHubView(SectionTab initialTab = SectionTab::Retro);
     ~ExtraHubView() override;
 
     void onContentAvailable() override;

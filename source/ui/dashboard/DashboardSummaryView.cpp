@@ -785,39 +785,39 @@ void DashboardSummaryView::buildRetroGamesSection() {
     addHeader("app/homebrew/dash_title"_i18n, "app/homebrew/dash_meta"_i18n);
     brls::Box* cardsRow = addCardsRow();
 
-    // Card 0: Homebrew store
+    // Card 0: Retro games & emulators
+    brls::Box* c0 = makeCard(kCardWidth, openRetro);
+    addCaption(c0, "app/dashboard/retro_c1_title"_i18n);
+    if (retroGames > 0) addIconValue(c0, Icon::Gamepad, std::to_string(retroGames), style::textPrimary());
+    else addIconValue(c0, Icon::Gamepad, util::pluralize("app/plural/systems", systems), style::textSecondary(), kValueFontMid);
+    addSub(c0, util::pluralize("app/plural/systems", systems) + " · Tico", style::textSecondary());
+    cardsRow->addView(c0);
+
+    // Card 1: PC games catalog
+    brls::Box* c1 = makeCard(kCardWidth, openPc);
+    addCaption(c1, "app/dashboard/pc_c3_title"_i18n);
+    if (pcGames > 0) addIconValue(c1, Icon::Database, std::to_string(pcGames), style::textPrimary());
+    else addIconValue(c1, Icon::Database, "app/dashboard/pc_c3_val_empty"_i18n, style::textSecondary(), kValueFontMid);
+    addSub(c1, "app/dashboard/pc_c3_sub"_i18n, style::textSecondary());
+    cardsRow->addView(c1);
+
+    // Card 2: Homebrew store
     auto& store = homebrew::Catalog::instance();
-    brls::Box* c0 = makeCard(kCardWidth, openHomebrew);
-    addCaption(c0, "app/homebrew/dash_card_title"_i18n);
+    brls::Box* c2 = makeCard(kCardWidth, openHomebrew);
+    addCaption(c2, "app/homebrew/dash_card_title"_i18n);
     if (!store.loaded()) {
-        addIconValue(c0, Icon::Download, "…", style::textSecondary(), kValueFontMid);
-        addSub(c0, "app/homebrew/dash_loading"_i18n, style::textSecondary());
+        addIconValue(c2, Icon::Download, "…", style::textSecondary(), kValueFontMid);
+        addSub(c2, "app/homebrew/dash_loading"_i18n, style::textSecondary());
     } else if (const int updates = store.updatesAvailable(); updates > 0) {
-        addIconValue(c0, Icon::Update, std::to_string(updates), style::stateWarn());
-        addSub(c0, "app/homebrew/dash_updates_sub"_i18n, style::textSecondary());
+        addIconValue(c2, Icon::Update, std::to_string(updates), style::stateWarn());
+        addSub(c2, "app/homebrew/dash_updates_sub"_i18n, style::textSecondary());
     } else {
         int installed = 0;
         for (const auto& kv : *store.installedSnapshot())
             if (kv.second.present) ++installed;
-        addIconValue(c0, Icon::Puzzle, std::to_string(store.snapshot()->size()), style::textPrimary());
-        addSub(c0, brls::getStr("app/homebrew/dash_total_sub", std::to_string(installed)), style::textSecondary());
+        addIconValue(c2, Icon::Puzzle, std::to_string(store.snapshot()->size()), style::textPrimary());
+        addSub(c2, brls::getStr("app/homebrew/dash_total_sub", std::to_string(installed)), style::textSecondary());
     }
-    cardsRow->addView(c0);
-
-    // Card 1: Retro games & emulators
-    brls::Box* c1 = makeCard(kCardWidth, openRetro);
-    addCaption(c1, "app/dashboard/retro_c1_title"_i18n);
-    if (retroGames > 0) addIconValue(c1, Icon::Gamepad, std::to_string(retroGames), style::textPrimary());
-    else addIconValue(c1, Icon::Gamepad, util::pluralize("app/plural/systems", systems), style::textSecondary(), kValueFontMid);
-    addSub(c1, util::pluralize("app/plural/systems", systems) + " · Tico", style::textSecondary());
-    cardsRow->addView(c1);
-
-    // Card 2: PC games catalog
-    brls::Box* c2 = makeCard(kCardWidth, openPc);
-    addCaption(c2, "app/dashboard/pc_c3_title"_i18n);
-    if (pcGames > 0) addIconValue(c2, Icon::Database, std::to_string(pcGames), style::textPrimary());
-    else addIconValue(c2, Icon::Database, "app/dashboard/pc_c3_val_empty"_i18n, style::textSecondary(), kValueFontMid);
-    addSub(c2, "app/dashboard/pc_c3_sub"_i18n, style::textSecondary());
     cardsRow->addView(c2);
 
     wireCard(c0);

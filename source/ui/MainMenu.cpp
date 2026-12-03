@@ -524,11 +524,11 @@ void MainMenu::onTileClicked(int index) {
         case 0:
             brls::Application::pushActivity(new ui::CollectionsView());
             break;
-        case 1: {  // "Homebrew, retro and PC": opens on the tab used last
+        case 1: {  // "Retro, PC and Homebrew": opens on the tab used last
             const std::string sec = config::ConfigManager::instance().getHomebrewSection();
-            ui::SectionTab tab = ui::SectionTab::Homebrew;
-            if (sec == "retro") tab = ui::SectionTab::Retro;
-            else if (sec == "pc") tab = ui::SectionTab::PcGames;
+            ui::SectionTab tab = ui::SectionTab::Retro;
+            if (sec == "pc") tab = ui::SectionTab::PcGames;
+            else if (sec == "homebrew") tab = ui::SectionTab::Homebrew;
             brls::Application::pushActivity(new ui::ExtraHubView(tab));
             break;
         }
