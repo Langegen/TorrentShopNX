@@ -26,6 +26,7 @@
 #include "../catalog/retro_layout.h"
 #include "../catalog/retro_readiness.h"
 #include "../catalog/installed_retro_games.h"
+#include "../catalog/port_version.hpp"
 #include "../utils/big_file.h"
 #include "../utils/archive_utils.h"
 #include "../utils/file_ops.h"
@@ -1795,6 +1796,9 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
                               const std::string& magnet,
                               const std::string& release_title,
                               const std::string& topic_id,
+                              const std::string& release_version,
+                              const std::string& release_hash,
+                              const std::string& variant_id,
                               std::shared_ptr<installer::PortInstallPlan> plan,
                               int variant_index,
                               bool with_optional,
@@ -1868,6 +1872,21 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
         }
     }
 
+    // Restored downloads rebuild the plan. A recipe may have reordered its
+    // variants since enqueueing: the saved ID, not its old position, wins.
+    if (!variant_id.empty()) {
+        variant_index = plan->variantIndexForId(variant_id);
+        if (variant_index < 0) {
+            st->failed = true;
+            st->error = "app/ports/error_variant_unavailable"_i18n;
+            return;
+        }
+    }
+    if (plan->variants.empty()) {
+        st->failed = true;
+        st->error = "app/detail/auto_install_not_port"_i18n;
+        return;
+    }
     // -1: the user did not pick a version, use the one for the UI language.
     if (variant_index < 0 || variant_index >= static_cast<int>(plan->variants.size())) {
         variant_index = plan->default_variant_index;
@@ -2545,6 +2564,13 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
             : (variant.title_arg.empty() ? brls::getStr(variant.title_key) : brls::getStr(variant.title_key, variant.title_arg));
         record.game = plan->port_game_name;
         record.recipe_id = plan->recipe_id;
+        record.release_hash = catalog::installedPortReleaseHash(hash, magnet);
+        // Record the actual installed torrent. Only attach the captured
+        // catalog version when it belongs to that same content identity.
+        if (!record.release_hash.empty() &&
+            record.release_hash == catalog::portReleaseHash(release_hash)) {
+            record.version = release_version;
+        }
         record.installed_at = std::time(nullptr);
         record.files = resume->written;
         record.forwarder_tids = resume->forwarder_tids;
@@ -2829,6 +2855,10 @@ size_t DownloadManager::addPortInstall(const std::string& title,
     item.magnet = magnet;
     item.is_port_auto_install = true;
     item.port_plan = plan;
+    item.port_release_hash = catalog::portReleaseHash(magnet);
+    if (plan && variant_index >= 0 && variant_index < static_cast<int>(plan->variants.size())) {
+        item.port_variant_id = plan->variants[variant_index].id;
+    }
     item.selected_variant_index = variant_index;
     item.port_include_optional = with_optional;
     if (plan) {
@@ -3834,6 +3864,9 @@ void DownloadManager::handlePortAutoInstall(size_t index,
         const std::string title = item.title;
         const std::string topic_id = item.topic_id;
         auto plan = item.port_plan;
+        const std::string release_version = item.port_release_version;
+        const std::string release_hash = item.port_release_hash;
+        const std::string variant_id = item.port_variant_id;
         const int variant_idx = item.selected_variant_index;
         const bool with_optional = item.port_include_optional;
         if (!item.port_resume) item.port_resume = std::make_shared<PortInstallResume>();
@@ -3842,8 +3875,8 @@ void DownloadManager::handlePortAutoInstall(size_t index,
         item.dl_speed_last_at = now;
 
         item.port_install_worker = std::make_shared<std::future<void>>(
-            std::async(std::launch::async, [source, local_backend, remote_url, hash, magnet, title, topic_id, plan, variant_idx, with_optional, cancel, pause, st, resume]() {
-                portInstallWorker(source, local_backend, remote_url, hash, magnet, title, topic_id, plan, variant_idx, with_optional, cancel, pause, st, resume);
+            std::async(std::launch::async, [source, local_backend, remote_url, hash, magnet, title, topic_id, release_version, release_hash, variant_id, plan, variant_idx, with_optional, cancel, pause, st, resume]() {
+                portInstallWorker(source, local_backend, remote_url, hash, magnet, title, topic_id, release_version, release_hash, variant_id, plan, variant_idx, with_optional, cancel, pause, st, resume);
             }));
         item.port_install_dispatched = true;
         util::logLine("download: port auto install started hash=" + hash +
@@ -3877,6 +3910,10 @@ void DownloadManager::handlePortAutoInstall(size_t index,
             if (!item.port_plan && st->resolved_plan) {
                 item.port_plan = st->resolved_plan;
                 item.selected_files = item.port_plan->getFilesForVariant(item.selected_variant_index, item.port_include_optional);
+            }
+            if (item.port_variant_id.empty() && item.port_plan && rv >= 0 &&
+                rv < static_cast<int>(item.port_plan->variants.size())) {
+                item.port_variant_id = item.port_plan->variants[rv].id;
             }
             if (!st->stage_label.empty()) {
                 item.install_stage_label = st->stage_label;
@@ -3962,6 +3999,14 @@ bool DownloadManager::startDownload(size_t index) {
     if (index >= queue_.size()) return false;
     auto& item = queue_[index];
     if (item.state != DownloadState::Queued) return false;
+    // Legacy queues stored only a positional variant index. Replanning that
+    // index after a recipe change could install a different language/engine.
+    // Keep this guard across retries; a fresh reviewed install gets a new item.
+    if (item.is_port_auto_install && item.port_variant_requires_review) {
+        item.state = DownloadState::Failed;
+        item.error_message = "app/ports/error_variant_unavailable"_i18n;
+        return false;
+    }
     if (hasOtherActiveWork(index)) {
         util::logLine("download: start deferred while another transfer owns the download slot");
         return false;

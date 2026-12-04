@@ -3,6 +3,7 @@
 #include <borealis.hpp>
 #include "../GameData.hpp"
 #include "../catalog/library_update_status.hpp"
+#include "../catalog/port_version.hpp"
 
 #include <atomic>
 #include <ctime>
@@ -64,6 +65,7 @@ struct LibraryItem {
 
     // Homebrew port installed by the auto-installer (its own section)
     bool isPort = false;
+    catalog::PortUpdateStatus portUpdateStatus = catalog::PortUpdateStatus::VersionUnavailable;
     std::string portKey;
     std::string portVariant;
     size_t portFiles = 0;

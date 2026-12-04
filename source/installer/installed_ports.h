@@ -23,6 +23,11 @@ struct InstalledPort {
     std::string variant_title;   // as shown when installing ("Русская версия (RUS)")
     std::string game;
     std::string recipe_id;
+    // Catalog release metadata captured when this installation was queued.
+    // This is the release's version, not the version of an NSP forwarder.
+    // Older manifests have neither field and must remain unverified.
+    std::string version;
+    std::string release_hash;    // canonical BTIH of the installed torrent
     std::time_t installed_at = 0;
     std::vector<std::string> files;          // absolute paths (sdmc:/...)
     std::vector<uint64_t> forwarder_tids;

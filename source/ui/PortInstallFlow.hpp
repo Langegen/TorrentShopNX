@@ -5,6 +5,7 @@
 #include <string>
 
 #include "../GameData.hpp"
+#include "../catalog/port_version.hpp"
 
 namespace ui {
 
@@ -15,6 +16,12 @@ void startPortInstallFlow(const Game& game);
 
 // True if the auto-installer has a manifest for this release.
 bool isPortInstalled(const Game& game);
+
+// Shared wording for the port library and release details. A changed torrent
+// is a release to review, not proof that its game/engine version is newer.
+std::string portUpdateStatusText(catalog::PortUpdateStatus status);
+std::string portUpdateStatusHint(catalog::PortUpdateStatus status);
+bool portUpdateNeedsReview(catalog::PortUpdateStatus status);
 
 // Asks for confirmation and removes the installed port (files, folders, shortcut).
 void confirmPortUninstall(const Game& game, std::function<void(bool ok)> onFinished = nullptr);
