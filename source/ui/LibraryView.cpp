@@ -1042,6 +1042,7 @@ static std::string formatLibrarySubtitle(const LibraryItem& item) {
     if (item.isPort) {
         std::string line = brls::getStr("app/ports/library_line", std::to_string(item.portFiles));
         if (item.totalSizeBytes > 0) line += " • " + util::formatFileSize(item.totalSizeBytes, 1);
+        if (!item.portVariant.empty()) line += " • " + item.portVariant;
         return line;
     }
     char tidBuf[32];
@@ -1091,6 +1092,9 @@ void LibraryView::willAppear(bool resetState) {
     if (resetState && recycler && !sections_.empty()) {
         brls::Application::giveFocus(recycler);
     }
+    // Install/update may have completed while a release or Downloads was open.
+    // scanForUpdates already guards an active scan and does disk work off-thread.
+    if (!rawItems_.empty()) scanForUpdates();
 }
 
 void LibraryView::willDisappear(bool resetState) {
@@ -1160,6 +1164,14 @@ void LibraryView::rebuildSections(int targetSection, int targetRow) {
     sortAlpha(otherItems);
     sortAlpha(ignoredItems);
     sortAlpha(portItems);
+    std::stable_sort(portItems.begin(), portItems.end(), [](const LibraryItem& a, const LibraryItem& b) {
+        auto priority = [](catalog::PortUpdateStatus status) {
+            if (status == catalog::PortUpdateStatus::UpdateAvailable) return 0;
+            if (status == catalog::PortUpdateStatus::ReleaseChanged) return 1;
+            return 2;
+        };
+        return priority(a.portUpdateStatus) < priority(b.portUpdateStatus);
+    });
     sortAlpha(notInstalledItems);
 
     if (!modsUpdates.empty()) {
@@ -1268,7 +1280,14 @@ void LibraryView::updateAllGames() {
 
     std::vector<LibraryItem> targets;
     int withMods = 0;
+    bool hasPortUpdates = false;
     for (const auto& it : rawItems_) {
+        // Ports require their own installer and a confirmed language/mod/engine
+        // variant. Never pass a forwarder Title ID to the native NSP updater.
+        if (it.isPort) {
+            hasPortUpdates = hasPortUpdates || portUpdateNeedsReview(it.portUpdateStatus);
+            continue;
+        }
         bool ignored = catalog::IgnoredUpdatesManager::instance().isIgnored(it.titleId);
         if (it.status == GameUpdateStatus::UpdateAvailable && !ignored && !it.releases.empty()) {
             targets.push_back(it);
@@ -1276,11 +1295,13 @@ void LibraryView::updateAllGames() {
         }
     }
     if (targets.empty()) {
-        brls::Application::notify("app/library/update_all_none"_i18n);
+        brls::Application::notify(hasPortUpdates ? "app/ports/update_separately"_i18n
+                                                 : "app/library/update_all_none"_i18n);
         return;
     }
 
     std::string msg = brls::getStr("app/library/update_all_confirm", util::pluralize("app/plural/games", static_cast<long long>(targets.size())));
+    if (hasPortUpdates) msg += "\n\n" + "app/ports/update_separately"_i18n;
     if (withMods > 0) msg += "\n\n" + brls::getStr("app/library/update_all_mods_note", std::to_string(withMods));
     auto* dialog = new brls::Dialog(msg);
     dialog->addButton("app/common/yes"_i18n, [targets]() {
@@ -1389,6 +1410,7 @@ void LibraryView::showModWarningDialog(const LibraryItem& item) {
 
 void LibraryView::updateStatsAndSpace() {
     int updateCount = 0;
+    int changedPorts = 0;
     int modsCount = 0;
     int ignoredCount = 0;
     int totalCount = 0;
@@ -1400,6 +1422,7 @@ void LibraryView::updateStatsAndSpace() {
             continue;
         }
         totalCount++;
+        if (item.isPort && item.portUpdateStatus == catalog::PortUpdateStatus::ReleaseChanged) ++changedPorts;
         if (item.hasMods) modsCount++;
         if (item.updateIgnored) {
             ignoredCount++;
@@ -1410,6 +1433,9 @@ void LibraryView::updateStatsAndSpace() {
 
     if (statsHint) {
         std::string s = brls::getStr("app/library/stats", std::to_string(updateCount), std::to_string(totalCount));
+        if (changedPorts > 0) {
+            s += " • " + brls::getStr("app/ports/release_changes", std::to_string(changedPorts));
+        }
         if (modsCount > 0) {
             s += " • " + brls::getStr("app/library/stats_mods", std::to_string(modsCount));
         }
@@ -1895,6 +1921,22 @@ void LibraryView::scanForUpdates() {
                     it.game.title = p.title;
                     it.game.topic_id = p.topic_id;
                 }
+                it.currentVersion = p.version.empty() ? "—" : p.version;
+                it.latestVersion = g && !g->version.empty() ? g->version : "—";
+                it.portUpdateStatus = catalog::comparePortRelease(p, g ? *g : Game{}, catalog && !catalog->empty());
+                switch (it.portUpdateStatus) {
+                    case catalog::PortUpdateStatus::UpdateAvailable:
+                        it.status = GameUpdateStatus::UpdateAvailable; break;
+                    case catalog::PortUpdateStatus::UpToDate:
+                    case catalog::PortUpdateStatus::Older:
+                        it.status = GameUpdateStatus::UpToDate; break;
+                    case catalog::PortUpdateStatus::CatalogUnavailable:
+                        it.status = GameUpdateStatus::CatalogUnavailable; break;
+                    case catalog::PortUpdateStatus::NotInCatalog:
+                        it.status = GameUpdateStatus::NotInCatalog; break;
+                    default:
+                        it.status = GameUpdateStatus::VersionUnavailable; break;
+                }
                 it.totalSizeBytes = 0;
                 it.portFiles = p.files.size();
                 for (uint64_t tid : p.forwarder_tids) forwarderTids.insert(tid);
@@ -1911,6 +1953,12 @@ void LibraryView::scanForUpdates() {
             if (!it.isPort && ((it.titleId >> 56) == 0x05)) {
                 if (isUnverifiedLibraryUpdate(it.status) || it.game.title_id.empty()) {
                     it.isPort = true;
+                    // A forwarder's NACP describes the launcher, not the port.
+                    // Name-only catalog matches cannot establish a release baseline.
+                    it.currentVersion = "—";
+                    it.latestVersion = "—";
+                    it.status = GameUpdateStatus::VersionUnavailable;
+                    it.updateIgnored = false;
                     if (it.portVariant.empty()) {
                         it.portVariant = "Port / Homebrew";
                     }
@@ -2564,17 +2612,20 @@ brls::RecyclerCell* LibraryView::LibraryDataSource::cellForRow(brls::RecyclerFra
             if (cell->patchBadgeBox) cell->patchBadgeBox->setVisibility(brls::Visibility::GONE);
             if (cell->dlcBadgeBox) cell->dlcBadgeBox->setVisibility(brls::Visibility::GONE);
             if (cell->modBadgeBox) cell->modBadgeBox->setVisibility(brls::Visibility::GONE);
-            cell->currentVersion->setText(item.portVariant);
-            std::string when;
-            if (item.portInstalledAt > 0) {
-                char buf[32];
-                std::tm* t = std::localtime(&item.portInstalledAt);
-                if (t && std::strftime(buf, sizeof(buf), "%d.%m.%Y", t) > 0) when = buf;
-            }
-            cell->latestVersion->setText(when.empty() ? "" : brls::getStr("app/ports/library_installed_on", when));
-            cell->statusBadge->setText("app/ports/library_badge"_i18n);
+            cell->currentVersion->setText(item.currentVersion);
+            cell->latestVersion->setText(item.latestVersion);
+            cell->statusBadge->setText(portUpdateStatusText(item.portUpdateStatus));
             cell->statusBadge->setTextColor(nvgRGB(255, 255, 255));
-            cell->statusBox->setBackgroundColor(nvgRGB(33, 150, 243)); // Blue
+            switch (item.portUpdateStatus) {
+                case catalog::PortUpdateStatus::UpdateAvailable:
+                    cell->statusBox->setBackgroundColor(nvgRGB(255, 87, 34)); break;
+                case catalog::PortUpdateStatus::ReleaseChanged:
+                    cell->statusBox->setBackgroundColor(nvgRGB(230, 128, 0)); break;
+                case catalog::PortUpdateStatus::UpToDate:
+                    cell->statusBox->setBackgroundColor(nvgRGB(76, 175, 80)); break;
+                default:
+                    cell->statusBox->setBackgroundColor(nvgRGB(120, 120, 120)); break;
+            }
 
             // Without a cached system icon: the catalog cover, else the stock icon
             auto setRemoteCover = [cover = static_cast<brls::Image*>(cell->cover), token = cell->imageToken, gameCover = item.game.cover]() {
@@ -2602,8 +2653,15 @@ brls::RecyclerCell* LibraryView::LibraryDataSource::cellForRow(brls::RecyclerFra
                 if (!item.game.magnet.empty()) brls::Application::pushActivity(new GameDetailView(item.game));
                 return true;
             });
-            // No update switch for ports: keep the hint bar clean.
-            cell->registerAction("", brls::ControllerButton::BUTTON_X, [](brls::View*) { return false; }, true);
+            if (!item.portKey.empty() && !item.game.magnet.empty() && portUpdateNeedsReview(item.portUpdateStatus)) {
+                cell->registerAction("app/ports/review_update_btn"_i18n, brls::ControllerButton::BUTTON_X,
+                    [item](brls::View*) {
+                        brls::Application::pushActivity(new GameDetailView(item.game));
+                        return true;
+                    });
+            } else {
+                cell->registerAction("", brls::ControllerButton::BUTTON_X, [](brls::View*) { return false; }, true);
+            }
             cell->registerAction("app/ports/uninstall_btn"_i18n, brls::ControllerButton::BUTTON_Y,
                 [parent = parent_, item, currentSection, currentRow](brls::View*) {
                     parent->showPortActionMenu(item, currentSection, currentRow);

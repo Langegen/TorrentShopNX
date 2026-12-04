@@ -96,6 +96,10 @@ bool InstalledPorts::load(const std::string& key, InstalledPort& out) const {
     out.variant_title = j.value("variant_title", "");
     out.game = j.value("game", "");
     out.recipe_id = j.value("recipe", "");
+    if (j.contains("version") && j["version"].is_string())
+        out.version = j["version"].get<std::string>();
+    if (j.contains("release_hash") && j["release_hash"].is_string())
+        out.release_hash = j["release_hash"].get<std::string>();
     out.installed_at = static_cast<std::time_t>(j.value("installed_at", 0LL));
     if (j.contains("files") && j["files"].is_array()) {
         for (const auto& f : j["files"]) {
@@ -196,6 +200,8 @@ size_t InstalledPorts::saveReplacing(const InstalledPort& port) {
     j["variant_title"] = fresh.variant_title;
     j["game"] = fresh.game;
     j["recipe"] = fresh.recipe_id;
+    j["version"] = fresh.version;
+    j["release_hash"] = fresh.release_hash;
     j["installed_at"] = static_cast<long long>(fresh.installed_at ? fresh.installed_at : std::time(nullptr));
     j["files"] = fresh.files;
     j["forwarders"] = fresh.forwarder_tids;

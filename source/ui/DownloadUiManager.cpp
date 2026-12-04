@@ -185,6 +185,7 @@ void DownloadManager::addPortInstall(const Game& game, std::shared_ptr<installer
         idx = impl_.addPortInstall(game.title, game.magnet, plan, variant_index, with_optional);
 
         auto& item = impl_.queueMutable()[idx];
+        item.port_release_version = game.version;
         item.topic_id = game.topic_id;
         item.title_id = game.title_id;
         item.cover_url = game.cover;
@@ -450,6 +451,9 @@ void DownloadManager::saveDownloads(bool force) {
                 {"retro_console_id", item->retro_console_id},
                 {"is_port_auto_install", item->is_port_auto_install},
                 {"port_include_optional", item->port_include_optional},
+                {"port_release_version", item->port_release_version},
+                {"port_release_hash", item->port_release_hash},
+                {"port_variant_id", item->port_variant_id},
                 {"selected_variant_index", item->selected_variant_index},
                 {"file_dl_dest", saved_file_dest},
                 {"game_stage_file_index", item->game_stage_file_index},
@@ -590,6 +594,12 @@ void DownloadManager::loadDownloads() {
             item.file_dl_dest = jsonValue<std::string>(saved, "file_dl_dest", "");
             item.is_port_auto_install = is_port;
             item.port_include_optional = with_optional;
+            // Missing fields in old queue files stay unknown. In particular,
+            // never infer the installed version from today's catalog.
+            item.port_release_version = jsonValue<std::string>(saved, "port_release_version", "");
+            item.port_release_hash = jsonValue<std::string>(saved, "port_release_hash", "");
+            item.port_variant_id = jsonValue<std::string>(saved, "port_variant_id", "");
+            item.port_variant_requires_review = is_port && item.port_variant_id.empty();
             item.selected_variant_index = variant;
             item.resume_enabled = resume_enabled;
 
