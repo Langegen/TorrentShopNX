@@ -151,7 +151,9 @@
         "create_tag_hint": "Add meg a címke nevét",
         "tag_create_failed": "Nem sikerült létrehozni a címkét",
         "manage_delete_tag": "Egyéni címke törlése...",
-        "tag_deleted": "„{0}” címke törölve"
+        "tag_deleted": "„{0}” címke törölve",
+        "remove_short": "Eltávolítás",
+        "tag_untagged": "Címke nélkül"
     },
     "downloads": {
         "title": "Letöltések",
@@ -265,7 +267,7 @@
         "description_header": "Leírás",
         "screenshots_header": "Képernyőképek",
         "download_btn": "Letöltés",
-        "download_no_install_btn": "Letöltés telepítés nélkül",
+        "download_no_install_btn": "Telepítés nélkül",
         "add_favorite_btn": "Hozzáadás a kedvencekhez",
         "remove_favorite_btn": "Eltávolítás a kedvencekből",
         "torrent_link_btn": "QR / Hivatkozás",
@@ -1408,7 +1410,8 @@
         "refresh": "Frissítés",
         "select": "Kiválasztás",
         "actions": "Műveletek",
-        "open": "Megnyitás"
+        "open": "Megnyitás",
+        "filter_tag": "Címke"
     },
     "detail_meta": {
         "interface": "Felület és szöveg nyelve",

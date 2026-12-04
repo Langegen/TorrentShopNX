@@ -151,7 +151,9 @@
         "create_tag_hint": "Nhập tên thẻ",
         "tag_create_failed": "Không thể tạo thẻ",
         "manage_delete_tag": "Xóa thẻ tùy chỉnh...",
-        "tag_deleted": "Đã xóa thẻ \"{0}\""
+        "tag_deleted": "Đã xóa thẻ \"{0}\"",
+        "remove_short": "Xóa",
+        "tag_untagged": "Chưa gắn nhãn"
     },
     "downloads": {
         "title": "Tải xuống",
@@ -265,7 +267,7 @@
         "description_header": "Mô tả",
         "screenshots_header": "Ảnh chụp màn hình",
         "download_btn": "Tải xuống",
-        "download_no_install_btn": "Tải về không cài đặt",
+        "download_no_install_btn": "Không cài đặt",
         "add_favorite_btn": "Thêm yêu thích",
         "remove_favorite_btn": "Bỏ yêu thích",
         "torrent_link_btn": "QR / Liên kết",
@@ -1408,7 +1410,8 @@
         "refresh": "Làm mới",
         "select": "Chọn",
         "actions": "Thao tác",
-        "open": "Mở"
+        "open": "Mở",
+        "filter_tag": "Theo nhãn"
     },
     "detail_meta": {
         "interface": "Ngôn ngữ giao diện & văn bản",

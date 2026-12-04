@@ -151,7 +151,9 @@
         "create_tag_hint": "输入标签名称",
         "tag_create_failed": "无法创建标签",
         "manage_delete_tag": "删除自定义标签...",
-        "tag_deleted": "标签“{0}”已删除"
+        "tag_deleted": "标签“{0}”已删除",
+        "remove_short": "移除",
+        "tag_untagged": "无标签"
     },
     "downloads": {
         "title": "下载任务",
@@ -300,7 +302,7 @@
         "modcd_installed_btn": "ModCD 中的模组 (已安装)",
         "modkit_warn_btn": "需要 ModKitNX",
         "modkit_installed_btn": "ModKitNX 已安装",
-        "download_no_install_btn": "下载但不安装"
+        "download_no_install_btn": "仅下载"
     },
     "fileselect": {
         "title": "种子包含文件",
@@ -1408,7 +1410,8 @@
         "refresh": "刷新",
         "select": "选择",
         "actions": "操作",
-        "open": "打开"
+        "open": "打开",
+        "filter_tag": "按标签"
     },
     "detail_meta": {
         "interface": "界面及文本语言",

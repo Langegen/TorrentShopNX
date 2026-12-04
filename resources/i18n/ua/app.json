@@ -151,7 +151,9 @@
         "create_tag_hint": "Введіть назву мітки",
         "tag_create_failed": "Не вдалося створити мітку",
         "manage_delete_tag": "Видалити власну мітку...",
-        "tag_deleted": "Мітку «{0}» видалено"
+        "tag_deleted": "Мітку «{0}» видалено",
+        "remove_short": "Прибрати",
+        "tag_untagged": "Без мітки"
     },
     "downloads": {
         "title": "Завантаження",
@@ -265,7 +267,7 @@
         "description_header": "Опис",
         "screenshots_header": "Скриншоти",
         "download_btn": "Завантажити",
-        "download_no_install_btn": "Завантажити без встановлення",
+        "download_no_install_btn": "Без встановлення",
         "add_favorite_btn": "В обране",
         "remove_favorite_btn": "З обраного",
         "torrent_link_btn": "QR / Посилання",
@@ -1408,7 +1410,8 @@
         "refresh": "Оновити",
         "select": "Вибір",
         "actions": "Дії",
-        "open": "Відкрити"
+        "open": "Відкрити",
+        "filter_tag": "За міткою"
     },
     "detail_meta": {
         "interface": "Мова інтерфейсу та тексту",

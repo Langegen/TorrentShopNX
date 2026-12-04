@@ -151,7 +151,9 @@
         "create_tag_hint": "輸入標籤名稱",
         "tag_create_failed": "無法建立標籤",
         "manage_delete_tag": "刪除自訂標籤...",
-        "tag_deleted": "標籤「{0}」已刪除"
+        "tag_deleted": "標籤「{0}」已刪除",
+        "remove_short": "移除",
+        "tag_untagged": "無標籤"
     },
     "downloads": {
         "title": "下載任務",
@@ -300,7 +302,7 @@
         "modcd_installed_btn": "ModCD 中的模組 (已安裝)",
         "modkit_warn_btn": "需要 ModKitNX",
         "modkit_installed_btn": "ModKitNX 已安裝",
-        "download_no_install_btn": "下載但不安裝"
+        "download_no_install_btn": "僅下載"
     },
     "fileselect": {
         "title": "選擇檔案",
@@ -1408,7 +1410,8 @@
         "refresh": "重新整理",
         "select": "選取",
         "actions": "操作",
-        "open": "開啟"
+        "open": "開啟",
+        "filter_tag": "按標籤"
     },
     "detail_meta": {
         "interface": "介面及文字語言",

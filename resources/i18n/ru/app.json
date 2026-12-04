@@ -151,7 +151,9 @@
         "create_tag_hint": "Введите название метки",
         "tag_create_failed": "Не удалось создать метку",
         "manage_delete_tag": "Удалить свою метку...",
-        "tag_deleted": "Метка «{0}» удалена"
+        "tag_deleted": "Метка «{0}» удалена",
+        "remove_short": "Убрать",
+        "tag_untagged": "Без метки"
     },
     "downloads": {
         "title": "Загрузки",
@@ -265,7 +267,7 @@
         "description_header": "Описание",
         "screenshots_header": "Скриншоты",
         "download_btn": "Скачать",
-        "download_no_install_btn": "Скачать без установки",
+        "download_no_install_btn": "Без установки",
         "add_favorite_btn": "В избранное",
         "remove_favorite_btn": "Из избранного",
         "torrent_link_btn": "QR / Ссылка",
@@ -1408,7 +1410,8 @@
         "refresh": "Обновить",
         "select": "Выбор",
         "actions": "Действия",
-        "open": "Открыть"
+        "open": "Открыть",
+        "filter_tag": "По метке"
     },
     "detail_meta": {
         "interface": "Язык интерфейса и текста",

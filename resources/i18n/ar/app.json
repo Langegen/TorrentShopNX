@@ -151,7 +151,9 @@
         "create_tag_hint": "أدخل اسم الوسم",
         "tag_create_failed": "تعذر إنشاء الوسم",
         "manage_delete_tag": "حذف وسم مخصص...",
-        "tag_deleted": "تم حذف الوسم «{0}»"
+        "tag_deleted": "تم حذف الوسم «{0}»",
+        "remove_short": "إزالة",
+        "tag_untagged": "بدون وسم"
     },
     "downloads": {
         "title": "التنزيلات",
@@ -300,7 +302,7 @@
         "modcd_installed_btn": "تعديلات في ModCD (مثبت)",
         "modkit_warn_btn": "يتطلب ModKitNX",
         "modkit_installed_btn": "ModKitNX مثبت",
-        "download_no_install_btn": "تنزيل بدون تثبيت"
+        "download_no_install_btn": "بدون تثبيت"
     },
     "fileselect": {
         "title": "اختيار الملفات",
@@ -1408,7 +1410,8 @@
         "refresh": "تحديث",
         "select": "تحديد",
         "actions": "إجراءات",
-        "open": "فتح"
+        "open": "فتح",
+        "filter_tag": "حسب الوسم"
     },
     "detail_meta": {
         "interface": "لغة الواجهة والنص",

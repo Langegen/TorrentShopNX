@@ -702,12 +702,12 @@ void GameDetailView::onContentAvailable() {
         return true;
     });
     
-    // Gamepad quick-favorites shortcut
+    // Gamepad quick-favorites shortcut (hidden from footer; Favorite button is already on screen)
     this->registerAction("app/actions/toggle_favorite"_i18n, brls::ControllerButton::BUTTON_Y, [this](brls::View* view) {
         catalog::FavoritesManager::instance().toggleFavorite(game_);
         updateFavoriteButton();
         return true;
-    });
+    }, true);
 
     // Assign favorite tags (auto-adds game to favorites if not added yet)
     this->registerAction("app/favorites/action_tags"_i18n, brls::ControllerButton::BUTTON_START, [this](brls::View* view) {
