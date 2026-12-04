@@ -9,9 +9,12 @@
     paddingLeft="32">
 
     <!-- Header -->
-    <brls:Box width="auto" height="56px" axis="row" alignItems="center" marginBottom="8">
-        <brls:Label text="@i18n/app/favorites/title" fontSize="28" />
-        <brls:Label id="tagFilterLabel" width="auto" height="auto" marginLeft="16" fontSize="16" singleLine="true" visibility="gone" />
+    <brls:Box width="auto" height="56px" axis="row" alignItems="center" justifyContent="spaceBetween" marginBottom="8">
+        <brls:Box width="auto" height="auto" axis="row" alignItems="center">
+            <brls:Label text="@i18n/app/favorites/title" fontSize="28" singleLine="true" />
+            <brls:Label id="tagFilterLabel" width="auto" height="auto" marginLeft="16" fontSize="16" singleLine="true" visibility="gone" />
+        </brls:Box>
+        <brls:Label id="statsHint" text="" fontSize="15" textColor="@theme/brls/header/subtitle" singleLine="true" />
     </brls:Box>
 
     <brls:Box id="emptyHolder" width="auto" height="auto" grow="1.0" axis="column" visibility="gone" />
@@ -21,7 +24,7 @@
         id="recycler"
         width="auto"
         height="auto"
-        paddingTop="20"
+        paddingTop="12"
         paddingBottom="20"
         paddingRight="30"
         grow="1.0" />

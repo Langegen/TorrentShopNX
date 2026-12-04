@@ -151,7 +151,9 @@
         "create_tag_hint": "タグ名を入力",
         "tag_create_failed": "タグを作成できませんでした",
         "manage_delete_tag": "カスタムタグを削除...",
-        "tag_deleted": "タグ「{0}」を削除しました"
+        "tag_deleted": "タグ「{0}」を削除しました",
+        "remove_short": "削除",
+        "tag_untagged": "タグなし"
     },
     "downloads": {
         "title": "ダウンロード",
@@ -300,7 +302,7 @@
         "modcd_installed_btn": "ModCD 内の Mod (インストール済み)",
         "modkit_warn_btn": "ModKitNX が必要",
         "modkit_installed_btn": "ModKitNX インストール済み",
-        "download_no_install_btn": "インストールせずにダウンロード"
+        "download_no_install_btn": "保存のみ"
     },
     "fileselect": {
         "title": "トレント内ファイル",
@@ -1408,7 +1410,8 @@
         "refresh": "更新",
         "select": "選択",
         "actions": "操作",
-        "open": "開く"
+        "open": "開く",
+        "filter_tag": "タグ絞り込み"
     },
     "detail_meta": {
         "interface": "インターフェース・テキスト言語",

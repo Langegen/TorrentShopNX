@@ -151,7 +151,9 @@
         "create_tag_hint": "Tag-Namen eingeben",
         "tag_create_failed": "Tag konnte nicht erstellt werden",
         "manage_delete_tag": "Eigenen Tag löschen...",
-        "tag_deleted": "Tag „{0}“ gelöscht"
+        "tag_deleted": "Tag „{0}“ gelöscht",
+        "remove_short": "Entfernen",
+        "tag_untagged": "Ohne Tag"
     },
     "downloads": {
         "title": "Downloads",
@@ -300,7 +302,7 @@
         "modcd_installed_btn": "Mods in ModCD (Installiert)",
         "modkit_warn_btn": "ModKitNX erforderlich",
         "modkit_installed_btn": "ModKitNX installiert",
-        "download_no_install_btn": "Herunterladen ohne Installation"
+        "download_no_install_btn": "Ohne Install."
     },
     "fileselect": {
         "title": "Torrent-Dateien",
@@ -1408,7 +1410,8 @@
         "refresh": "Aktualisieren",
         "select": "Auswählen",
         "actions": "Aktionen",
-        "open": "Öffnen"
+        "open": "Öffnen",
+        "filter_tag": "Nach Tag"
     },
     "detail_meta": {
         "interface": "Oberflächen- und Textsprache",

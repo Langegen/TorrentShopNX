@@ -151,7 +151,9 @@
         "create_tag_hint": "Inserisci il nome del tag",
         "tag_create_failed": "Impossibile creare il tag",
         "manage_delete_tag": "Elimina tag personalizzato...",
-        "tag_deleted": "Tag \"{0}\" eliminato"
+        "tag_deleted": "Tag \"{0}\" eliminato",
+        "remove_short": "Rimuovi",
+        "tag_untagged": "Senza tag"
     },
     "downloads": {
         "title": "Download",
@@ -300,7 +302,7 @@
         "modcd_installed_btn": "Mod in ModCD (Installato)",
         "modkit_warn_btn": "ModKitNX richiesto",
         "modkit_installed_btn": "ModKitNX installato",
-        "download_no_install_btn": "Scarica senza installare"
+        "download_no_install_btn": "Senza install."
     },
     "fileselect": {
         "title": "File torrent",
@@ -1408,7 +1410,8 @@
         "refresh": "Aggiorna",
         "select": "Seleziona",
         "actions": "Azioni",
-        "open": "Apri"
+        "open": "Apri",
+        "filter_tag": "Per tag"
     },
     "detail_meta": {
         "interface": "Lingua dell’interfaccia e dei testi",

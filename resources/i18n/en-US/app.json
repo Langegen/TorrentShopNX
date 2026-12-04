@@ -151,7 +151,9 @@
         "create_tag_hint": "Enter tag name",
         "tag_create_failed": "Could not create tag",
         "manage_delete_tag": "Delete custom tag...",
-        "tag_deleted": "Tag \"{0}\" deleted"
+        "tag_deleted": "Tag \"{0}\" deleted",
+        "remove_short": "Remove",
+        "tag_untagged": "Untagged"
     },
     "downloads": {
         "title": "Downloads",
@@ -265,7 +267,7 @@
         "description_header": "Description",
         "screenshots_header": "Screenshots",
         "download_btn": "Download",
-        "download_no_install_btn": "Download without installing",
+        "download_no_install_btn": "No install",
         "add_favorite_btn": "Add to Favorites",
         "remove_favorite_btn": "Remove Favorite",
         "torrent_link_btn": "QR / Link",
@@ -1408,7 +1410,8 @@
         "refresh": "Refresh",
         "select": "Select",
         "actions": "Actions",
-        "open": "Open"
+        "open": "Open",
+        "filter_tag": "By tag"
     },
     "detail_meta": {
         "interface": "Interface / text language",

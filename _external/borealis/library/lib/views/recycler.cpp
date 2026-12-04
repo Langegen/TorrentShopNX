@@ -286,12 +286,18 @@ void RecyclerFrame::reloadData()
         int counter = 0;
         for (int section = 0; section < dataSource->numberOfSections(this); section++)
         {
+            bool filled = false;
             for (int row = -1; row < dataSource->numberOfRows(this, section); row++)
             {
                 addCellAt(counter++, true);
                 if (renderedFrame.getMaxY() > frame.getMaxY())
+                {
+                    filled = true;
                     break;
+                }
             }
+            if (filled)
+                break;
         }
 
         selectRowAt(defaultCellFocus, false);

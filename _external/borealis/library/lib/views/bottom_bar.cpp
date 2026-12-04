@@ -60,6 +60,7 @@ const std::string bottomBarXML = R"xml(
             <brls:Box
                 width="auto"
                 height="auto"
+                shrink="0"
                 axis="row"
                 alignItems="center"
                 direction="leftToRight" >
@@ -79,6 +80,7 @@ const std::string bottomBarXML = R"xml(
                     width="auto"
                     height="auto"
                     verticalAlign="center"
+                    singleLine="true"
                     fontSize="21.5" />
 
             </brls:Box>
