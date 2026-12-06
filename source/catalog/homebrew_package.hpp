@@ -177,11 +177,18 @@ struct Installed {
     bool untracked = false;        // no registry entry, but its .nro is on the card (installed by hand)
     std::string version;           // from info.json, "" if missing
     std::vector<ManifestEntry> manifest;
+    std::string detected_nro;     // verified SD path of a manually installed program
+    bool catalog_target_conflict = false; // default archive would target the wrong SD slot
 };
 
 enum class Status { NotInstalled, Installed, UpdateAvailable };
 
 Status statusFor(const Package& pkg, const Installed& inst);
+
+// Exact paired release that can update the existing DBI/HOME entry in place.
+bool isDbiInPlacePackage(const Package& pkg);
+// Known catalog archive whose embedded NRO version contradicts its release label.
+bool hasVerifiedArchiveVersionMismatch(const Package& pkg);
 
 // info.json in the registry: {"version": "..."} (what libget reads).
 std::string parseInfoVersion(const std::string& json);

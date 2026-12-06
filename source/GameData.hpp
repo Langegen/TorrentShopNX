@@ -1,5 +1,6 @@
 #pragma once
 
+#include "catalog/switch_port_format.hpp"
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -1701,23 +1702,13 @@ inline bool isHomebrewPort(const Game& g) {
     // Homebrew ports ALWAYS have NRO components (image_format contains "nro" or title contains "[nro]"/"(nro)")
     // or come from the known Rutracker ports catalog topic (5799905).
     // Official Switch games are strictly NSP/XCI/NSZ and do NOT have NRO.
-    bool hasNroFormat = false;
-    if (!g.image_format.empty()) {
-        std::string lowerFormat = util::toLowerUtf8(g.image_format);
-        if (lowerFormat.find("nro") != std::string::npos) {
-            hasNroFormat = true;
-        }
-    }
-    if (!hasNroFormat && !g.title.empty()) {
-        std::string lowerTitle = util::toLowerUtf8(g.title);
-        if (lowerTitle.find("[nro]") != std::string::npos || lowerTitle.find("(nro)") != std::string::npos) {
-            hasNroFormat = true;
-        }
-    }
+    const bool hasNroFormat = catalog::hasSwitchNroFormat(g.title, g.image_format);
 
     if (!hasNroFormat && g.topic_id != "5799905") {
         return false;
     }
+
+    if (hasNroFormat && catalog::hasLocalizedSwitchPortTag(g.title, g.genre)) return true;
 
     // Must have port or homebrew tags/words (bounded, not part of "sport", "transport", etc.)
     std::string lowerTitle = util::toLowerUtf8(g.title);

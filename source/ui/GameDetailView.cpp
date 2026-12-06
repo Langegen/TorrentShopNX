@@ -597,12 +597,16 @@ void GameDetailView::onContentAvailable() {
     
     // Buttons Actions
     const bool isPortRelease = retro_console_id_.empty() && (isHomebrewGame(game_) || isHomebrewPort(game_));
-    isPcRelease_ = isPcGame(game_);
+    isPcRelease_ = isPcGame(game_) && !isPortRelease;
     isSwitchRelease_ = retro_console_id_.empty() && !isPortRelease && !isPcRelease_ && catalog::releaseAppId(game_) != 0;
     if (isPortRelease || !retro_console_id_.empty() || isPcRelease_) {
         // Ports, retro games, and PC games: picking files by hand is on X
         btnDownload->registerAction("app/detail/select_files_btn"_i18n, brls::ControllerButton::BUTTON_X,
-                                    [this](brls::View*) {
+                                    [this, isPortRelease](brls::View*) {
+            if (isPortRelease && catalog::portReleaseHash(game_.magnet).empty()) {
+                brls::Application::notify("app/library/badge_no_update_download"_i18n);
+                return true;
+            }
             brls::Application::pushActivity(new FileSelectView(game_, retro_console_id_));
             return true;
         });
@@ -665,9 +669,11 @@ void GameDetailView::onContentAvailable() {
             content->addView(label);
             auto* dialog = new brls::Dialog(content);
             dialog->setCancelable(true);
-            dialog->addButton(portUpdateNeedsReview(portUpdateStatus_) ? "app/ports/review_update_btn"_i18n
-                                                                       : "app/ports/update_btn"_i18n,
-                              [game = game_]() { ui::startPortInstallFlow(game); });
+            if (portUpdateNeedsReview(portUpdateStatus_)) {
+                const auto action = portUpdateStatus_ == catalog::PortUpdateStatus::ReleaseChanged
+                    ? "app/ports/review_update_btn"_i18n : "app/ports/update_btn"_i18n;
+                dialog->addButton(action, [game = game_]() { ui::startPortInstallFlow(game); });
+            }
             auto alive = alive_;
             dialog->addButton("app/ports/uninstall_btn"_i18n, [this, alive]() {
                 ui::confirmPortUninstall(game_, [this, alive](bool ok) {
@@ -897,7 +903,8 @@ void GameDetailView::applyPortInstalledState(const installer::InstalledPort& por
         btnDownload->setStyle(&brls::BUTTONSTYLE_PRIMARY);
         return;
     }
-    portUpdateStatus_ = catalog::comparePortRelease(port, game_);
+    portUpdateStatus_ = port.topic_id.empty() ? catalog::PortUpdateStatus::VersionUnavailable
+                                             : catalog::compareInstallablePortRelease(port, game_);
     const bool actionable = portUpdateNeedsReview(portUpdateStatus_);
     const bool current = portUpdateStatus_ == catalog::PortUpdateStatus::UpToDate;
     const NVGcolor color = actionable ? style::stateWarn() : (current ? style::stateOk() : style::textSecondary());

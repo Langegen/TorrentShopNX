@@ -1331,6 +1331,8 @@
         "library_line": "Port • tệp: {0}",
         "library_installed_on": "Đã cài {0}",
         "library_badge": "PORT",
+        "untracked_section": "Lối tắt và bản chuyển hệ chưa đăng ký ({0})",
+        "untracked_badge": "Chưa đăng ký",
         "release_changed_badge": "GÓI ĐÃ THAY ĐỔI",
         "catalog_older_badge": "DANH MỤC CŨ HƠN",
         "release_version": "Phiên bản trong danh mục: {0}",

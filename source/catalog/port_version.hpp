@@ -20,7 +20,8 @@ enum class PortUpdateStatus {
     UpToDate,
     UpdateAvailable,
     ReleaseChanged,
-    Older
+    Older,
+    NoDownload
 };
 
 namespace port_detail {
@@ -189,6 +190,17 @@ PortUpdateStatus comparePortRelease(const InstalledT& installed, const GameT& re
                                    bool catalogAvailable = true) {
     return comparePortRelease(installed.topic_id, installed.version, installed.release_hash,
                               release.topic_id, release.version, release.magnet, catalogAvailable);
+}
+
+// Keep "known newer version" from "can request the update": version
+// metadata alone cannot start the installer when its torrent is absent.
+template <class InstalledT, class GameT>
+PortUpdateStatus compareInstallablePortRelease(const InstalledT& installed, const GameT& release,
+                                              bool catalogAvailable = true) {
+    const auto status = comparePortRelease(installed, release, catalogAvailable);
+    if ((status == PortUpdateStatus::UpdateAvailable || status == PortUpdateStatus::ReleaseChanged) &&
+        portReleaseHash(release.magnet).empty()) return PortUpdateStatus::NoDownload;
+    return status;
 }
 
 } // namespace catalog

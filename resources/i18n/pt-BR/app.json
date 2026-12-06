@@ -1331,6 +1331,8 @@
         "library_line": "Port • arquivos: {0}",
         "library_installed_on": "Instalado em {0}",
         "library_badge": "PORT",
+        "untracked_section": "Atalhos e ports não registrados ({0})",
+        "untracked_badge": "Não registrado",
         "release_changed_badge": "PACOTE ALTERADO",
         "catalog_older_badge": "CATÁLOGO ANTIGO",
         "release_version": "Versão no catálogo: {0}",

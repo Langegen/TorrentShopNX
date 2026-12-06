@@ -1331,6 +1331,8 @@
         "library_line": "منفذ • الملفات: {0}",
         "library_installed_on": "تم التثبيت {0}",
         "library_badge": "منفذ",
+        "untracked_section": "اختصارات ومنافذ غير مسجّلة ({0})",
+        "untracked_badge": "غير مسجّل",
         "release_changed_badge": "تغيّر الإصدار",
         "catalog_older_badge": "الكتالوج أقدم",
         "release_version": "إصدار الكتالوج: {0}",

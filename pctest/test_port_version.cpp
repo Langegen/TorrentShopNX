@@ -5,6 +5,7 @@
 //     -o /tmp/test_port_version
 // /tmp/test_port_version
 
+#include "catalog/switch_port_format.hpp"
 #include "catalog/port_version.hpp"
 #include "installer/PortInstallPlanner.hpp"
 #include "installer/installed_ports.h"
@@ -45,6 +46,16 @@ struct TempWorkingDirectory {
 };
 
 int main() {
+    check(catalog::hasSwitchNroFormat("Mini Ninjas (移植版 ) [NRO][RUS]", "NRO") &&
+          catalog::hasLocalizedSwitchPortTag("Mini Ninjas (移植版 ) [NRO][RUS]", ""),
+          "localized Switch catalog port matches structured format");
+    check(catalog::hasSwitchNroFormat("Time Shift (移植版 ) [NRO][RUS]", "NSP"),
+          "explicit NRO package tag survives misleading summary format");
+    check(!catalog::hasSwitchNroFormat("Windows game [Portable]", "Portable") &&
+          !catalog::hasSwitchNroFormat("UNRO demo", "UNRO") &&
+          !catalog::hasSwitchNroFormat("regular Switch game", "NSP"),
+          "Windows portable, lookalikes and NSP alone do not prove a Switch port");
+
     const std::string hash = "0123456789abcdef0123456789abcdef01234567";
     const std::string upperHash = "0123456789ABCDEF0123456789ABCDEF01234567";
     const std::string base32 = "AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH";
@@ -138,6 +149,24 @@ int main() {
           "missing catalog entry is distinct from missing installed version");
     check(catalog::comparePortRelease("1234", "1.0", hash, "1234", "9.0", magnet, false) == PortUpdateStatus::CatalogUnavailable,
           "an unavailable catalog does not report up to date");
+
+    installer::InstalledPort installedForDownload;
+    installedForDownload.topic_id = "1234";
+    installedForDownload.version = "1.0";
+    installedForDownload.release_hash = hash;
+    struct CatalogPort { std::string topic_id, version, magnet; };
+    check(catalog::compareInstallablePortRelease(installedForDownload, CatalogPort{"1234", "1.1", ""}) ==
+              PortUpdateStatus::NoDownload, "newer version with no source is not actionable");
+    check(catalog::compareInstallablePortRelease(installedForDownload, CatalogPort{"1234", "1.1", "magnet:?dn=no-infohash"}) ==
+              PortUpdateStatus::NoDownload, "invalid source also cannot start the update");
+    check(catalog::compareInstallablePortRelease(installedForDownload, CatalogPort{"1234", "1.1", changedMagnet}) ==
+              PortUpdateStatus::UpdateAvailable, "known newer version with source remains actionable");
+    check(catalog::compareInstallablePortRelease(installedForDownload, CatalogPort{"1234", "1.0", changedMagnet}) ==
+              PortUpdateStatus::ReleaseChanged, "same-version changed source remains reviewable");
+    check(catalog::compareInstallablePortRelease(installedForDownload, CatalogPort{"1234", "1.0", ""}) ==
+              PortUpdateStatus::UpToDate, "current versions do not need a source or an update button");
+    check(catalog::compareInstallablePortRelease(installedForDownload, CatalogPort{"2345", "1.1", ""}) ==
+              PortUpdateStatus::NotInCatalog, "missing source does not mask an unrelated topic");
 
     installer::PortInstallPlan plan;
     installer::PortVariant en;

@@ -1,3 +1,5 @@
+#include "../../utils/log.h"
+#include "../../catalog/homebrew_library_status.hpp"
 #include "HomebrewDetailView.hpp"
 
 #include "HomebrewGlue.hpp"
@@ -59,9 +61,9 @@ std::string homebrewErrorText(homebrew::InstallError e) {
     return "";
 }
 
-HomebrewDetailView::HomebrewDetailView(homebrew::Package pkg)
+HomebrewDetailView::HomebrewDetailView(homebrew::Package pkg, bool libraryReplace, std::function<void()> onInstalled)
     : pkg_(std::move(pkg)), alive_(std::make_shared<std::atomic<bool>>(true)),
-      imageToken_(std::make_shared<bool>(true)) {}
+      imageToken_(std::make_shared<bool>(true)), libraryReplace_(libraryReplace), onInstalled_(std::move(onInstalled)) {}
 
 HomebrewDetailView::~HomebrewDetailView() {
     alive_->store(false);
@@ -253,7 +255,7 @@ void HomebrewDetailView::refreshState() {
         status = "app/homebrew/status_not_installed"_i18n;
         tone = ChipTone::Neutral;
         primary = "app/homebrew/btn_install"_i18n;
-    } else if (in.untracked) {
+    } else if (in.untracked && st != homebrew::Status::UpdateAvailable) {
         status = "app/homebrew/status_untracked"_i18n;
         tone = ChipTone::Ok;
         primary = "app/homebrew/btn_reinstall"_i18n;
@@ -262,18 +264,29 @@ void HomebrewDetailView::refreshState() {
                                     : brls::getStr("app/homebrew/status_update", in.version, pkg_.version);
         tone = ChipTone::Warn;
         primary = "app/homebrew/btn_update"_i18n;
-        canRemove = true;
+        canRemove = !in.untracked;
     } else {
         status = brls::getStr("app/homebrew/status_installed", in.version);
         tone = ChipTone::Ok;
         primary = "app/homebrew/btn_reinstall"_i18n;
-        canRemove = true;
+        canRemove = !in.untracked;
     }
 
     if (statusHolder) {
         statusHolder->clearViews();
         statusHolder->addView(makeStatusChip(status, tone));
     }
+    if (libraryReplace_) {
+        canRemove = false;
+        const bool available = homebrew::libraryCanApplyStorePackage(pkg_, in);
+        const bool update = homebrew::libraryStatus(&pkg_, in) == homebrew::LibraryStatus::Update;
+        primary = update ? "app/homebrew/btn_update"_i18n : "app/homebrew/btn_apply_store_release"_i18n;
+        primaryButton->setState(available ? brls::ButtonState::ENABLED : brls::ButtonState::DISABLED);
+    }
+    const auto libraryState = homebrew::libraryStatus(&pkg_, in);
+    if (in.catalog_target_conflict || (libraryReplace_ && (libraryState == homebrew::LibraryStatus::Current ||
+            libraryState == homebrew::LibraryStatus::CatalogOlder))) primaryButton->setVisibility(brls::Visibility::GONE);
+    else primaryButton->setVisibility(brls::Visibility::VISIBLE);
     primaryButton->setText(primary);
     secondaryButton->setText("app/homebrew/btn_remove"_i18n);
     secondaryButton->setVisibility(canRemove ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
@@ -356,6 +369,25 @@ void HomebrewDetailView::offerStartModules(const std::vector<std::string>& names
 void HomebrewDetailView::onPrimary() {
     if (busy_) return;
     hb::haptic(2);
+    if (libraryReplace_) {
+        auto& cat = homebrew::Catalog::instance();
+        cat.rescanInstalled();
+        const auto local = cat.installed(pkg_.name);
+        if (homebrew::libraryStatus(&pkg_, local) == homebrew::LibraryStatus::Current ||
+            !homebrew::libraryCanApplyStorePackage(pkg_, local)) {
+            refreshState();
+            return;
+        }
+        auto* dialog = new brls::Dialog(brls::getStr("app/homebrew/confirm_store_release",
+                                                   pkg_.title, pkg_.version));
+        auto alive = alive_;
+        dialog->addButton("app/homebrew/btn_apply_store_release"_i18n, [this, alive]() {
+            if (alive->load() && !busy_) runInstall({pkg_});
+        });
+        dialog->setCancelable(true);
+        dialog->open();
+        return;
+    }
     std::vector<homebrew::Package> deps = homebrew::missingDependencies(pkg_, homebrew::Catalog::instance());
     if (deps.empty()) {
         runInstall({pkg_});
@@ -391,7 +423,7 @@ void HomebrewDetailView::runInstall(std::vector<homebrew::Package> chain) {
     auto cancel = cancel_;
     const std::string mainTitle = pkg_.title;
     const bool wasInstalled = homebrew::Catalog::instance().installed(pkg_.name).present;
-    brls::async([this, alive, cancel, chain, mainTitle, wasInstalled]() {
+    brls::async([this, alive, cancel, chain, mainTitle, wasInstalled, onInstalled = onInstalled_, replace = libraryReplace_]() {
         homebrew::InstallResult last;
         std::vector<std::string> modNames;
         std::string modTitles;
@@ -411,8 +443,12 @@ void HomebrewDetailView::runInstall(std::vector<homebrew::Package> chain) {
                         if (alive->load()) showProgress(pr, prefix);
                     });
                 },
-                cancel);
-            if (!last.ok) break;
+                cancel, replace);
+            if (!last.ok) {
+                util::logLine("homebrew: install failed " + p.name + " " + p.version + ": " + last.message);
+                break;
+            }
+            util::logLine("homebrew: install complete " + p.name + " " + p.version);
             if (p.kinds & homebrew::KindSysmodule) {
                 modNames.push_back(p.name);
                 modTitles += (modTitles.empty() ? "" : ", ") + p.title;
@@ -420,9 +456,10 @@ void HomebrewDetailView::runInstall(std::vector<homebrew::Package> chain) {
         }
         homebrew::Catalog::instance().rescanInstalled();
         const bool sysmodule = !modNames.empty();
-        brls::sync([this, alive, last, mainTitle, wasInstalled, sysmodule, modNames, modTitles]() {
+        brls::sync([this, alive, last, mainTitle, wasInstalled, sysmodule, modNames, modTitles, onInstalled]() {
             hb::packagesChanged();
             if (last.ok) {
+                if (onInstalled) onInstalled();
                 brls::Application::notify(brls::getStr(wasInstalled ? "app/homebrew/done_update" : "app/homebrew/done_install", mainTitle));
             } else {
                 brls::Application::notify(homebrewErrorText(last.error));
@@ -448,7 +485,8 @@ void HomebrewDetailView::finish() {
     progressBox->setVisibility(brls::Visibility::GONE);
     primaryButton->setState(brls::ButtonState::ENABLED);
     refreshState();
-    brls::Application::giveFocus(primaryButton);
+    if (primaryButton->getVisibility() == brls::Visibility::VISIBLE)
+        brls::Application::giveFocus(primaryButton);
 }
 
 void HomebrewDetailView::onRemove() {

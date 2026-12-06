@@ -65,6 +65,8 @@ struct LibraryItem {
 
     // Homebrew port installed by the auto-installer (its own section)
     bool isPort = false;
+    std::string homebrewPackage;
+    bool portMissingDownload = false;
     catalog::PortUpdateStatus portUpdateStatus = catalog::PortUpdateStatus::VersionUnavailable;
     std::string portKey;
     std::string portVariant;
@@ -124,6 +126,7 @@ public:
     void onContentAvailable() override;
     void willAppear(bool resetState = false) override;
     void willDisappear(bool resetState = false) override;
+    void onResume() override;
 
     void scanForUpdates();
     void showGameActionMenu(const LibraryItem& item, int currentSection, int currentRow);
@@ -149,6 +152,7 @@ public:
     BRLS_BIND(brls::Label, consoleSdkHint, "consoleSdkHint");
 
 private:
+    void refreshAfterReturn(unsigned attempts);
     std::vector<LibraryItem> rawItems_;
     std::vector<LibrarySection> sections_;
     std::shared_ptr<std::atomic<bool>> cancelToken_;

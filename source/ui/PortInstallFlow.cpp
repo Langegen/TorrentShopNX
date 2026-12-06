@@ -395,6 +395,7 @@ std::string portUpdateStatusText(catalog::PortUpdateStatus status) {
         case catalog::PortUpdateStatus::UpdateAvailable: return "app/library/badge_update"_i18n;
         case catalog::PortUpdateStatus::ReleaseChanged: return "app/ports/release_changed_badge"_i18n;
         case catalog::PortUpdateStatus::Older: return "app/ports/catalog_older_badge"_i18n;
+        case catalog::PortUpdateStatus::NoDownload: return "app/library/badge_no_update_download"_i18n;
     }
     return "app/library/badge_version_unavailable"_i18n;
 }

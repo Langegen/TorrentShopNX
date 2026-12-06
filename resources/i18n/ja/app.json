@@ -1331,6 +1331,8 @@
         "library_line": "ポート • ファイル数：{0}",
         "library_installed_on": "インストール日 {0}",
         "library_badge": "ポート",
+        "untracked_section": "未登録のショートカットと移植版 ({0})",
+        "untracked_badge": "未登録",
         "release_changed_badge": "配布内容が変更",
         "catalog_older_badge": "カタログが旧版",
         "release_version": "カタログのバージョン: {0}",

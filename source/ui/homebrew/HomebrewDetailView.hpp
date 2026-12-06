@@ -7,6 +7,7 @@
 #include <borealis.hpp>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -18,7 +19,8 @@ class HomebrewDetailView : public brls::Activity {
 public:
     CONTENT_FROM_XML_RES("homebrew_detail_view.xml");
 
-    explicit HomebrewDetailView(homebrew::Package pkg);
+    explicit HomebrewDetailView(homebrew::Package pkg, bool libraryReplace = false,
+                                std::function<void()> onInstalled = {});
     ~HomebrewDetailView() override;
     void onContentAvailable() override;
 
@@ -64,6 +66,8 @@ private:
     std::shared_ptr<bool> imageToken_;
     std::shared_ptr<std::atomic<bool>> cancel_;
     bool busy_ = false;
+    bool libraryReplace_ = false;
+    std::function<void()> onInstalled_;
 };
 
 // User-facing text for an install / removal error.

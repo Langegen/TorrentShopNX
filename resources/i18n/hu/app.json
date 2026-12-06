@@ -1331,6 +1331,8 @@
         "library_line": "Port • fájlok: {0}",
         "library_installed_on": "Telepítve: {0}",
         "library_badge": "PORT",
+        "untracked_section": "Nem nyilvántartott parancsikonok és portok ({0})",
+        "untracked_badge": "Nincs nyilvántartva",
         "release_changed_badge": "A CSOMAG VÁLTOZOTT",
         "catalog_older_badge": "RÉGEBBI KATALÓGUS",
         "release_version": "Katalógusverzió: {0}",

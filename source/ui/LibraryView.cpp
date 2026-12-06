@@ -3,6 +3,9 @@
 #include "ThemeManager.hpp"
 #include "CatalogView.hpp"
 #include "GameDetailView.hpp"
+#include "homebrew/HomebrewDetailView.hpp"
+#include "../catalog/homebrew_catalog.hpp"
+#include "../catalog/homebrew_library_status.hpp"
 #include "ReleaseChooser.hpp"
 #include "FileSelectView.hpp"
 #include "DownloadUiManager.hpp"
@@ -1094,7 +1097,37 @@ void LibraryView::willAppear(bool resetState) {
     }
     // Install/update may have completed while a release or Downloads was open.
     // scanForUpdates already guards an active scan and does disk work off-thread.
-    if (!rawItems_.empty()) scanForUpdates();
+    if (!rawItems_.empty()) {
+        rebuildSections();
+        scanForUpdates();
+    }
+}
+
+void LibraryView::onResume() {
+    brls::Activity::onResume();
+    refreshAfterReturn(32);
+}
+
+void LibraryView::refreshAfterReturn(unsigned attempts) {
+    if (!attempts) return;
+    auto token = cancelToken_;
+    // Borealis resumes the parent before it removes the detail view and
+    // restores the saved focus. Reloading earlier can invalidate that focus.
+    brls::delay(32, [this, token, attempts] {
+        if (!token || token->load() || g_appExiting.load()) return;
+        const auto stack = brls::Application::getActivitiesStack();
+        if (stack.empty()) return;
+        if (stack.back() != this) {
+            if (stack.size() > 1 && stack[stack.size()-2] == this)
+                refreshAfterReturn(attempts - 1);
+            return;
+        }
+        if (!getContentView()) return;
+        if (!rawItems_.empty()) rebuildSections();
+        util::logLine("library: refreshed after returning from details; homebrew updates=" +
+                      std::to_string(homebrew::Catalog::instance().libraryUpdatesAvailable()));
+        scanForUpdates();
+    });
 }
 
 void LibraryView::willDisappear(bool resetState) {
@@ -1104,20 +1137,53 @@ void LibraryView::willDisappear(bool resetState) {
 void LibraryView::rebuildSections(int targetSection, int targetRow) {
     sections_.clear();
 
+    // A completed install may overtake a scan already in flight. Use the
+    // current in-memory install records before constructing rows and badges.
+    auto& hb = homebrew::Catalog::instance();
+    const auto installed = hb.installedSnapshot();
+    std::unordered_map<std::string, const homebrew::Package*> byKey;
+    const auto packages = hb.snapshot();
+    for (const auto& p : *packages) byKey.emplace(catalog::port_detail::lowerAscii(p.name), &p);
+    for (auto& item : rawItems_) {
+        if (item.homebrewPackage.empty()) continue;
+        const auto i = installed->find(item.homebrewPackage);
+        const auto p = byKey.find(item.homebrewPackage);
+        if (i == installed->end() || !i->second.present || p == byKey.end()) continue;
+        const auto& local = i->second;
+        item.currentVersion = local.version.empty() ? "—" : local.version;
+        item.latestVersion = p->second->version.empty() ? "—" : p->second->version;
+        item.portUpdateStatus = catalog::PortUpdateStatus::UpToDate;
+        switch (homebrew::libraryStatus(p->second, local)) {
+            case homebrew::LibraryStatus::Update: item.status = GameUpdateStatus::UpdateAvailable; break;
+            case homebrew::LibraryStatus::CatalogOlder:
+                item.portUpdateStatus = catalog::PortUpdateStatus::Older;
+                [[fallthrough]];
+            case homebrew::LibraryStatus::Current: item.status = GameUpdateStatus::UpToDate; break;
+            case homebrew::LibraryStatus::CannotCompare: item.status = GameUpdateStatus::VersionUnavailable; break;
+            case homebrew::LibraryStatus::NoDownload: item.status = GameUpdateStatus::NotInCatalog; break;
+        }
+    }
+
+    std::vector<LibraryItem> homebrewItems;
     std::vector<LibraryItem> modsUpdates;
     std::vector<LibraryItem> normalUpdates;
     std::vector<LibraryItem> ignoredItems;
     std::vector<LibraryItem> upToDateItems;
     std::vector<LibraryItem> otherItems;
     std::vector<LibraryItem> portItems;
+    std::vector<LibraryItem> untrackedPortItems;
     std::vector<LibraryItem> notInstalledItems;
 
     auto& ignoredMgr = catalog::IgnoredUpdatesManager::instance();
 
     for (const auto& src : rawItems_) {
         LibraryItem item = src;   // one copy per item (it was copied twice)
+        if (!item.homebrewPackage.empty()) {
+            homebrewItems.push_back(std::move(item));
+            continue;
+        }
         if (item.isPort) {
-            portItems.push_back(std::move(item));
+            (item.portKey.empty() ? untrackedPortItems : portItems).push_back(std::move(item));
             continue;
         }
         if (item.status == GameUpdateStatus::NotInstalled) {
@@ -1158,12 +1224,17 @@ void LibraryView::rebuildSections(int targetSection, int targetRow) {
         list = std::move(sorted);
     };
 
+    sortAlpha(homebrewItems);
+    std::stable_partition(homebrewItems.begin(), homebrewItems.end(), [](const LibraryItem& item) {
+        return item.status == GameUpdateStatus::UpdateAvailable;
+    });
     sortAlpha(modsUpdates);
     sortAlpha(normalUpdates);
     sortAlpha(upToDateItems);
     sortAlpha(otherItems);
     sortAlpha(ignoredItems);
     sortAlpha(portItems);
+    sortAlpha(untrackedPortItems);
     std::stable_sort(portItems.begin(), portItems.end(), [](const LibraryItem& a, const LibraryItem& b) {
         auto priority = [](catalog::PortUpdateStatus status) {
             if (status == catalog::PortUpdateStatus::UpdateAvailable) return 0;
@@ -1186,9 +1257,21 @@ void LibraryView::rebuildSections(int targetSection, int targetRow) {
         std::string title = brls::getStr("app/library/section_uptodate", std::to_string(upToDateItems.size()));
         sections_.push_back({title, std::move(upToDateItems)});
     }
+    if (!homebrewItems.empty()) {
+        const auto pending = std::count_if(homebrewItems.begin(), homebrewItems.end(), [](const LibraryItem& item) {
+            return item.status == GameUpdateStatus::UpdateAvailable;
+        });
+        std::string title = "app/homebrew/title"_i18n;
+        if (pending) title += " • " + brls::getStr("app/homebrew/stats_updates", std::to_string(pending));
+        sections_.push_back({std::move(title), std::move(homebrewItems)});
+    }
     if (!portItems.empty()) {
         std::string title = brls::getStr("app/ports/library_section", std::to_string(portItems.size()));
         sections_.push_back({title, std::move(portItems)});
+    }
+    if (!untrackedPortItems.empty()) {
+        std::string title = brls::getStr("app/ports/untracked_section", std::to_string(untrackedPortItems.size()));
+        sections_.push_back({title, std::move(untrackedPortItems)});
     }
     if (!otherItems.empty()) {
         std::string title = brls::getStr("app/library/section_other", std::to_string(otherItems.size()));
@@ -1282,6 +1365,7 @@ void LibraryView::updateAllGames() {
     int withMods = 0;
     bool hasPortUpdates = false;
     for (const auto& it : rawItems_) {
+        if (!it.homebrewPackage.empty()) continue;  // Never queue a homebrew update as NSP.
         // Ports require their own installer and a confirmed language/mod/engine
         // variant. Never pass a forwarder Title ID to the native NSP updater.
         if (it.isPort) {
@@ -1923,7 +2007,8 @@ void LibraryView::scanForUpdates() {
                 }
                 it.currentVersion = p.version.empty() ? "—" : p.version;
                 it.latestVersion = g && !g->version.empty() ? g->version : "—";
-                it.portUpdateStatus = catalog::comparePortRelease(p, g ? *g : Game{}, catalog && !catalog->empty());
+                it.portUpdateStatus = catalog::compareInstallablePortRelease(p, g ? *g : Game{}, catalog && !catalog->empty());
+                it.portMissingDownload = it.portUpdateStatus == catalog::PortUpdateStatus::NoDownload;
                 switch (it.portUpdateStatus) {
                     case catalog::PortUpdateStatus::UpdateAvailable:
                         it.status = GameUpdateStatus::UpdateAvailable; break;
@@ -1947,6 +2032,54 @@ void LibraryView::scanForUpdates() {
             }), displayItems.end());
         }
 
+        // Project the full installed homebrew registry (and exact-path detections).
+        // No guessing from HOME shortcut versions or similarly named titles.
+        auto& homebrewCatalog = homebrew::Catalog::instance();
+        const bool cacheOk = !isCancelled() && homebrewCatalog.loadCached();
+        if (!cacheOk && !isCancelled()) homebrewCatalog.rescanInstalled();
+        const auto installedHomebrew = homebrewCatalog.installedSnapshot();
+        const auto homebrewPackages = homebrewCatalog.snapshot();
+        std::unordered_map<std::string, const homebrew::Package*> packagesByName;
+        if (cacheOk) for (const auto& package : *homebrewPackages) {
+            packagesByName.emplace(catalog::port_detail::lowerAscii(package.name), &package);
+        }
+        size_t homebrewCount = 0, homebrewUpdates = 0, homebrewUnknown = 0, homebrewNoDownload = 0;
+        for (const auto& [key, local] : *installedHomebrew) {
+            if (isCancelled()) return;
+            if (!local.present) continue;
+            const auto entry = packagesByName.find(key);
+            const auto* package = entry == packagesByName.end() ? nullptr : entry->second;
+            const auto state = homebrew::libraryStatus(package, local);
+            if (package && homebrew::isDbiInPlacePackage(*package) && !local.version.empty()) {
+                // This verified shortcut launches DBI's NRO. Keep one row without using its version.
+                constexpr uint64_t dbiForwarder = 0x054EC53573BB0000ULL;
+                displayItems.erase(std::remove_if(displayItems.begin(), displayItems.end(), [](const LibraryItem& item) {
+                    return item.titleId == dbiForwarder && item.rawName == "DB Installer";
+                }), displayItems.end());
+            }
+            LibraryItem row;
+            row.game.title = package && !package->title.empty() ? package->title : key;
+            row.rawName = row.game.title;
+            if (package) row.game.cover = package->icon_url;
+            row.homebrewPackage = key;
+            row.currentVersion = local.version.empty() ? "—" : local.version;
+            row.latestVersion = package && !package->version.empty() ? package->version : "—";
+            switch (state) {
+                case homebrew::LibraryStatus::Update: row.status = GameUpdateStatus::UpdateAvailable; ++homebrewUpdates; break;
+                case homebrew::LibraryStatus::Current: row.status = GameUpdateStatus::UpToDate; break;
+                case homebrew::LibraryStatus::CatalogOlder: row.status = GameUpdateStatus::UpToDate; row.portUpdateStatus = catalog::PortUpdateStatus::Older; break;
+                case homebrew::LibraryStatus::CannotCompare: row.status = GameUpdateStatus::VersionUnavailable; ++homebrewUnknown; break;
+                case homebrew::LibraryStatus::NoDownload:
+                    row.status = cacheOk ? GameUpdateStatus::NotInCatalog : GameUpdateStatus::CatalogUnavailable;
+                    ++homebrewNoDownload; break;
+            }
+            ++homebrewCount;
+            displayItems.push_back(std::move(row));
+        }
+        util::logLine("library: homebrew=" + std::to_string(homebrewCount) +
+                      " updates=" + std::to_string(homebrewUpdates) + " unknown=" + std::to_string(homebrewUnknown) +
+                      " no_download=" + std::to_string(homebrewNoDownload));
+
         // Heuristic: identify manually installed forwarders / ports (Title ID starts with 0x05)
         for (auto& it : displayItems) {
             if (isCancelled()) return;
@@ -1965,18 +2098,7 @@ void LibraryView::scanForUpdates() {
                     if (it.game.title.empty()) {
                         it.game.title = it.rawName;
                     }
-                    if (catalog && it.game.title_id.empty() && !it.rawName.empty()) {
-                        std::string lowerRaw = it.rawName;
-                        std::transform(lowerRaw.begin(), lowerRaw.end(), lowerRaw.begin(), ::tolower);
-                        for (const auto& c : *catalog) {
-                            std::string lowerCat = c.title;
-                            std::transform(lowerCat.begin(), lowerCat.end(), lowerCat.begin(), ::tolower);
-                            if (lowerCat.find(lowerRaw) != std::string::npos || lowerRaw.find(lowerCat) != std::string::npos) {
-                                it.game = c;
-                                break;
-                            }
-                        }
-                    }
+                    // Do not associate an unmanaged shortcut with a similarly named download.
                 }
             }
         }
@@ -2606,6 +2728,56 @@ brls::RecyclerCell* LibraryView::LibraryDataSource::cellForRow(brls::RecyclerFra
         std::string displayName = item.rawName.empty() ? cleanTitle(item.game.title) : item.rawName;
         cell->title->setText(displayName);
 
+        if (!item.homebrewPackage.empty()) {
+            if (cell->patchBadgeBox) cell->patchBadgeBox->setVisibility(brls::Visibility::GONE);
+            if (cell->dlcBadgeBox) cell->dlcBadgeBox->setVisibility(brls::Visibility::GONE);
+            if (cell->modBadgeBox) cell->modBadgeBox->setVisibility(brls::Visibility::GONE);
+            std::string subtitle = "app/homebrew/title"_i18n;
+            // The install scan already identified this package. Show comparison
+            // limits as a separate note, not as the primary installation badge.
+            if (item.status == GameUpdateStatus::VersionUnavailable)
+                subtitle += " · " + "app/library/badge_version_unavailable"_i18n;
+            else if (item.status == GameUpdateStatus::CatalogUnavailable)
+                subtitle += " · " + "app/library/badge_catalog_unavailable"_i18n;
+            else if (item.status == GameUpdateStatus::NotInCatalog)
+                subtitle += " · " + "app/library/badge_no_update_download"_i18n;
+            else if (item.portUpdateStatus == catalog::PortUpdateStatus::Older)
+                subtitle += " · " + "app/ports/catalog_older_badge"_i18n;
+            cell->titleId->setText(subtitle);
+            cell->currentVersion->setText(item.currentVersion);
+            cell->latestVersion->setText(item.latestVersion);
+            const bool update = item.status == GameUpdateStatus::UpdateAvailable;
+            const bool current = item.status == GameUpdateStatus::UpToDate &&
+                                 item.portUpdateStatus != catalog::PortUpdateStatus::Older;
+            std::string badge;
+            if (update) badge = "app/homebrew/badge_update"_i18n;
+            else if (current) badge = "app/library/badge_uptodate"_i18n;
+            else badge = "app/homebrew/badge_installed"_i18n;
+            cell->statusBadge->setText(badge);
+            cell->statusBadge->setTextColor(nvgRGB(255, 255, 255));
+            cell->statusBox->setBackgroundColor(update ? nvgRGB(255, 87, 34) : nvgRGB(30, 140, 80));
+            if (item.game.cover.empty()) cell->cover->setImageFromRes("img/demo_icon.jpg");
+            else setImageFromHTTPS(cell->cover, item.game.cover, cell->imageToken, "romfs:/img/demo_icon.jpg", false, "");
+            cell->registerClickAction([key = item.homebrewPackage, parent = parent_, token = parent_->cancelToken_, index](brls::View*) {
+                homebrew::Package current;
+                auto& cat = homebrew::Catalog::instance();
+                if (cat.find(key, current) && cat.installed(key).present) {
+                    brls::Application::pushActivity(new HomebrewDetailView(std::move(current), true, [parent, token, index]() {
+                        if (!token || token->load()) return;
+                        const auto& stack = brls::Application::getActivitiesStack();
+                        if (!stack.empty() && stack.back() == parent && parent->getContentView())
+                            parent->rebuildSections(index.section, index.row);
+                    }));
+                } else {
+                    brls::Application::notify("app/library/badge_no_update_download"_i18n);
+                }
+                return true;
+            });
+            cell->registerAction("", brls::ControllerButton::BUTTON_X, [](brls::View*) { return false; }, true);
+            cell->registerAction("", brls::ControllerButton::BUTTON_Y, [](brls::View*) { return false; }, true);
+            return cell;
+        }
+
         if (item.isPort) {
             // Homebrew port: files on the SD card plus its shortcuts.
             cell->titleId->setText(formatLibrarySubtitle(item));
@@ -2614,7 +2786,9 @@ brls::RecyclerCell* LibraryView::LibraryDataSource::cellForRow(brls::RecyclerFra
             if (cell->modBadgeBox) cell->modBadgeBox->setVisibility(brls::Visibility::GONE);
             cell->currentVersion->setText(item.currentVersion);
             cell->latestVersion->setText(item.latestVersion);
-            cell->statusBadge->setText(portUpdateStatusText(item.portUpdateStatus));
+            cell->statusBadge->setText(item.portMissingDownload ? "app/library/badge_no_update_download"_i18n :
+                                      item.portKey.empty() ? "app/ports/untracked_badge"_i18n
+                                                               : portUpdateStatusText(item.portUpdateStatus));
             cell->statusBadge->setTextColor(nvgRGB(255, 255, 255));
             switch (item.portUpdateStatus) {
                 case catalog::PortUpdateStatus::UpdateAvailable:
@@ -2650,7 +2824,8 @@ brls::RecyclerCell* LibraryView::LibraryDataSource::cellForRow(brls::RecyclerFra
             const int currentSection = static_cast<int>(index.section);
             const int currentRow = index.row;
             cell->registerClickAction([item](brls::View*) {
-                if (!item.game.magnet.empty()) brls::Application::pushActivity(new GameDetailView(item.game));
+                if (!item.portKey.empty() && (item.portMissingDownload || !item.game.magnet.empty()))
+                    brls::Application::pushActivity(new GameDetailView(item.game));
                 return true;
             });
             if (!item.portKey.empty() && !item.game.magnet.empty() && portUpdateNeedsReview(item.portUpdateStatus)) {

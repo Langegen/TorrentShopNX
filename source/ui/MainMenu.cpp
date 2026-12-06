@@ -23,6 +23,7 @@
 #include "../catalog/IgnoredUpdatesManager.hpp"
 #include "../catalog/game_stats_manager.h"
 #include "../catalog/port_version.hpp"
+#include "../catalog/homebrew_catalog.hpp"
 #include "../catalog/retro_catalog_manager.h"
 #include "../installer/installed_ports.h"
 #include "../net/http_client.h"
@@ -270,6 +271,7 @@ void MainMenu::updateDashboardVisibility() {
 void MainMenu::onResume() {
     brls::Activity::onResume();
     last_resume_time_ = std::chrono::steady_clock::now();
+    if (current_focused_index_ == 2) onTileFocused(2);
     updateDashboardVisibility();
 
     std::string newLocale = brls::Application::getLocale();
@@ -367,7 +369,8 @@ void MainMenu::onTileFocused(int index) {
     if (summaryView_) {
         if (index == 2) {
             // Instantly display cached installed count and updates count (0ms, 60 FPS)
-            summaryView_->setLibraryStats(s_cachedInstalledCount, s_cachedUpdatesCount,
+            summaryView_->setLibraryStats(s_cachedInstalledCount, s_cachedUpdatesCount +
+                                         homebrew::Catalog::instance().libraryUpdatesAvailable(),
                                          s_cachedChangedPortsCount, s_cachedUnknownPortsCount);
 
             // Asynchronously query installed count and available updates in background
@@ -495,16 +498,19 @@ void MainMenu::onTileFocused(int index) {
                     for (const auto& port : ports) {
                         const auto it = portsByTopic.find(port.topic_id);
                         const Game& release = it == portsByTopic.end() ? missingRelease : *it->second;
-                        switch (catalog::comparePortRelease(port, release, !catalog->empty())) {
+                        switch (catalog::compareInstallablePortRelease(port, release, !catalog->empty())) {
                             case catalog::PortUpdateStatus::UpdateAvailable: ++updatesCount; break;
                             case catalog::PortUpdateStatus::ReleaseChanged: ++changedPortsCount; break;
                             case catalog::PortUpdateStatus::CatalogUnavailable:
                             case catalog::PortUpdateStatus::NotInCatalog:
+                            case catalog::PortUpdateStatus::NoDownload:
                             case catalog::PortUpdateStatus::VersionUnavailable: ++unknownPortsCount; break;
                             case catalog::PortUpdateStatus::UpToDate:
                             case catalog::PortUpdateStatus::Older: break;
                         }
                     }
+                    auto& homebrewCatalog = homebrew::Catalog::instance();
+                    if (!homebrewCatalog.loaded()) homebrewCatalog.loadCached();
                     s_cachedInstalledCount = installedCount;
                     s_cachedUpdatesCount = updatesCount;
                     s_cachedChangedPortsCount = changedPortsCount;
@@ -514,7 +520,8 @@ void MainMenu::onTileFocused(int index) {
 
                     brls::sync([this, installedCount, updatesCount, changedPortsCount, unknownPortsCount]() {
                         if (summaryView_) {
-                            summaryView_->setLibraryStats(installedCount, updatesCount,
+                            summaryView_->setLibraryStats(installedCount, updatesCount +
+                                                         homebrew::Catalog::instance().libraryUpdatesAvailable(),
                                                          changedPortsCount, unknownPortsCount);
                         }
                     });

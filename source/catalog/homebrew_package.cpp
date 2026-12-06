@@ -673,9 +673,29 @@ bool isNew(const Package& pkg, const std::string& today, int days) {
 
 // ---------------------------------------------------------------------------
 
+bool isDbiInPlacePackage(const Package& pkg) {
+    if (toLower(pkg.name) != "dbipatcher" || toLower(pkg.repo) != "rashevskyv/dbipatcher" ||
+        pkg.download_type != DownloadType::Zip || pkg.files.size() != 2) return false;
+    bool nro = false, translation = false;
+    for (const auto& file : pkg.files) {
+        const auto path = toLower(normalizeRelPath(file.path));
+        if (path == "switch/dbi/dbi.nro") nro = true;
+        if (path == "switch/dbi/translation.bin") translation = true;
+    }
+    return nro && translation;
+}
+
+bool hasVerifiedArchiveVersionMismatch(const Package& pkg) {
+    // This specific TinWoo download advertises 1.1.0 but embeds 1.0.21.
+    // Scope the rejection to its hash; a corrected upstream package can work.
+    return toLower(pkg.name) == "tinwoo" && toLower(pkg.repo) == "hax4dazy/tinwoo" &&
+           toLower(pkg.sha256) == "4d56ed31bb30c377fdfde2f211b43f01116e00c8d4502a1382d50a7a9494d5da";
+}
+
 Status statusFor(const Package& pkg, const Installed& inst) {
     if (!inst.present) return Status::NotInstalled;
-    if (inst.untracked) return Status::Installed;  // version unknown; the card offers a reinstall
+    if (hasVerifiedArchiveVersionMismatch(pkg)) return Status::Installed;
+    if (inst.untracked && inst.version.empty()) return Status::Installed;  // unknown manual installation
     if (inst.version.empty()) return Status::UpdateAvailable;  // libget: manifest without info
     return compareVersions(pkg.version, inst.version) > 0 ? Status::UpdateAvailable : Status::Installed;
 }

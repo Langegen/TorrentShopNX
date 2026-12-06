@@ -84,7 +84,8 @@ public:
     bool findByRepo(const std::string& repo, Package& out) const;
     Installed installed(const std::string& name) const;
     Status status(const Package& pkg) const;
-    int updatesAvailable() const;  // registered packages with a newer version in the store
+    int updatesAvailable() const;
+    int libraryUpdatesAvailable() const;  // same actionable homebrew updates as Game Manager
 
     long long lastCheck() const;  // last successful refresh, 0 if never
     // Bumped whenever the package list or the installed state changes.

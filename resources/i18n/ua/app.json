@@ -1331,6 +1331,8 @@
         "library_line": "Порт • файлів: {0}",
         "library_installed_on": "Встановлено {0}",
         "library_badge": "ПОРТ",
+        "untracked_section": "Незареєстровані ярлики й порти ({0})",
+        "untracked_badge": "Не зареєстровано",
         "release_changed_badge": "РОЗДАЧУ ЗМІНЕНО",
         "catalog_older_badge": "КАТАЛОГ СТАРІШИЙ",
         "release_version": "Версія в каталозі: {0}",
