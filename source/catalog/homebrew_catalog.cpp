@@ -1,4 +1,7 @@
+#include "local_port_identity.hpp"
 #include "homebrew_catalog.hpp"
+#include "homebrew_hbmenu.hpp"
+#include "homebrew_library_status.hpp"
 
 #include "../utils/atomic_file.h"
 #include "homebrew_fs.hpp"
@@ -171,12 +174,41 @@ void Catalog::rescanInstalled() {
     const auto pkgs = snapshot();
     for (const Package& p : *pkgs) {
         const std::string key = lower(p.name);
+        if (isNxHbmenu(p)) {
+            // The store ZIP targets the root launcher slot, which can belong to sphaira.
+            // Prefer the genuine separately installed NRO and never infer from HOME or registry.
+            Installed in;
+            in.detected_nro = kHbmenuSwitch;
+            in.version = nxHbmenuVersion(cfg_.sd_root, kHbmenuSwitch);
+            if (in.version.empty()) {
+                in.detected_nro = kHbmenuRoot;
+                in.version = nxHbmenuVersion(cfg_.sd_root, kHbmenuRoot);
+            }
+            in.present = !in.version.empty();
+            in.untracked = in.present;
+            if (!in.present) in.detected_nro.clear();
+            in.catalog_target_conflict = in.detected_nro == kHbmenuSwitch ||
+                (!in.present && fileExists(cfg_.sd_root + kHbmenuRoot));
+            (*map)[key] = std::move(in);
+            continue;
+        }
         if (map->count(key)) continue;
         const std::string nro = mainNro(p);
         if (nro.empty() || !fileExists(cfg_.sd_root + nro)) continue;
         Installed in;
         in.present = true;
         in.untracked = true;
+        in.detected_nro = nro;
+        // Read the program itself only when its embedded name matches this
+        // catalog entry. Do not use the HOME shortcut's name or version.
+        std::ifstream binary(cfg_.sd_root + nro, std::ios::binary);
+        if (binary) {
+            in.version = catalog::localNroVersion(binary, p.name);
+            if (in.version.empty() && !p.title.empty() && p.title != p.name) {
+                binary.clear();
+                in.version = catalog::localNroVersion(binary, p.title);
+            }
+        }
         (*map)[key] = std::move(in);
     }
 
@@ -228,6 +260,17 @@ Installed Catalog::installed(const std::string& name) const {
 
 Status Catalog::status(const Package& pkg) const {
     return statusFor(pkg, installed(pkg.name));
+}
+
+int Catalog::libraryUpdatesAvailable() const {
+    const auto pkgs = snapshot();
+    const auto map = installedSnapshot();
+    int count = 0;
+    for (const auto& p : *pkgs) {
+        const auto it = map->find(lower(p.name));
+        if (it != map->end() && libraryStatus(&p, it->second) == LibraryStatus::Update) ++count;
+    }
+    return count;
 }
 
 int Catalog::updatesAvailable() const {

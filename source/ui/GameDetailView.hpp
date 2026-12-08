@@ -5,6 +5,9 @@
 #include "../GameData.hpp"
 #include "../catalog/filter_manager.hpp"
 #include "../utils/switch_utils.h"
+#include "../catalog/port_version.hpp"
+
+namespace installer { struct InstalledPort; }
 
 namespace ui {
 
@@ -30,6 +33,7 @@ private:
     void checkInstalled();
     // `appId`: the release's game that is installed (a multi-game release holds several)
     void applyInstalledState(const util::InstalledGameInfo& info, uint64_t appId);
+    void applyPortInstalledState(const installer::InstalledPort& port, bool installed);
     void updateModButtons(uint64_t appId = 0);
     void updateNavigationRoutes();
     void attachBadgeTap(brls::Box* badge, std::function<void()> onTap);
@@ -43,6 +47,10 @@ private:
     bool isPcRelease_ = false;
     bool installCheckRunning_ = false;
     brls::Box* installedBadge_ = nullptr;
+    catalog::PortUpdateStatus portUpdateStatus_ = catalog::PortUpdateStatus::VersionUnavailable;
+    std::string portInstalledVersion_;
+    std::string portInstalledVariant_;
+    std::time_t portInstalledAt_ = 0;
     uint64_t resolvedAppId_ = 0;
     util::SdkVersion installedGameSdk_;
 

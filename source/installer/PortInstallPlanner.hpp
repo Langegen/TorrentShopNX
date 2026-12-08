@@ -76,6 +76,19 @@ struct PortInstallPlan {
     std::string recipe_id;   // non-empty: built from a recipe (topic id)
     std::string note;        // recipe note shown after install (e.g. how to launch)
 
+    // Recover a saved variant after a recipe is refreshed or reordered.
+    // Missing/empty/ambiguous IDs need a new user choice, never an index guess.
+    int variantIndexForId(const std::string& id) const {
+        if (id.empty()) return -1;
+        int found = -1;
+        for (size_t i = 0; i < variants.size(); ++i) {
+            if (variants[i].id != id) continue;
+            if (found >= 0) return -1;
+            found = static_cast<int>(i);
+        }
+        return found;
+    }
+
     // All file indices needed for a variant (common + variant files, incl. its forwarders;
     // optional extras when asked)
     std::vector<int> getFilesForVariant(int variant_idx, bool with_optional = false) const;

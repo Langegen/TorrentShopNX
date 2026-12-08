@@ -22,7 +22,10 @@
 #include "../catalog/catalog_updater.h"
 #include "../catalog/IgnoredUpdatesManager.hpp"
 #include "../catalog/game_stats_manager.h"
+#include "../catalog/port_version.hpp"
+#include "../catalog/homebrew_catalog.hpp"
 #include "../catalog/retro_catalog_manager.h"
+#include "../installer/installed_ports.h"
 #include "../net/http_client.h"
 #include <borealis/views/hint.hpp>
 #include <borealis/extern/nlohmann/json.hpp>
@@ -268,6 +271,7 @@ void MainMenu::updateDashboardVisibility() {
 void MainMenu::onResume() {
     brls::Activity::onResume();
     last_resume_time_ = std::chrono::steady_clock::now();
+    if (current_focused_index_ == 2) onTileFocused(2);
     updateDashboardVisibility();
 
     std::string newLocale = brls::Application::getLocale();
@@ -304,6 +308,8 @@ void MainMenu::onResume() {
 
 static int s_cachedInstalledCount = 0;
 static int s_cachedUpdatesCount = 0;
+static int s_cachedChangedPortsCount = 0;
+static int s_cachedUnknownPortsCount = 0;
 static bool s_installedCountCalculated = false;
 static std::atomic<bool> s_calculatingInstalledCount{false};
 
@@ -363,13 +369,24 @@ void MainMenu::onTileFocused(int index) {
     if (summaryView_) {
         if (index == 2) {
             // Instantly display cached installed count and updates count (0ms, 60 FPS)
-            summaryView_->setLibraryStats(s_cachedInstalledCount, s_cachedUpdatesCount);
+            summaryView_->setLibraryStats(s_cachedInstalledCount, s_cachedUpdatesCount +
+                                         homebrew::Catalog::instance().libraryUpdatesAvailable(),
+                                         s_cachedChangedPortsCount, s_cachedUnknownPortsCount);
 
             // Asynchronously query installed count and available updates in background
             if (!s_installedCountCalculated && !s_calculatingInstalledCount.exchange(true)) {
                 brls::async([this]() {
                     int installedCount = 0;
                     int updatesCount = 0;
+                    int changedPortsCount = 0;
+                    int unknownPortsCount = 0;
+                    // Read manifests on the worker. Count each port once, including
+                    // ports without a forwarder, and exclude their shortcuts below.
+                    const auto ports = installer::InstalledPorts::instance().list();
+                    std::unordered_set<uint64_t> portForwarders;
+                    for (const auto& port : ports) {
+                        portForwarders.insert(port.forwarder_tids.begin(), port.forwarder_tids.end());
+                    }
                     std::vector<uint64_t> baseTids;
 #ifdef __SWITCH__
                     {
@@ -381,9 +398,9 @@ void MainMenu::onTileFocused(int index) {
                                 std::vector<NsApplicationRecord> batch(50);
                                 if (R_FAILED(nsListApplicationRecord(batch.data(), 50, offset, &entry_count))) break;
                                 for (s32 i = 0; i < entry_count; ++i) {
-                                    baseTids.push_back(batch[i].application_id);
+                                    if (!portForwarders.count(batch[i].application_id))
+                                        baseTids.push_back(batch[i].application_id);
                                 }
-                                installedCount += entry_count;
                                 offset += entry_count;
                             } while (entry_count == 50);
                             nsExit();
@@ -458,23 +475,54 @@ void MainMenu::onTileFocused(int index) {
                         }
                     }
 #else
-                    installedCount = 3;
                     updatesCount = 0;
                     std::vector<uint64_t> mockTids = {0x0100000000010000ULL, 0x01007ef00011e000ULL, 0x0100000000020000ULL};
                     for (uint64_t tid : mockTids) {
+                        if (portForwarders.count(tid)) continue;
+                        baseTids.push_back(tid);
                         if (tid != 0x0100000000020000ULL && !catalog::IgnoredUpdatesManager::instance().isIgnored(tid)) {
                             updatesCount++;
                         }
                     }
 #endif
+                    installedCount = static_cast<int>(baseTids.size() + ports.size());
+                    const auto catalog = getCatalogSnapshot();
+                    std::unordered_map<std::string, const Game*> portsByTopic;
+                    if (!ports.empty()) {
+                        portsByTopic.reserve(catalog->size());
+                        for (const auto& game : *catalog) {
+                            if (!game.topic_id.empty()) portsByTopic.emplace(game.topic_id, &game);
+                        }
+                    }
+                    const Game missingRelease;
+                    for (const auto& port : ports) {
+                        const auto it = portsByTopic.find(port.topic_id);
+                        const Game& release = it == portsByTopic.end() ? missingRelease : *it->second;
+                        switch (catalog::compareInstallablePortRelease(port, release, !catalog->empty())) {
+                            case catalog::PortUpdateStatus::UpdateAvailable: ++updatesCount; break;
+                            case catalog::PortUpdateStatus::ReleaseChanged: ++changedPortsCount; break;
+                            case catalog::PortUpdateStatus::CatalogUnavailable:
+                            case catalog::PortUpdateStatus::NotInCatalog:
+                            case catalog::PortUpdateStatus::NoDownload:
+                            case catalog::PortUpdateStatus::VersionUnavailable: ++unknownPortsCount; break;
+                            case catalog::PortUpdateStatus::UpToDate:
+                            case catalog::PortUpdateStatus::Older: break;
+                        }
+                    }
+                    auto& homebrewCatalog = homebrew::Catalog::instance();
+                    if (!homebrewCatalog.loaded()) homebrewCatalog.loadCached();
                     s_cachedInstalledCount = installedCount;
                     s_cachedUpdatesCount = updatesCount;
+                    s_cachedChangedPortsCount = changedPortsCount;
+                    s_cachedUnknownPortsCount = unknownPortsCount;
                     s_installedCountCalculated = true;
                     s_calculatingInstalledCount = false;
 
-                    brls::sync([this, installedCount, updatesCount]() {
+                    brls::sync([this, installedCount, updatesCount, changedPortsCount, unknownPortsCount]() {
                         if (summaryView_) {
-                            summaryView_->setLibraryStats(installedCount, updatesCount);
+                            summaryView_->setLibraryStats(installedCount, updatesCount +
+                                                         homebrew::Catalog::instance().libraryUpdatesAvailable(),
+                                                         changedPortsCount, unknownPortsCount);
                         }
                     });
                 });

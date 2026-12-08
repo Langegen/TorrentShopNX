@@ -567,6 +567,83 @@ int main(int argc, char** argv) {
         std::cout << "real package: Status-Monitor-Overlay " << smo.version << " installed, sha256 verified\n";
     }
 
+    // 14. libraryReplace mode & nx-hbmenu root launcher protection.
+    {
+        auto buildNro = [](const std::string& name, const std::string& version) {
+            const uint32_t asetOff = 0x100, nacpRel = 0x40, nacpSz = 0x4000;
+            std::string b(asetOff + nacpRel + nacpSz, '\0');
+            auto put32 = [&](size_t o, uint32_t v) {
+                b[o] = v & 0xff; b[o+1] = (v>>8)&0xff; b[o+2] = (v>>16)&0xff; b[o+3] = (v>>24)&0xff;
+            };
+            auto put64 = [&](size_t o, uint64_t v) {
+                for (int i = 0; i < 8; ++i) b[o+i] = static_cast<char>((v >> (i * 8)) & 0xff);
+            };
+            std::memcpy(&b[16], "NRO0", 4);
+            put32(24, asetOff);
+            std::memcpy(&b[asetOff], "ASET", 4);
+            put64(asetOff + 24, nacpRel);
+            put64(asetOff + 32, nacpSz);
+            std::memcpy(&b[asetOff + nacpRel], name.data(), std::min<size_t>(name.size(), 0x1ff));
+            std::memcpy(&b[asetOff + nacpRel + 0x3060], version.data(), std::min<size_t>(version.size(), 15));
+            return b;
+        };
+
+        Env env(tmp);
+        Installer inst = env.make();
+
+        // 14a: nx-hbmenu cannot overwrite another launcher (e.g. sphaira) at hbmenu.nro
+        writeFile(env.sd + "hbmenu.nro", buildNro("sphaira", "0.10.0"));
+        Package hbm;
+        hbm.name = "hbmenu";
+        hbm.title = "Homebrew Menu";
+        hbm.repo = "switchbrew/nx-hbmenu";
+        hbm.version = "3.6.1";
+        hbm.binary = "hbmenu.nro";
+        hbm.download_type = DownloadType::Zip;
+        hbm.download_url = "https://example.invalid/hbmenu.zip";
+        hbm.files = {{ManifestOp::Update, "hbmenu.nro"}};
+        env.served[hbm.download_url] = makeZip({{"hbmenu.nro", buildNro("nx-hbmenu", "3.6.1")}});
+        InstallResult rh = inst.install(hbm, Installed{}, nullptr, nullptr);
+        CHECK(!rh.ok && rh.error == InstallError::Forbidden);
+
+        // 14b: libraryReplace preserves .ini configs, skips stale cleanup, and rejects NRO version mismatch
+        writeFile(env.sd + "switch/demoapp/demoapp.nro", buildNro("demoapp", "1.0.0"));
+        writeFile(env.sd + "switch/demoapp/settings.ini", "user_key=1");
+        writeFile(env.sd + "switch/demoapp/extra_user_file.txt", "keep_me");
+        Installed untracked;
+        untracked.present = true;
+        untracked.untracked = true;
+        untracked.version = "1.0.0";
+        untracked.detected_nro = "switch/demoapp/demoapp.nro";
+
+        Package badVer;
+        badVer.name = "demoapp";
+        badVer.title = "demoapp";
+        badVer.version = "2.0.0";
+        badVer.download_type = DownloadType::Zip;
+        badVer.download_url = "https://example.invalid/demoapp-bad.zip";
+        badVer.files = {{ManifestOp::Update, "switch/demoapp/demoapp.nro"},
+                        {ManifestOp::Update, "switch/demoapp/settings.ini"}};
+        env.served[badVer.download_url] = makeZip({
+            {"switch/demoapp/demoapp.nro", buildNro("demoapp", "1.5.0")},
+            {"switch/demoapp/settings.ini", "default=0"}
+        });
+        InstallResult rbad = inst.install(badVer, untracked, nullptr, nullptr, /*libraryReplace=*/true);
+        CHECK(!rbad.ok && rbad.error == InstallError::BadArchive);
+        CHECK_EQ(env.sdFile("switch/demoapp/settings.ini"), std::string("user_key=1"));
+
+        Package goodVer = badVer;
+        goodVer.download_url = "https://example.invalid/demoapp-good.zip";
+        env.served[goodVer.download_url] = makeZip({
+            {"switch/demoapp/demoapp.nro", buildNro("demoapp", "2.0.0")},
+            {"switch/demoapp/settings.ini", "default=0"}
+        });
+        InstallResult rgood = inst.install(goodVer, untracked, nullptr, nullptr, /*libraryReplace=*/true);
+        CHECK(rgood.ok);
+        CHECK_EQ(env.sdFile("switch/demoapp/settings.ini"), std::string("user_key=1"));
+        CHECK_EQ(env.sdFile("switch/demoapp/extra_user_file.txt"), std::string("keep_me"));
+    }
+
     fs::remove_all(tmp);
     std::cout << (g_failed ? "FAILED " : "OK ") << (g_checks - g_failed) << "/" << g_checks << " installer checks\n";
     return g_failed ? 1 : 0;

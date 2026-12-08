@@ -1,5 +1,6 @@
 #pragma once
 
+#include "catalog/switch_port_format.hpp"
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -20,6 +21,7 @@
 #include "net/http_client.h"
 #include "net/image_downloader.h"
 #include "net/image_policy.hpp"
+#include "catalog/catalog_fallback.hpp"
 #include "config/config.h"
 #include "utils/atomic_file.h"
 #include "utils/log.h"
@@ -1426,6 +1428,49 @@ inline void migrateStorageLayout() {
 }
 
 // Age-based stale-cache sweep executed asynchronously in background to ensure instant startup
+inline void enforceDirSizeCap(const std::string& dirPath, uint64_t maxBytes) {
+    if (maxBytes == 0 || g_cleanupCancelled.load()) return;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dirPath, ec)) return;
+
+    struct FileEntry {
+        std::filesystem::path path;
+        uint64_t size = 0;
+        std::filesystem::file_time_type mtime{};
+    };
+    std::vector<FileEntry> entries;
+    uint64_t total = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(dirPath, ec)) {
+        if (g_cleanupCancelled.load()) return;
+        std::error_code sec;
+        if (!entry.is_regular_file(sec) || sec) continue;
+        const uint64_t sz = entry.file_size(sec);
+        if (sec) continue;
+        const auto mt = entry.last_write_time(sec);
+        total += sz;
+        entries.push_back({entry.path(), sz, sec ? std::filesystem::file_time_type{} : mt});
+    }
+    if (total <= maxBytes) return;
+
+    std::sort(entries.begin(), entries.end(), [](const FileEntry& a, const FileEntry& b) {
+        return a.mtime < b.mtime;
+    });
+    const uint64_t target = (maxBytes * 85ULL) / 100ULL;
+    size_t deleted = 0;
+    for (const auto& fe : entries) {
+        if (g_cleanupCancelled.load() || total <= target) break;
+        std::error_code rec;
+        if (std::filesystem::remove(fe.path, rec) && !rec) {
+            total = (total >= fe.size) ? (total - fe.size) : 0;
+            ++deleted;
+        }
+    }
+    if (deleted > 0) {
+        util::logLine("GameData: thumbnail cache cap trimmed " + std::to_string(deleted) +
+                      " oldest files under " + dirPath);
+    }
+}
+
 inline void sweepStaleCaches() {
     // Ages are counted in days: once a day is enough. The sweep walks every
     // cached cover and icon and used to run on every start.
@@ -1448,6 +1493,8 @@ inline void sweepStaleCaches() {
     sweepExpiredFiles(TSNX_CACHE_ICONS, 90 * 86400);       // NACP icons: 90 days
     if (g_cleanupCancelled.load()) return;
     sweepExpiredFiles(TSNX_CACHE_THUMBNAILS, 30 * 86400);  // cover thumbnails: 30 days
+    if (g_cleanupCancelled.load()) return;
+    enforceDirSizeCap(TSNX_CACHE_THUMBNAILS, 150ULL * 1024 * 1024); // cap thumbnails at 150 MB
     if (g_cleanupCancelled.load()) return;
     if (FILE* mf = fopen(marker.c_str(), "wb")) fclose(mf);   // mtime = this run
     util::logLine("GameData: background stale cache sweep done");
@@ -1701,23 +1748,13 @@ inline bool isHomebrewPort(const Game& g) {
     // Homebrew ports ALWAYS have NRO components (image_format contains "nro" or title contains "[nro]"/"(nro)")
     // or come from the known Rutracker ports catalog topic (5799905).
     // Official Switch games are strictly NSP/XCI/NSZ and do NOT have NRO.
-    bool hasNroFormat = false;
-    if (!g.image_format.empty()) {
-        std::string lowerFormat = util::toLowerUtf8(g.image_format);
-        if (lowerFormat.find("nro") != std::string::npos) {
-            hasNroFormat = true;
-        }
-    }
-    if (!hasNroFormat && !g.title.empty()) {
-        std::string lowerTitle = util::toLowerUtf8(g.title);
-        if (lowerTitle.find("[nro]") != std::string::npos || lowerTitle.find("(nro)") != std::string::npos) {
-            hasNroFormat = true;
-        }
-    }
+    const bool hasNroFormat = catalog::hasSwitchNroFormat(g.title, g.image_format);
 
     if (!hasNroFormat && g.topic_id != "5799905") {
         return false;
     }
+
+    if (hasNroFormat && catalog::hasLocalizedSwitchPortTag(g.title, g.genre)) return true;
 
     // Must have port or homebrew tags/words (bounded, not part of "sport", "transport", etc.)
     std::string lowerTitle = util::toLowerUtf8(g.title);
@@ -1819,15 +1856,28 @@ inline void setImageFromHTTPS(brls::Image* img, const std::string& url, std::sha
             }
         }
     }
-    // Catalog covers: mirror fallback between GitLab and GitHub
+    // Catalog covers: mirror chain between GitHub, jsDelivr CDN, and GitLab
+    std::string primaryUrl = normUrl;
+    std::vector<std::string> fallbackChain;
     if (effectiveFallback.empty()) {
-        std::string coverFb = net::catalogCoverFallback(normUrl);
-        if (!coverFb.empty()) {
-            effectiveFallback = std::move(coverFb);
+        auto coverMirrors = net::catalogCoverFallbacks(normUrl, catalog::shouldPreferJsDelivr());
+        if (!coverMirrors.empty()) {
+            primaryUrl = std::move(coverMirrors.front());
+            for (size_t i = 1; i < coverMirrors.size(); ++i) {
+                fallbackChain.push_back(std::move(coverMirrors[i]));
+            }
+        }
+    } else {
+        fallbackChain.push_back(effectiveFallback);
+        auto coverMirrors = net::catalogCoverFallbacks(normUrl, catalog::shouldPreferJsDelivr());
+        for (const auto& m : coverMirrors) {
+            if (m != primaryUrl && m != effectiveFallback) fallbackChain.push_back(m);
         }
     }
 
-    net::ImageDownloader::instance().enqueue(img, normUrl, cacheKey, token, actualPlaceholder, bypassCache, effectiveFallback, row, col, priorityOverride, fullSize);
+    net::ImageDownloader::instance().enqueueWithFallbacks(
+        img, primaryUrl, cacheKey, normUrl, token, actualPlaceholder, bypassCache,
+        std::move(fallbackChain), row, col, priorityOverride, fullSize);
 }
 
 #include <sstream>
