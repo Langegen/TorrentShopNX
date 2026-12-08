@@ -117,6 +117,9 @@ public:
     bool getCacheCoverThumbnails() const;
     void setCacheCoverThumbnails(bool enabled);
 
+    std::string getCatalogMirrorMode() const;
+    void setCatalogMirrorMode(const std::string& mode);
+
     std::string getLastAppUpdateCheckDate() const;
     void setLastAppUpdateCheckDate(const std::string& date_yyyy_mm_dd);
     bool shouldCheckAppUpdateToday() const;
@@ -177,6 +180,7 @@ public:
 private:
     ConfigManager();
     ~ConfigManager() = default;
+    void syncCatalogMirrorPolicy() const;
 
     std::string torrserver_url_;
     std::string torrserver_login_;
@@ -184,6 +188,7 @@ private:
     std::string report_contact_;
     std::string homebrew_section_;
     std::string catalog_source_url_;
+    std::string catalog_mirror_mode_ = "auto";
     std::string data_mode_;
     bool keep_awake_during_downloads_;
     int backlight_timeout_;

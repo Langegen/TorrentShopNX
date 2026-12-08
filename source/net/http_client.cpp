@@ -555,7 +555,9 @@ HttpClient::DownloadResult HttpClient::downloadToFileEx(const std::string& url, 
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &file_ctx);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, static_cast<long>(eff_timeout));
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
+    long conn_timeout = std::min(static_cast<long>(eff_timeout), 10L);
+    if (conn_timeout < 5L) conn_timeout = std::min(static_cast<long>(eff_timeout), 5L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, std::max(1L, conn_timeout));
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);  // 1 KB/s
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);    // 30 seconds stall timeout
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);

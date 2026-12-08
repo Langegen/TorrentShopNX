@@ -546,7 +546,8 @@
         "comp_total_size": "總大小：{0}",
         "comp_none": "找不到元件",
         "comp_confirm_delete_base": "刪除遊戲本體將從主機中完全移除該遊戲。\n是否繼續？",
-        "comp_mods_label": "模組"
+        "comp_mods_label": "模組",
+        "badge_no_update_download": "暫無可下載更新"
     },
     "filter": {
         "sort_label": "排序方式",
@@ -841,7 +842,12 @@
         "use_builtin_keyboard_hint": "使用應用程式內建的螢幕鍵盤代替 Nintendo Switch 系統鍵盤（適用於呼叫系統鍵盤會導致主機重新啟動的系統韌體）。",
         "battery_auto_pause": "低電量自動暫停",
         "battery_auto_pause_off": "關閉",
-        "download_complete_sound": "下載完成提示音"
+        "download_complete_sound": "下載完成提示音",
+        "catalog_mirror": "目錄與封面鏡像來源",
+        "catalog_mirror_auto": "自動（優先可用來源）",
+        "catalog_mirror_github": "GitHub 優先",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN（中國大陸推薦）",
+        "catalog_mirror_gitlab": "GitLab / GitVerse 優先"
     },
     "applet": {
         "title": "目前執行於 Applet 模式",
@@ -1378,7 +1384,22 @@
         "variant_all": "全部版本",
         "variant_default": "標準安裝",
         "variant_folder": "版本「{0}」",
-        "preview_data_note": "移植版需要 SD 卡上的原始遊戲資料檔案以及用於捷徑的 sys-patch"
+        "preview_data_note": "移植版需要 SD 卡上的原始遊戲資料檔案以及用於捷徑的 sys-patch",
+        "untracked_section": "未登記的捷徑與移植 ({0})",
+        "untracked_badge": "未登記",
+        "release_changed_badge": "發佈內容已變更",
+        "catalog_older_badge": "目錄版本較舊",
+        "release_version": "目錄版本：{0}",
+        "installed_release": "已安裝版本：{0}",
+        "release_changed_hint": "目錄中的發佈內容與已安裝內容不同，但無法據此確定遊戲版本更新。重新安裝前請確認所選變體。",
+        "version_unavailable_hint": "無法可靠比較已安裝內容與目錄版本；安裝記錄可能缺少版本號或發佈識別碼。",
+        "catalog_older_hint": "目錄版本低於已安裝版本，重新安裝可能導致移植遊戲降級。",
+        "review_update_btn": "檢視更新",
+        "release_changes": "移植發佈變更：{0}",
+        "preview_variant": "變體：{0}",
+        "variant_missing_hint": "無法在此發佈中匹配已安裝的變體「{0}」。安裝前請確認替換的變體。",
+        "error_variant_unavailable": "所選變體已無法使用，請開啟發佈頁面並重新選擇變體。",
+        "update_separately": "請逐一開啟移植遊戲，確認變體後更新。"
     },
     "plural": {
         "games_one": "{0} 款遊戲",
@@ -1614,7 +1635,9 @@
         "sec_on_console": "主機管理",
         "sysmodule_reboot_chip": "需重啟生效",
         "sysmodules_note_fmt": "{0} 立即啟停，{1} 切換開機自啟",
-        "sysmodules_note_reboot_fmt": "{0} 切換開機自啟。即時啟停僅在主機上可用"
+        "sysmodules_note_reboot_fmt": "{0} 切換開機自啟。即時啟停僅在主機上可用",
+        "btn_apply_store_release": "安裝商店版本",
+        "confirm_store_release": "將用商店提供的 {} {} 替換目前程式檔案。即使目前版本不明也可繼續，不會清理舊檔案。確定安裝？"
     },
     "modcd": {
         "dialog_title": "ModCD 中的模組",

@@ -546,7 +546,8 @@
         "comp_total_size": "Gesamtgröße: {0}",
         "comp_none": "Keine Komponenten gefunden",
         "comp_confirm_delete_base": "Das Löschen des Basisspiels entfernt das Spiel vollständig von der Konsole.\nFortfahren?",
-        "comp_mods_label": "Mods"
+        "comp_mods_label": "Mods",
+        "badge_no_update_download": "Kein Update-Download"
     },
     "filter": {
         "sort_label": "Sortieren nach",
@@ -841,7 +842,12 @@
         "use_builtin_keyboard_hint": "Integrierte Bildschirmtastatur anstelle der Nintendo Switch-Systemtastatur verwenden (hilft bei Firmwares, auf denen die Systemtastatur die Konsole neu startet).",
         "battery_auto_pause": "Auto-Pause bei schwachem Akku",
         "battery_auto_pause_off": "Aus",
-        "download_complete_sound": "Ton bei abgeschlossenem Download"
+        "download_complete_sound": "Ton bei abgeschlossenem Download",
+        "catalog_mirror": "Katalog- & Cover-Spiegel",
+        "catalog_mirror_auto": "Automatisch",
+        "catalog_mirror_github": "GitHub zuerst",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN (CN-freundlich)",
+        "catalog_mirror_gitlab": "GitLab / GitVerse zuerst"
     },
     "applet": {
         "title": "Applet-Modus erkannt",
@@ -1378,7 +1384,22 @@
         "variant_all": "Alle Versionen",
         "variant_default": "Standardinstallation",
         "variant_folder": "Version „{0}“",
-        "preview_data_note": "Port erfordert Original-Spieldateien auf der SD-Karte und sys-patch für Verknüpfungen"
+        "preview_data_note": "Port erfordert Original-Spieldateien auf der SD-Karte und sys-patch für Verknüpfungen",
+        "untracked_section": "Nicht erfasste Verknüpfungen und Ports ({0})",
+        "untracked_badge": "Nicht erfasst",
+        "release_changed_badge": "PAKET GEÄNDERT",
+        "catalog_older_badge": "KATALOG ÄLTER",
+        "release_version": "Katalogversion: {0}",
+        "installed_release": "Installierte Version: {0}",
+        "release_changed_hint": "Der Katalog enthält ein anderes Paket. Das bedeutet nicht unbedingt eine neuere Spielversion. Prüfe vor der Neuinstallation die Variante.",
+        "version_unavailable_hint": "Die Version oder Paketkennung der Installation fehlt möglicherweise. Ein zuverlässiger Vergleich ist nicht möglich.",
+        "catalog_older_hint": "Die Katalogversion ist älter als die installierte Version. Eine Neuinstallation kann die Portierung zurückstufen.",
+        "review_update_btn": "Update prüfen",
+        "release_changes": "Geänderte Portierungen: {0}",
+        "preview_variant": "Variante: {0}",
+        "variant_missing_hint": "Die installierte Variante „{0}“ wurde in diesem Paket nicht eindeutig gefunden. Prüfe vor der Installation die Ersatzvariante.",
+        "error_variant_unavailable": "Die ausgewählte Variante ist nicht mehr verfügbar. Öffne das Paket und wähle erneut eine Variante.",
+        "update_separately": "Öffne jede Portierung, um ihre Variante zu prüfen und sie zu aktualisieren."
     },
     "plural": {
         "games_one": "{0} Spiel",
@@ -1614,7 +1635,9 @@
         "sec_on_console": "AUF KONSOLE",
         "sysmodule_reboot_chip": "Neustart nötig",
         "sysmodules_note_fmt": "{0} — jetzt starten oder stoppen, {1} — Autostart beim Booten",
-        "sysmodules_note_reboot_fmt": "{0} — Autostart beim Booten. Live-Steuerung nur auf der Konsole"
+        "sysmodules_note_reboot_fmt": "{0} — Autostart beim Booten. Live-Steuerung nur auf der Konsole",
+        "btn_apply_store_release": "Store-Version installieren",
+        "confirm_store_release": "Aktuelle Programmdateien durch die Store-Version {} {} ersetzen? Dies funktioniert auch bei unbekannter installierter Version. Nicht aufgeführte alte Dateien bleiben erhalten."
     },
     "modcd": {
         "dialog_title": "Mods in ModCD",

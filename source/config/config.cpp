@@ -8,6 +8,7 @@
 #include "../utils/log.h"
 #include "../utils/app_paths.h"
 #include "../utils/atomic_file.h"
+#include "../catalog/catalog_fallback.hpp"
 #include <sstream>
 
 #ifdef __SWITCH__
@@ -317,7 +318,8 @@ ConfigManager::ConfigManager() {
     data_mode_ = "local_client";
     keep_awake_during_downloads_ = true;
     backlight_timeout_ = 0;
-    cache_cover_thumbnails_ = false;
+    cache_cover_thumbnails_ = true;
+    catalog_mirror_mode_ = "auto";
     listen_port_ = 6882;
     last_catalog_update_date_.clear();
     install_location_ = "auto";
@@ -336,6 +338,7 @@ ConfigManager::ConfigManager() {
     font_scale_ = 0;
     use_builtin_keyboard_ = false;
     load();
+    syncCatalogMirrorPolicy();
     font_scale_fast_.store(font_scale_, std::memory_order_relaxed);
 }
 
@@ -361,6 +364,11 @@ void ConfigManager::load() {
         readRawKey(body, "homebrew_section", homebrew_section_);
         readRawKey(body, "catalog_language", catalog_language_);
         catalog_language_ = normalizeCatalogLanguage(catalog_language_);
+        readRawKey(body, "catalog_mirror_mode", catalog_mirror_mode_);
+        if (catalog_mirror_mode_ != "auto" && catalog_mirror_mode_ != "github" &&
+            catalog_mirror_mode_ != "jsdelivr" && catalog_mirror_mode_ != "gitlab") {
+            catalog_mirror_mode_ = "auto";
+        }
         {
             std::string raw;
             readRawKey(body, "slow_skip_hours", raw);
@@ -465,6 +473,7 @@ void ConfigManager::save() {
         out << "torrserver_login=" << torrserver_login_ << "\n";
         out << "torrserver_password=" << torrserver_password_ << "\n";
         out << "catalog_source_url=" << catalog_source_url_ << "\n";
+        out << "catalog_mirror_mode=" << catalog_mirror_mode_ << "\n";
         out << "data_mode=" << data_mode_ << "\n";
         out << "keep_awake_during_downloads=" << (keep_awake_during_downloads_ ? "true" : "false") << "\n";
         out << "backlight_timeout=" << backlight_timeout_ << "\n";
@@ -868,6 +877,32 @@ void ConfigManager::setCacheCoverThumbnails(bool enabled) {
     save();
 }
 
+void ConfigManager::syncCatalogMirrorPolicy() const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    catalog::setMirrorPreference(catalog::parseMirrorPreference(catalog_mirror_mode_));
+    const bool isZhUi = (language_.rfind("zh", 0) == 0);
+    const bool isZhCat = (catalog_language_.rfind("zh", 0) == 0) ||
+                         (getActiveCatalogLangKey() == "zh_hans");
+    catalog::setPreferChinaMirrors(isZhUi || isZhCat);
+}
+
+std::string ConfigManager::getCatalogMirrorMode() const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return catalog_mirror_mode_;
+}
+
+void ConfigManager::setCatalogMirrorMode(const std::string& mode) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    if (mode != "auto" && mode != "github" && mode != "jsdelivr" && mode != "gitlab") {
+        catalog_mirror_mode_ = "auto";
+    } else {
+        catalog_mirror_mode_ = mode;
+    }
+    catalog::resetMirrorSessionState();
+    syncCatalogMirrorPolicy();
+    save();
+}
+
 std::string ConfigManager::getLastAppUpdateCheckDate() const {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     return last_app_update_check_date_;
@@ -916,6 +951,7 @@ void ConfigManager::setLanguage(const std::string& lang) {
     } else {
         language_ = lang;
     }
+    syncCatalogMirrorPolicy();
     save();
 }
 
@@ -927,6 +963,7 @@ std::string ConfigManager::getCatalogLanguage() const {
 void ConfigManager::setCatalogLanguage(const std::string& lang) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     catalog_language_ = normalizeCatalogLanguage(lang);
+    syncCatalogMirrorPolicy();
     save();
 }
 

@@ -1443,7 +1443,10 @@ bool RetroEmulatorManager::refreshManifest(std::function<void(float progress, co
         if (g_appExiting.load()) break;
         util::logLine("RetroEmulatorManager: trying manifest from " + candidate);
         dlOk = client.downloadToFile(candidate, tmpPath, &g_appExiting, 60);
-        if (dlOk && !g_appExiting.load()) break;
+        if (dlOk && !g_appExiting.load()) {
+            catalog::recordMirrorSuccess(candidate);
+            break;
+        }
         std::error_code ec;
         std::filesystem::remove(tmpPath, ec);
     }

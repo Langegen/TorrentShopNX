@@ -546,7 +546,8 @@
         "comp_total_size": "الحجم الإجمالي: {0}",
         "comp_none": "لم يتم العثور على مكونات",
         "comp_confirm_delete_base": "سيؤدي حذف اللعبة الأساسية إلى إزالتها من الجهاز بالكامل.\nهل تريد المتابعة؟",
-        "comp_mods_label": "التعديلات"
+        "comp_mods_label": "التعديلات",
+        "badge_no_update_download": "لا يوجد ملف تحديث"
     },
     "filter": {
         "title": "التصفية والفرز",
@@ -866,7 +867,12 @@
         "use_builtin_keyboard_hint": "استخدام لوحة المفاتيح المدمجة على الشاشة بدلاً من لوحة مفاتيح نظام Nintendo Switch (مفيد في الأنظمة التي يعيد فيها استدعاء لوحة النظام تشغيل الجهاز).",
         "battery_auto_pause": "إيقاف تلقائي عند انخفاض البطارية",
         "battery_auto_pause_off": "إيقاف",
-        "download_complete_sound": "صوت عند اكتمال التنزيل"
+        "download_complete_sound": "صوت عند اكتمال التنزيل",
+        "catalog_mirror": "مرآة الكتالوج والصور",
+        "catalog_mirror_auto": "تلقائي (اختيار ذكي)",
+        "catalog_mirror_github": "GitHub أولاً",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN (أفضل للصين)",
+        "catalog_mirror_gitlab": "GitLab / GitVerse أولاً"
     },
     "applet": {
         "title": "وضع التطبيق المصغر غير مدعوم",
@@ -1378,7 +1384,22 @@
         "variant_all": "جميع النسخ",
         "variant_default": "تثبيت قياسي",
         "variant_folder": "النسخة \"{0}\"",
-        "preview_data_note": "يتطلب المنفذ ملفات بيانات اللعبة الأصلية على SD و sys-patch للاختصارات"
+        "preview_data_note": "يتطلب المنفذ ملفات بيانات اللعبة الأصلية على SD و sys-patch للاختصارات",
+        "untracked_section": "اختصارات ومنافذ غير مسجّلة ({0})",
+        "untracked_badge": "غير مسجّل",
+        "release_changed_badge": "تغيّر الإصدار",
+        "catalog_older_badge": "الكتالوج أقدم",
+        "release_version": "إصدار الكتالوج: {0}",
+        "installed_release": "الإصدار المثبّت: {0}",
+        "release_changed_hint": "يحتوي الكتالوج على حزمة مختلفة. هذا لا يعني بالضرورة أن إصدار اللعبة أحدث. راجع النسخة المختارة قبل إعادة التثبيت.",
+        "version_unavailable_hint": "لا يمكن مقارنة الإصدارين بشكل موثوق؛ قد يكون رقم الإصدار المثبّت أو معرّف الحزمة غير مسجّل.",
+        "catalog_older_hint": "إصدار الكتالوج أقدم من الإصدار المثبّت. قد تؤدي إعادة التثبيت إلى الرجوع إلى إصدار أقدم.",
+        "review_update_btn": "مراجعة التحديث",
+        "release_changes": "حزم الألعاب المنقولة المتغيّرة: {0}",
+        "preview_variant": "النسخة: {0}",
+        "variant_missing_hint": "تعذّر تحديد النسخة المثبّتة «{0}» بشكل فريد في هذه الحزمة. راجع النسخة البديلة قبل التثبيت.",
+        "error_variant_unavailable": "النسخة المختارة لم تعد متاحة. افتح الحزمة واختر نسخة مجددًا.",
+        "update_separately": "افتح كل لعبة منقولة لمراجعة نسختها وتحديثها."
     },
     "plural": {
         "games_one": "لعبة واحدة",
@@ -1614,7 +1635,9 @@
         "sec_on_console": "على الجهاز",
         "sysmodule_reboot_chip": "يتطلب إعادة التشغيل",
         "sysmodules_note_fmt": "{0} للتشغيل أو الإيقاف الآن، {1} للتشغيل التلقائي",
-        "sysmodules_note_reboot_fmt": "{0} للتشغيل التلقائي. التحكم الفوري يعمل على الجهاز فقط"
+        "sysmodules_note_reboot_fmt": "{0} للتشغيل التلقائي. التحكم الفوري يعمل على الجهاز فقط",
+        "btn_apply_store_release": "تثبيت إصدار المتجر",
+        "confirm_store_release": "استبدال ملفات البرنامج الحالية بإصدار المتجر {} {}؟ يعمل هذا حتى لو كان الإصدار المثبت غير معروف. ستُحفظ الملفات القديمة غير المدرجة."
     },
     "modcd": {
         "dialog_title": "تعديلات في ModCD",

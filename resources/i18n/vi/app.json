@@ -546,7 +546,8 @@
         "comp_total_size": "Tổng dung lượng: {0}",
         "comp_none": "Không tìm thấy thành phần nào",
         "comp_confirm_delete_base": "Xóa game gốc sẽ gỡ hoàn toàn game khỏi máy.\nTiếp tục?",
-        "comp_mods_label": "Mod"
+        "comp_mods_label": "Mod",
+        "badge_no_update_download": "Không có tệp cập nhật"
     },
     "filter": {
         "title": "Bộ lọc & Sắp xếp",
@@ -866,7 +867,12 @@
         "use_builtin_keyboard_hint": "Sử dụng bàn phím ảo tích hợp thay cho bàn phím hệ thống Nintendo Switch (hữu ích trên các firmware mà bàn phím hệ thống làm khởi động lại máy).",
         "battery_auto_pause": "Tự tạm dừng khi pin yếu",
         "battery_auto_pause_off": "Tắt",
-        "download_complete_sound": "Âm báo khi tải xong"
+        "download_complete_sound": "Âm báo khi tải xong",
+        "catalog_mirror": "Máy chủ dự phòng danh mục",
+        "catalog_mirror_auto": "Tự động",
+        "catalog_mirror_github": "Ưu tiên GitHub",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN (tối ưu cho TQ)",
+        "catalog_mirror_gitlab": "Ưu tiên GitLab / GitVerse"
     },
     "applet": {
         "title": "Không hỗ trợ chế độ Applet",
@@ -1378,7 +1384,22 @@
         "variant_main": "Phiên bản chính",
         "variant_all": "Tất cả phiên bản",
         "variant_default": "Cài đặt tiêu chuẩn",
-        "variant_folder": "Phiên bản \"{0}\""
+        "variant_folder": "Phiên bản \"{0}\"",
+        "untracked_section": "Lối tắt và bản chuyển hệ chưa đăng ký ({0})",
+        "untracked_badge": "Chưa đăng ký",
+        "release_changed_badge": "GÓI ĐÃ THAY ĐỔI",
+        "catalog_older_badge": "DANH MỤC CŨ HƠN",
+        "release_version": "Phiên bản trong danh mục: {0}",
+        "installed_release": "Phiên bản đã cài: {0}",
+        "release_changed_hint": "Danh mục chứa một gói khác. Điều này không chứng minh phiên bản trò chơi mới hơn. Hãy kiểm tra biến thể trước khi cài lại.",
+        "version_unavailable_hint": "Không thể so sánh đáng tin cậy: bản ghi cài đặt có thể thiếu phiên bản hoặc mã nhận dạng gói.",
+        "catalog_older_hint": "Phiên bản trong danh mục cũ hơn bản đã cài. Cài lại có thể hạ phiên bản bản chuyển thể.",
+        "review_update_btn": "Kiểm tra cập nhật",
+        "release_changes": "Gói chuyển thể đã đổi: {0}",
+        "preview_variant": "Biến thể: {0}",
+        "variant_missing_hint": "Không tìm thấy duy nhất biến thể đã cài “{0}” trong gói này. Hãy kiểm tra biến thể thay thế trước khi cài đặt.",
+        "error_variant_unavailable": "Biến thể đã chọn không còn khả dụng. Hãy mở gói và chọn lại biến thể.",
+        "update_separately": "Mở từng bản chuyển thể để kiểm tra biến thể và cập nhật."
     },
     "plural": {
         "games_one": "{0} game",
@@ -1614,7 +1635,9 @@
         "sec_on_console": "TRÊN MÁY",
         "sysmodule_reboot_chip": "Cần khởi động lại",
         "sysmodules_note_fmt": "{0} — bật/tắt ngay, {1} — tự khởi động khi mở máy",
-        "sysmodules_note_reboot_fmt": "{0} — bật/tắt tự khởi động. Điều khiển trực tiếp chỉ hoạt động trên máy"
+        "sysmodules_note_reboot_fmt": "{0} — bật/tắt tự khởi động. Điều khiển trực tiếp chỉ hoạt động trên máy",
+        "btn_apply_store_release": "Cài bản từ cửa hàng",
+        "confirm_store_release": "Thay thế các tệp chương trình hiện tại bằng bản {} {} từ cửa hàng? Cách này vẫn hoạt động ngay cả khi không rõ phiên bản đã cài. Các tệp cũ không nằm trong danh sách sẽ được giữ lại."
     },
     "modcd": {
         "dialog_title": "Mod trong ModCD",

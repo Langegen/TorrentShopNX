@@ -546,7 +546,8 @@
         "comp_total_size": "Teljes méret: {0}",
         "comp_none": "Nincs összetevő",
         "comp_confirm_delete_base": "Az alapjáték törlésével a teljes játék lekerül a konzolról.\nFolytatod?",
-        "comp_mods_label": "Módosítások"
+        "comp_mods_label": "Módosítások",
+        "badge_no_update_download": "Nincs letölthető frissítés"
     },
     "filter": {
         "title": "Szűrés és rendezés",
@@ -866,7 +867,12 @@
         "use_builtin_keyboard_hint": "A beépített képernyő-billentyűzet használata a Nintendo Switch rendszerbillentyűzete helyett (segít azokon a firmware-eken, ahol a rendszerbillentyűzet újraindítja a konzolt).",
         "battery_auto_pause": "Automatikus szünet alacsony akkunál",
         "battery_auto_pause_off": "Ki",
-        "download_complete_sound": "Hangjelzés letöltés végén"
+        "download_complete_sound": "Hangjelzés letöltés végén",
+        "catalog_mirror": "Katalógus- és borítótükör",
+        "catalog_mirror_auto": "Automatikus",
+        "catalog_mirror_github": "GitHub először",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN (CN-barát)",
+        "catalog_mirror_gitlab": "GitLab / GitVerse először"
     },
     "applet": {
         "title": "Az Applet mód nem támogatott",
@@ -1378,7 +1384,22 @@
         "variant_main": "Fő verzió",
         "variant_all": "Minden verzió",
         "variant_default": "Szokásos telepítés",
-        "variant_folder": "„{0}” verzió"
+        "variant_folder": "„{0}” verzió",
+        "untracked_section": "Nem nyilvántartott parancsikonok és portok ({0})",
+        "untracked_badge": "Nincs nyilvántartva",
+        "release_changed_badge": "A CSOMAG VÁLTOZOTT",
+        "catalog_older_badge": "RÉGEBBI KATALÓGUS",
+        "release_version": "Katalógusverzió: {0}",
+        "installed_release": "Telepített verzió: {0}",
+        "release_changed_hint": "A katalógus másik csomagot tartalmaz. Ez nem feltétlenül újabb játékverzió. Újratelepítés előtt ellenőrizd a változatot.",
+        "version_unavailable_hint": "A verziók nem hasonlíthatók össze megbízhatóan: hiányozhat a telepített verzió vagy a csomag azonosítója.",
+        "catalog_older_hint": "A katalógusverzió régebbi a telepítettnél. Az újratelepítés visszaállíthatja a portot egy korábbi verzióra.",
+        "review_update_btn": "Frissítés ellenőrzése",
+        "release_changes": "Módosult portcsomagok: {0}",
+        "preview_variant": "Változat: {0}",
+        "variant_missing_hint": "A telepített „{0}” változat nem azonosítható egyértelműen ebben a csomagban. Telepítés előtt ellenőrizd a helyettesítő változatot.",
+        "error_variant_unavailable": "A kiválasztott változat már nem érhető el. Nyisd meg a csomagot, és válassz újra változatot.",
+        "update_separately": "Nyisd meg egyenként a portokat a változat ellenőrzéséhez és a frissítéshez."
     },
     "plural": {
         "games_one": "{0} játék",
@@ -1614,7 +1635,9 @@
         "sec_on_console": "KONZOLON",
         "sysmodule_reboot_chip": "Újraindítás szükséges",
         "sysmodules_note_fmt": "{0} — indítás/leállítás most, {1} — automatikus indítás",
-        "sysmodules_note_reboot_fmt": "{0} — automatikus indítás. Az élő vezérlés csak konzolon működik"
+        "sysmodules_note_reboot_fmt": "{0} — automatikus indítás. Az élő vezérlés csak konzolon működik",
+        "btn_apply_store_release": "Áruházi kiadás telepítése",
+        "confirm_store_release": "Lecseréled a jelenlegi programfájlokat a(z) {} {} áruházi kiadásra? Akkor is működik, ha a telepített verzió ismeretlen. A nem listázott régi fájlok megmaradnak."
     },
     "modcd": {
         "dialog_title": "Modok modulban",

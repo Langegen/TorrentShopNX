@@ -450,7 +450,10 @@ bool RetroCatalogManager::downloadConsoleCatalog(const std::string& console_id,
         if (g_appExiting.load()) break;
         util::logLine("RetroCatalog: trying catalog download from " + candidate);
         ok = client.downloadToFile(candidate, tmpDest, &g_appExiting, 120);
-        if (ok && !g_appExiting.load()) break;
+        if (ok && !g_appExiting.load()) {
+            catalog::recordMirrorSuccess(candidate);
+            break;
+        }
         std::error_code ec;
         std::filesystem::remove(tmpDest, ec);
     }

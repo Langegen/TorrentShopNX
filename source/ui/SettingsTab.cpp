@@ -748,6 +748,32 @@ brls::View* SettingsTab::buildUpdatesTab() {
     });
     box->addView(catalogUrlCell);
 
+    // Выбор приоритетного зеркала каталогов и обложек (GitHub / jsDelivr / GitLab)
+    {
+        const std::vector<std::string> mirrorModes = {"auto", "github", "jsdelivr", "gitlab"};
+        const std::vector<std::string> mirrorLabels = {
+            "app/settings/catalog_mirror_auto"_i18n,
+            "app/settings/catalog_mirror_github"_i18n,
+            "app/settings/catalog_mirror_jsdelivr"_i18n,
+            "app/settings/catalog_mirror_gitlab"_i18n
+        };
+        int initialMirrorIdx = 0;
+        const std::string currentMirror = cfg.getCatalogMirrorMode();
+        for (size_t i = 0; i < mirrorModes.size(); ++i) {
+            if (mirrorModes[i] == currentMirror) {
+                initialMirrorIdx = static_cast<int>(i);
+                break;
+            }
+        }
+        auto* mirrorCell = new brls::SelectorCell();
+        mirrorCell->init("app/settings/catalog_mirror"_i18n, mirrorLabels, initialMirrorIdx, [](int) {}, [&cfg, mirrorModes](int selected) {
+            if (selected >= 0 && static_cast<size_t>(selected) < mirrorModes.size()) {
+                cfg.setCatalogMirrorMode(mirrorModes[selected]);
+            }
+        });
+        box->addView(mirrorCell);
+    }
+
     // Обновление каталога игр (принудительное обновление)
     auto* catalogUpdateCell = new brls::DetailCell();
     catalogUpdateCell->setText("app/settings/update_catalog_btn"_i18n);

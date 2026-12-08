@@ -54,6 +54,7 @@ static void updateNewReleasesCollectionInBackground() {
         http.setCancelFlag(&g_catalogUpdateCancel);
         auto res = http.httpGet(u);
         if (res.status_code == 200 && !res.body.empty()) {
+            catalog::recordMirrorSuccess(u);
             writeTextFile(cachePath, res.body);
             util::logLine("catalog_updater: successfully updated new_release.json (" + std::to_string(res.body.size()) + " bytes)");
             break;
@@ -525,7 +526,10 @@ CatalogUpdateResult CatalogUpdater::performDiffUpdate(const std::string& diffUrl
         if (isCatalogUpdateAborted() || !isTargetStillActive()) break;
         util::logLine("catalog_updater: trying diff download from: " + u);
         dl_res = http.downloadToFileEx(u, tempDiffPath, extra_headers, &g_catalogUpdateCancel, 60);
-        if (dl_res.success || dl_res.not_modified) break;
+        if (dl_res.success || dl_res.not_modified) {
+            catalog::recordMirrorSuccess(u);
+            break;
+        }
         util::logLine("catalog_updater: diff download failed from " + u + " with HTTP " + std::to_string(dl_res.http_code));
     }
 
@@ -719,7 +723,10 @@ CatalogUpdateResult CatalogUpdater::performFullUpdate(const std::string& catalog
         if (isCatalogUpdateAborted() || !isTargetStillActive()) break;
         util::logLine("catalog_updater: trying full catalog download from: " + u);
         dl_res = http.downloadToFileEx(u, tempJsonPath, extra_headers, &g_catalogUpdateCancel, 300);
-        if (dl_res.success || dl_res.not_modified) break;
+        if (dl_res.success || dl_res.not_modified) {
+            catalog::recordMirrorSuccess(u);
+            break;
+        }
         util::logLine("catalog_updater: full catalog download failed from " + u + " with HTTP " + std::to_string(dl_res.http_code));
     }
 

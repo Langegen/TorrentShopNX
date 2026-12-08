@@ -546,7 +546,8 @@
         "comp_total_size": "总大小：{0}",
         "comp_none": "未找到组件",
         "comp_confirm_delete_base": "删除基础游戏将从主机中彻底移除该游戏。\n是否继续？",
-        "comp_mods_label": "MOD"
+        "comp_mods_label": "MOD",
+        "badge_no_update_download": "暂无可下载更新"
     },
     "filter": {
         "sort_label": "排序方式",
@@ -841,7 +842,12 @@
         "use_builtin_keyboard_hint": "使用应用内置的屏幕键盘代替 Nintendo Switch 系统键盘（适用于调用系统键盘会导致主机重启的系统固件）。",
         "battery_auto_pause": "低电量自动暂停",
         "battery_auto_pause_off": "关闭",
-        "download_complete_sound": "下载完成提示音"
+        "download_complete_sound": "下载完成提示音",
+        "catalog_mirror": "目录与封面镜像源",
+        "catalog_mirror_auto": "自动（优先可用源）",
+        "catalog_mirror_github": "GitHub 优先",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN（国内推荐）",
+        "catalog_mirror_gitlab": "GitLab / GitVerse 优先"
     },
     "applet": {
         "title": "当前运行在 Applet 模式",
@@ -1378,7 +1384,22 @@
         "variant_all": "全部版本",
         "variant_default": "标准安装",
         "variant_folder": "版本“{0}”",
-        "preview_data_note": "移植版需要 SD 卡上的游戏原版数据文件以及用于快捷方式的 sys-patch"
+        "preview_data_note": "移植版需要 SD 卡上的游戏原版数据文件以及用于快捷方式的 sys-patch",
+        "untracked_section": "未登记的快捷方式与移植 ({0})",
+        "untracked_badge": "未登记",
+        "release_changed_badge": "发布内容已变更",
+        "catalog_older_badge": "目录版本较旧",
+        "release_version": "目录版本：{0}",
+        "installed_release": "已安装版本：{0}",
+        "release_changed_hint": "目录中的发布内容与已安装内容不同，但无法据此确定游戏版本更新。重新安装前请确认所选变体。",
+        "version_unavailable_hint": "无法可靠比较已安装内容与目录版本；安装记录可能缺少版本号或发布标识。",
+        "catalog_older_hint": "目录版本低于已安装版本，重新安装可能导致移植游戏降级。",
+        "review_update_btn": "查看更新",
+        "release_changes": "移植发布变更：{0}",
+        "preview_variant": "变体：{0}",
+        "variant_missing_hint": "无法在此发布中匹配已安装的变体“{0}”。安装前请确认替换的变体。",
+        "error_variant_unavailable": "所选变体已不可用，请打开发布页面并重新选择变体。",
+        "update_separately": "请逐个打开移植游戏，确认变体后更新。"
     },
     "plural": {
         "games_one": "{0} 款游戏",
@@ -1614,7 +1635,9 @@
         "sec_on_console": "主机管理",
         "sysmodule_reboot_chip": "需重启生效",
         "sysmodules_note_fmt": "{0} 立即启停，{1} 切换开机自启",
-        "sysmodules_note_reboot_fmt": "{0} 切换开机自启。实时启停仅在主机上可用"
+        "sysmodules_note_reboot_fmt": "{0} 切换开机自启。实时启停仅在主机上可用",
+        "btn_apply_store_release": "安装商店版本",
+        "confirm_store_release": "将用商店提供的 {} {} 替换当前程序文件。即使当前版本不明也可继续，不会清理旧文件。确认安装？"
     },
     "modcd": {
         "dialog_title": "ModCD 中的模组",

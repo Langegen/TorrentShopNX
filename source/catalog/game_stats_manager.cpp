@@ -280,6 +280,7 @@ void GameStatsManager::updateStatsInBackground(std::function<void(bool success)>
                     if (res.status_code == 200 && !res.body.empty()) {
                         std::unordered_map<std::string, GameStats> newMap;
                         if (parseStatsJson(res.body, newMap)) {
+                            catalog::recordMirrorSuccess(u);
                             writeTextFile(cachePath, res.body);
                             size_t count = 0;
                             {
@@ -311,8 +312,8 @@ void GameStatsManager::updateStatsInBackground(std::function<void(bool success)>
             fetchStatsWithMirrors("console", catalog::getRetroDataFallbackUrls(kConsoleStatsUrl),
                                   getConsoleStatsCachePath(), console_stats_, true);
 
-            // 3. Download PC stats (GitHub-only; not hosted on i3sey/catalog-data)
-            fetchStatsWithMirrors("PC", {kPcStatsUrl},
+            // 3. Download PC stats (GitHub + jsDelivr mirrors)
+            fetchStatsWithMirrors("PC", catalog::getGithubMirrorFallbackUrls(kPcStatsUrl),
                                   getPcStatsCachePath(), pc_stats_, true);
 
             if (onDone) {

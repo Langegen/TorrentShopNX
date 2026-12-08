@@ -546,7 +546,8 @@
         "comp_total_size": "Tamanho total: {0}",
         "comp_none": "Nenhum componente encontrado",
         "comp_confirm_delete_base": "Excluir o jogo base removerá o jogo completamente do console.\nContinuar?",
-        "comp_mods_label": "Mods"
+        "comp_mods_label": "Mods",
+        "badge_no_update_download": "Sem arquivo de atualização"
     },
     "filter": {
         "sort_label": "Ordenar por",
@@ -841,7 +842,12 @@
         "use_builtin_keyboard_hint": "Usar o teclado virtual integrado em vez do teclado do sistema Nintendo Switch (ajuda em firmwares onde o teclado do sistema reinicia o console).",
         "battery_auto_pause": "Pausa automática com bateria fraca",
         "battery_auto_pause_off": "Desativado",
-        "download_complete_sound": "Som ao concluir download"
+        "download_complete_sound": "Som ao concluir download",
+        "catalog_mirror": "Espelho de catálogo e capas",
+        "catalog_mirror_auto": "Automático",
+        "catalog_mirror_github": "GitHub primeiro",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN (ideal p/ China)",
+        "catalog_mirror_gitlab": "GitLab / GitVerse primeiro"
     },
     "applet": {
         "title": "Modo Applet detectado",
@@ -1378,7 +1384,22 @@
         "variant_all": "Todas as versões",
         "variant_default": "Instalação padrão",
         "variant_folder": "Versão \"{0}\"",
-        "preview_data_note": "O port requer arquivos de dados do jogo no SD e sys-patch para atalhos"
+        "preview_data_note": "O port requer arquivos de dados do jogo no SD e sys-patch para atalhos",
+        "untracked_section": "Atalhos e ports não registrados ({0})",
+        "untracked_badge": "Não registrado",
+        "release_changed_badge": "PACOTE ALTERADO",
+        "catalog_older_badge": "CATÁLOGO ANTIGO",
+        "release_version": "Versão no catálogo: {0}",
+        "installed_release": "Versão instalada: {0}",
+        "release_changed_hint": "O catálogo contém um pacote diferente. Isso não garante uma versão mais recente do jogo. Confira a variante antes de reinstalar.",
+        "version_unavailable_hint": "Não é possível comparar as versões com segurança: pode faltar a versão ou o identificador do pacote instalado.",
+        "catalog_older_hint": "A versão do catálogo é mais antiga que a instalada. Reinstalar pode rebaixar a versão do port.",
+        "review_update_btn": "Revisar atualização",
+        "release_changes": "Ports alterados: {0}",
+        "preview_variant": "Variante: {0}",
+        "variant_missing_hint": "A variante instalada “{0}” não tem uma correspondência única neste pacote. Confira a substituta antes de instalar.",
+        "error_variant_unavailable": "A variante selecionada não está mais disponível. Abra o pacote e escolha uma variante novamente.",
+        "update_separately": "Abra cada port para conferir a variante e atualizá-lo."
     },
     "plural": {
         "games_one": "{0} jogo",
@@ -1614,7 +1635,9 @@
         "sec_on_console": "NO CONSOLE",
         "sysmodule_reboot_chip": "Requer reinício",
         "sysmodules_note_fmt": "{0} — iniciar ou parar agora, {1} — início automático",
-        "sysmodules_note_reboot_fmt": "{0} — início automático. Controle ao vivo apenas no console"
+        "sysmodules_note_reboot_fmt": "{0} — início automático. Controle ao vivo apenas no console",
+        "btn_apply_store_release": "Instalar versão da loja",
+        "confirm_store_release": "Substituir os arquivos atuais do programa pela versão da loja {} {}? Isso também funciona se a versão instalada for desconhecida. Arquivos antigos não listados são mantidos."
     },
     "modcd": {
         "dialog_title": "Mods no ModCD",

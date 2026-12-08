@@ -546,7 +546,8 @@
         "comp_total_size": "合計サイズ: {0}",
         "comp_none": "コンポーネントが見つかりません",
         "comp_confirm_delete_base": "ベースゲームを削除すると、ゲームが本体から完全に削除されます。\n続行しますか？",
-        "comp_mods_label": "MOD"
+        "comp_mods_label": "MOD",
+        "badge_no_update_download": "更新ファイルなし"
     },
     "filter": {
         "sort_label": "並び替え",
@@ -841,7 +842,12 @@
         "use_builtin_keyboard_hint": "Nintendo Switchのシステムキーボードの代わりにアプリ内蔵のオンスクリーンキーボードを使用します（システムキーボードで本体が再起動するファームウェア対策）。",
         "battery_auto_pause": "低バッテリー時に自動一時停止",
         "battery_auto_pause_off": "オフ",
-        "download_complete_sound": "ダウンロード完了時の通知音"
+        "download_complete_sound": "ダウンロード完了時の通知音",
+        "catalog_mirror": "カタログ・カバーミラー",
+        "catalog_mirror_auto": "自動",
+        "catalog_mirror_github": "GitHub 優先",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN（中国向け）",
+        "catalog_mirror_gitlab": "GitLab / GitVerse 優先"
     },
     "applet": {
         "title": "アプレットモードを検出しました",
@@ -1378,7 +1384,22 @@
         "variant_all": "すべてのバージョン",
         "variant_default": "標準インストール",
         "variant_folder": "バージョン「{0}」",
-        "preview_data_note": "ポートの起動にはSD上のゲームデータファイルとショートカット用のsys-patchが必要です"
+        "preview_data_note": "ポートの起動にはSD上のゲームデータファイルとショートカット用のsys-patchが必要です",
+        "untracked_section": "未登録のショートカットと移植版 ({0})",
+        "untracked_badge": "未登録",
+        "release_changed_badge": "配布内容が変更",
+        "catalog_older_badge": "カタログが旧版",
+        "release_version": "カタログのバージョン: {0}",
+        "installed_release": "インストール済み: {0}",
+        "release_changed_hint": "カタログの配布内容が異なりますが、ゲームが新しいバージョンとは限りません。再インストール前に選択したバリエーションを確認してください。",
+        "version_unavailable_hint": "インストール済みのバージョンまたは配布識別子が記録されていない可能性があり、正確に比較できません。",
+        "catalog_older_hint": "カタログのバージョンはインストール済みより古いため、再インストールするとダウングレードされる可能性があります。",
+        "review_update_btn": "更新を確認",
+        "release_changes": "移植版の配布変更: {0}",
+        "preview_variant": "バリエーション: {0}",
+        "variant_missing_hint": "インストール済みの「{0}」をこの配布内で一意に特定できません。インストール前に代わりのバリエーションを確認してください。",
+        "error_variant_unavailable": "選択したバリエーションは利用できなくなりました。配布ページを開き、もう一度選択してください。",
+        "update_separately": "各移植版を開き、バリエーションを確認してから更新してください。"
     },
     "plural": {
         "games_one": "{0} 本",
@@ -1614,7 +1635,9 @@
         "sec_on_console": "本体管理",
         "sysmodule_reboot_chip": "再起動後に反映",
         "sysmodules_note_fmt": "{0} で起動・停止、{1} で自動起動を切替",
-        "sysmodules_note_reboot_fmt": "{0} で自動起動を切替（即時制御は Switch 実機のみ対応）"
+        "sysmodules_note_reboot_fmt": "{0} で自動起動を切替（即時制御は Switch 実機のみ対応）",
+        "btn_apply_store_release": "ストア版をインストール",
+        "confirm_store_release": "現在のプログラムファイルをストア版 {} {} に置き換えますか？インストール済みのバージョンが不明な場合も実行でき、リストにない古いファイルは保持されます。"
     },
     "modcd": {
         "dialog_title": "ModCD 内の Mod",

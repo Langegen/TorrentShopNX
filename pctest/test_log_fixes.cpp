@@ -20,39 +20,59 @@ static int g_fails = 0;
     } while (0)
 
 static void testCatalogFallbacks() {
+    catalog::resetMirrorSessionState();
+    catalog::setMirrorPreference(catalog::MirrorPreference::Auto);
+    catalog::setPreferChinaMirrors(false);
+
     const std::string swStats =
         "https://raw.githubusercontent.com/Langegen/switch-game-collection/main/switch_games_stats.json";
     auto swUrls = catalog::getFallbackUrls(swStats);
-    CHECK(swUrls.size() == 3);
+    CHECK(swUrls.size() == 5);
     CHECK(swUrls[0] == swStats);
-    CHECK(swUrls[1] == std::string(catalog::kGitLabCatalogBaseUrl) + "switch_games_stats.json");
-    CHECK(swUrls[2] == std::string(catalog::kGitVerseCatalogBaseUrl) + "switch_games_stats.json");
-    CHECK(swUrls[1].rfind("https://gitlab.com/i3sey/catalog-data/", 0) == 0);
-    CHECK(swUrls[2].rfind("https://gitverse.ru/", 0) == 0);
+    CHECK(swUrls[1] == "https://fastly.jsdelivr.net/gh/Langegen/switch-game-collection@main/switch_games_stats.json");
+    CHECK(swUrls[2] == "https://cdn.jsdelivr.net/gh/Langegen/switch-game-collection@main/switch_games_stats.json");
+    CHECK(swUrls[3] == std::string(catalog::kGitLabCatalogBaseUrl) + "switch_games_stats.json");
+    CHECK(swUrls[4] == std::string(catalog::kGitVerseCatalogBaseUrl) + "switch_games_stats.json");
+
+    // China auto-preference and JsDelivr mode put fastly.jsdelivr.net first
+    catalog::setPreferChinaMirrors(true);
+    auto cnUrls = catalog::getFallbackUrls(swStats);
+    CHECK(cnUrls.size() == 5);
+    CHECK(cnUrls[0] == "https://fastly.jsdelivr.net/gh/Langegen/switch-game-collection@main/switch_games_stats.json");
+    CHECK(cnUrls[1] == "https://cdn.jsdelivr.net/gh/Langegen/switch-game-collection@main/switch_games_stats.json");
+    CHECK(cnUrls[2] == swStats);
+
+    // Session sticky winner promotes GitLab once it succeeds in Auto mode
+    catalog::setPreferChinaMirrors(false);
+    catalog::recordMirrorSuccess(std::string(catalog::kGitLabCatalogBaseUrl) + "top_100.json");
+    auto stickyUrls = catalog::getFallbackUrls(swStats);
+    CHECK(stickyUrls[0] == std::string(catalog::kGitLabCatalogBaseUrl) + "switch_games_stats.json");
+    catalog::resetMirrorSessionState();
+
+    // PC catalog (GitHub-only, no i3sey/catalog-data mirror) still gets jsDelivr mirrors
+    const std::string pcUrl = "https://raw.githubusercontent.com/Langegen/pc-games/main/data/pc_games.json";
+    auto pcUrls = catalog::getGithubMirrorFallbackUrls(pcUrl);
+    CHECK(pcUrls.size() == 3);
+    CHECK(pcUrls[0] == pcUrl);
+    CHECK(pcUrls[1] == "https://fastly.jsdelivr.net/gh/Langegen/pc-games@main/data/pc_games.json");
+    CHECK(pcUrls[2] == "https://cdn.jsdelivr.net/gh/Langegen/pc-games@main/data/pc_games.json");
 
     const std::string consoleStats =
         "https://raw.githubusercontent.com/Langegen/console-games/main/data/console_games_stats.json";
     auto csUrls = catalog::getRetroDataFallbackUrls(consoleStats);
-    CHECK(csUrls.size() == 3);
+    CHECK(csUrls.size() == 5);
     CHECK(csUrls[0] == consoleStats);
-    CHECK(csUrls[1] == std::string(catalog::kGitLabCatalogBaseUrl) + "retro/data/console_games_stats.json");
-    CHECK(csUrls[2] == std::string(catalog::kGitVerseCatalogBaseUrl) + "retro/data/console_games_stats.json");
+    CHECK(csUrls[1] == "https://fastly.jsdelivr.net/gh/Langegen/console-games@main/data/console_games_stats.json");
+    CHECK(csUrls[3] == std::string(catalog::kGitLabCatalogBaseUrl) + "retro/data/console_games_stats.json");
+    CHECK(csUrls[4] == std::string(catalog::kGitVerseCatalogBaseUrl) + "retro/data/console_games_stats.json");
 
-    const std::string pspCatalog =
-        "https://raw.githubusercontent.com/Langegen/console-games/main/data/psp_games.json";
-    auto pspUrls = catalog::getRetroDataFallbackUrls(pspCatalog);
-    CHECK(pspUrls.size() == 3);
-    CHECK(pspUrls[0] == pspCatalog);
-    CHECK(pspUrls[1] == std::string(catalog::kGitLabCatalogBaseUrl) + "retro/data/psp_games.json");
-    CHECK(pspUrls[2] == std::string(catalog::kGitVerseCatalogBaseUrl) + "retro/data/psp_games.json");
-
-    const std::string emulators =
-        "https://raw.githubusercontent.com/Langegen/console-games/main/data/emulators.json";
-    auto emuUrls = catalog::getRetroDataFallbackUrls(emulators);
-    CHECK(emuUrls.size() == 3);
-    CHECK(emuUrls[0] == emulators);
-    CHECK(emuUrls[1] == std::string(catalog::kGitLabCatalogBaseUrl) + "retro/data/emulators.json");
-    CHECK(emuUrls[2] == std::string(catalog::kGitVerseCatalogBaseUrl) + "retro/data/emulators.json");
+    // refs/heads/<branch> form used by collections_manager / Switch catalog defaults
+    const std::string top100 =
+        "https://raw.githubusercontent.com/Langegen/switch-game-collection/refs/heads/main/top_100.json";
+    auto jsd = catalog::toJsDelivrUrls(top100);
+    CHECK(jsd.size() == 2);
+    CHECK(jsd[0] == "https://fastly.jsdelivr.net/gh/Langegen/switch-game-collection@main/top_100.json");
+    CHECK(jsd[1] == "https://cdn.jsdelivr.net/gh/Langegen/switch-game-collection@main/top_100.json");
 
     const std::string nonJsonUrl = "https://custom.invalid/retro/feed.xml";
     auto nonJsonUrls = catalog::getRetroDataFallbackUrls(nonJsonUrl);
@@ -66,8 +86,14 @@ static void testCoverFallbacks() {
         "https://gitlab.com/i3sey/catalog-data/-/raw/main/covers/switch/0100000000010000.jpg";
     const std::string ghSwitch =
         "https://raw.githubusercontent.com/Langegen/switch-game-collection/main/covers/0100000000010000.jpg";
+    const std::string fjSwitch =
+        "https://fastly.jsdelivr.net/gh/Langegen/switch-game-collection@main/covers/0100000000010000.jpg";
     CHECK(net::catalogCoverFallback(glSwitch) == ghSwitch);
     CHECK(net::catalogCoverFallback(ghSwitch) == glSwitch);
+
+    auto swChain = net::catalogCoverFallbacks(glSwitch, true);
+    CHECK(swChain.size() == 4);
+    CHECK(swChain[0] == fjSwitch);
 
     const std::string glRetro =
         "https://gitlab.com/i3sey/catalog-data/-/raw/main/retro/covers/psp/game_1.jpg";
@@ -76,7 +102,13 @@ static void testCoverFallbacks() {
     CHECK(net::catalogCoverFallback(glRetro) == ghRetro);
     CHECK(net::catalogCoverFallback(ghRetro) == glRetro);
 
+    auto retroChain = net::catalogCoverFallbacks(ghRetro, false);
+    CHECK(retroChain.size() == 4);
+    CHECK(retroChain[0] == ghRetro);
+    CHECK(retroChain[1] == glRetro);
+
     CHECK(net::catalogCoverFallback("https://example.org/other.jpg").empty());
+    CHECK(net::catalogCoverFallbacks("https://example.org/other.jpg").empty());
     CHECK(net::catalogCoverFallback("https://gitlab.com/i3sey/catalog-data/-/raw/main/covers/switch/").empty());
 }
 

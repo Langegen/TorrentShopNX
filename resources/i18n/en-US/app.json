@@ -546,7 +546,8 @@
         "comp_total_size": "Total size: {0}",
         "comp_none": "No components found",
         "comp_confirm_delete_base": "Deleting the base game will remove the game from the console completely.\nContinue?",
-        "comp_mods_label": "Mods"
+        "comp_mods_label": "Mods",
+        "badge_no_update_download": "No update download"
     },
     "filter": {
         "title": "Filters & Sorting",
@@ -866,7 +867,12 @@
         "retro_folder_auto": "Automatic (Tico, Vita3K, Cemu)",
         "retro_folder_hint": "Automatic: games go to Tico folders (sdmc:/tico/roms/<console>), PS Vita to Vita3K, Wii U to Cemu. Custom folder: <folder>/<console>/ — add it in Tico under Settings › General › Game folders.",
         "use_builtin_keyboard": "Built-in Keyboard",
-        "use_builtin_keyboard_hint": "Use the built-in on-screen keyboard instead of the Nintendo Switch system keyboard (helps on firmwares where the system keyboard reboots the console)."
+        "use_builtin_keyboard_hint": "Use the built-in on-screen keyboard instead of the Nintendo Switch system keyboard (helps on firmwares where the system keyboard reboots the console).",
+        "catalog_mirror": "Catalog & cover mirror",
+        "catalog_mirror_auto": "Auto",
+        "catalog_mirror_github": "GitHub first",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN (CN friendly)",
+        "catalog_mirror_gitlab": "GitLab / GitVerse first"
     },
     "applet": {
         "title": "Applet Mode Not Supported",
@@ -1378,7 +1384,22 @@
         "variant_main": "Main version",
         "variant_all": "All versions",
         "variant_default": "Standard install",
-        "variant_folder": "Version \"{0}\""
+        "variant_folder": "Version \"{0}\"",
+        "untracked_section": "Untracked shortcuts and ports ({0})",
+        "untracked_badge": "Untracked",
+        "release_changed_badge": "RELEASE CHANGED",
+        "catalog_older_badge": "CATALOG OLDER",
+        "release_version": "Catalog release: {0}",
+        "installed_release": "Installed release: {0}",
+        "release_changed_hint": "The catalog contains a different release. This does not prove the game version is newer. Review the selected variant before reinstalling.",
+        "version_unavailable_hint": "The installed and catalog releases cannot be compared reliably. The recorded version or release identity may be missing.",
+        "catalog_older_hint": "The catalog version is older than the installed version. Reinstalling may downgrade the port.",
+        "review_update_btn": "Review update",
+        "release_changes": "Changed port releases: {0}",
+        "preview_variant": "Variant: {0}",
+        "variant_missing_hint": "The installed variant \"{0}\" could not be matched in this release. Review the replacement variant before installing.",
+        "error_variant_unavailable": "The selected variant is no longer available. Open the release and choose a variant again.",
+        "update_separately": "Open each port to review its variant and update it."
     },
     "plural": {
         "games_one": "{0} game",
@@ -1614,7 +1635,9 @@
         "sec_on_console": "ON CONSOLE",
         "sysmodule_reboot_chip": "Needs reboot",
         "sysmodules_note_fmt": "{0} — start or stop now, {1} — toggle autostart on boot",
-        "sysmodules_note_reboot_fmt": "{0} — toggle autostart on boot. Live control works on console only"
+        "sysmodules_note_reboot_fmt": "{0} — toggle autostart on boot. Live control works on console only",
+        "btn_apply_store_release": "Install store release",
+        "confirm_store_release": "Replace the current program files with the store release {} {}? This also works if the installed version is unknown. Old unlisted files are kept."
     },
     "modcd": {
         "dialog_title": "Mods in ModCD",
