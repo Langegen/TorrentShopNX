@@ -5,6 +5,7 @@
 #include "FavoritesManager.hpp"
 #include "FilterSortDialog.hpp"
 #include "ThemeManager.hpp"
+#include "TouchFastScrollbar.hpp"
 #include "VirtualKeyboard.hpp"
 #include "../catalog/filter_manager.hpp"
 #include "../utils/log.h"
@@ -262,6 +263,22 @@ void CatalogView::onContentAvailable() {
     GameRowCell::s_lastFocusedColumn = 0;
     recycler->setDefaultCellFocus(brls::IndexPath(0, 0));
     recycler->setDataSource(ds);
+    TouchFastScrollbar::attach(recycler, [this](float t) -> std::string {
+        if (filteredGames_.empty()) return "";
+        const size_t idx = std::min(filteredGames_.size() - 1,
+            static_cast<size_t>(t * static_cast<float>(filteredGames_.size() - 1)));
+        const catalog::SortOption effectiveSort = (filterState_.sort == catalog::SortOption::DEFAULT)
+            ? catalog::SortOption::TITLE_ASC
+            : filterState_.sort;
+        if (effectiveSort == catalog::SortOption::TITLE_ASC ||
+            effectiveSort == catalog::SortOption::TITLE_DESC) {
+            return extractSortInitial(cleanTitle(filteredGames_[idx]->title));
+        }
+        if (effectiveSort == catalog::SortOption::YEAR_DESC && !filteredGames_[idx]->year.empty()) {
+            return filteredGames_[idx]->year;
+        }
+        return std::to_string(idx + 1);
+    });
     brls::Logger::info("CatalogView: data source set, constructor done");
     // RecyclerFrame will call reloadData() on its first onLayout()
     if (hasFilters) {
@@ -491,55 +508,7 @@ brls::RecyclerCell* CatalogView::CatalogDataSource::cellForRow(brls::RecyclerFra
 }
 
 static std::string getGameInitial(const std::string& title) {
-    std::string s = cleanTitle(title);
-    for (size_t i = 0; i < s.size(); ) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
-        if (c <= 32 || c == '[' || c == '(' || c == '"' || c == '\'' ||
-            c == '-' || c == '.' || c == '_' || c == '#' || c == '!' ||
-            c == '?' || c == '~' || c == ':' || c == '/' || c == '\\' ||
-            c == '+' || c == '=' || c == '*' || c == '@' || c == '$' ||
-            c == '%' || c == '^' || c == '&') {
-            i++;
-            continue;
-        }
-        if (std::isalpha(c)) {
-            return std::string(1, static_cast<char>(std::toupper(c)));
-        }
-        if (std::isdigit(c)) {
-            return "#";
-        }
-        if (c == 0xD0 && i + 1 < s.size()) {
-            unsigned char c2 = static_cast<unsigned char>(s[i + 1]);
-            if (c2 == 0x81) { // Ё -> Ё
-                return "\xD0\x81";
-            } else if (c2 >= 0x90 && c2 <= 0xAF) { // А..Я
-                std::string res;
-                res.push_back(static_cast<char>(c));
-                res.push_back(static_cast<char>(c2));
-                return res;
-            } else if (c2 >= 0xB0 && c2 <= 0xBF) { // а..п -> А..П
-                std::string res;
-                res.push_back(static_cast<char>(0xD0));
-                res.push_back(static_cast<char>(c2 - 0x20));
-                return res;
-            }
-            return "#";
-        }
-        if (c == 0xD1 && i + 1 < s.size()) {
-            unsigned char c2 = static_cast<unsigned char>(s[i + 1]);
-            if (c2 == 0x91) { // ё -> Ё
-                return "\xD0\x81";
-            } else if (c2 >= 0x80 && c2 <= 0x8F) { // р..я -> Р..Я
-                std::string res;
-                res.push_back(static_cast<char>(0xD0));
-                res.push_back(static_cast<char>(c2 + 0x20));
-                return res;
-            }
-            return "#";
-        }
-        return "#";
-    }
-    return "#";
+    return extractSortInitial(cleanTitle(title));
 }
 
 void CatalogView::jumpToNextLetter(bool forward) {

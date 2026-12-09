@@ -1067,7 +1067,9 @@ void RetroPane::updateRightNavigationRoutes() {
 }
 
 void RetroPane::showUpdateDialog() {
-    showRetroCatalogUpdateDialog([this](int updatedCount) {
+    auto alive = alive_;
+    showRetroCatalogUpdateDialog([this, alive](int updatedCount) {
+        if (!alive || !alive->load()) return;
         if (updatedCount > 0) {
             previewCache_.clear();
             refreshData();

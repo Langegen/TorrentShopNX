@@ -1,6 +1,7 @@
 #include "PcCategoriesView.hpp"
 
 #include "BannerArtCache.hpp"
+#include "EmulatorInstallDialog.hpp"
 #include "EmptyState.hpp"
 #include "HubComponents.hpp"
 #include "HubGamePreviewCard.hpp"
@@ -12,6 +13,7 @@
 #include "style/HeaderHints.hpp"
 #include "style/UiTokens.hpp"
 #include "../catalog/game_stats_manager.h"
+#include "../catalog/retro_emulator_manager.h"
 #include "../config/config.h"
 #include "../utils/i18n_plural.h"
 #include "../utils/log.h"
@@ -32,6 +34,34 @@ constexpr int kDebounceMs = 70;
 constexpr size_t kPreviewMaxGames = 5;
 
 std::string s_lastPcId = "all_catalog";
+
+bool isAutorunEntry(const std::string& id) {
+    return id == "__autorun__";
+}
+
+std::string autorunStatusLabel(catalog::EmulatorInstallStatus st) {
+    switch (st) {
+        case catalog::EmulatorInstallStatus::INSTALLED:
+            return "app/pc/autorun_status_installed"_i18n;
+        case catalog::EmulatorInstallStatus::UPDATE_AVAILABLE:
+            return "app/pc/autorun_status_update"_i18n;
+        case catalog::EmulatorInstallStatus::NOT_INSTALLED:
+        default:
+            return "app/pc/autorun_status_install"_i18n;
+    }
+}
+
+std::string autorunCtaLabel(catalog::EmulatorInstallStatus st) {
+    switch (st) {
+        case catalog::EmulatorInstallStatus::INSTALLED:
+            return "app/pc/autorun_btn_manage"_i18n;
+        case catalog::EmulatorInstallStatus::UPDATE_AVAILABLE:
+            return "app/pc/autorun_btn_update"_i18n;
+        case catalog::EmulatorInstallStatus::NOT_INSTALLED:
+        default:
+            return "app/pc/autorun_btn_install"_i18n;
+    }
+}
 
 std::string pcBannerArtPathFor(const PcEntryMeta& meta) {
     static const std::unordered_set<std::string> kKnownPcArts = {
@@ -372,7 +402,8 @@ void PcPane::onActivated() {
 }
 
 void PcPane::onResumePane() {
-    if (catalog::PcCatalogManager::instance().isLoaded()) {
+    refreshAutorunUi();
+    if (catalog::PcCatalogManager::instance().isLoaded() && !isAutorunEntry(selectedId_)) {
         loadPreviewAsync(selectedId_);
     }
     notifyMetaChanged();
@@ -483,6 +514,18 @@ void PcPane::buildEntries() {
         false
     });
 
+    entries_.push_back({
+        "__autorun__",
+        "pc_autorun",
+        "app/pc/autorun_title"_i18n,
+        "app/pc/autorun_hero_title"_i18n,
+        "app/pc/autorun_desc"_i18n,
+        nvgRGB(14, 165, 233),
+        0,
+        true,
+        false
+    });
+
     std::vector<catalog::PcSubforum> modern;
     std::vector<catalog::PcSubforum> retro;
 
@@ -585,6 +628,11 @@ void PcPane::buildSidebar() {
 
         const std::string eid = e.id;
         std::string countStr = e.knownCount > 0 ? std::to_string(e.knownCount) : "—";
+        catalog::EmulatorInstallStatus autorunSt = catalog::EmulatorInstallStatus::NOT_INSTALLED;
+        if (isAutorunEntry(eid)) {
+            autorunSt = catalog::RetroEmulatorManager::instance().getInstallStatus("autorun");
+            countStr = autorunStatusLabel(autorunSt);
+        }
         auto* row = new HubSidebarRow(
             e.iconId,
             e.title,
@@ -600,6 +648,13 @@ void PcPane::buildSidebar() {
                 }
             }
         );
+        if (isAutorunEntry(eid)) {
+            if (autorunSt == catalog::EmulatorInstallStatus::INSTALLED) {
+                row->setStatusDot(true, style::stateOk());
+            } else if (autorunSt == catalog::EmulatorInstallStatus::UPDATE_AVAILABLE) {
+                row->setStatusDot(true, style::stateWarn());
+            }
+        }
         row->setSelected(selectedId_ == eid);
         row->setRightNavigationHandler([this]() -> brls::View* {
             flushPreviewCards(false);
@@ -677,7 +732,7 @@ void PcPane::flushPreviewCards(bool animateFade) {
 }
 
 void PcPane::loadPreviewAsync(const std::string& id) {
-    if (previewLoading_.count(id)) return;
+    if (isAutorunEntry(id) || previewLoading_.count(id)) return;
     if (!catalog::PcCatalogManager::instance().isLoaded()) return;
 
     previewLoading_.insert(id);
@@ -715,6 +770,10 @@ void PcPane::loadPreviewAsync(const std::string& id) {
 }
 
 void PcPane::openCatalogFor(const std::string& id) {
+    if (isAutorunEntry(id)) {
+        openAutorunDialog();
+        return;
+    }
     if (!catalog::PcCatalogManager::instance().isLoaded() &&
         !catalog::PcCatalogManager::instance().hasLocalCache()) {
         loadCatalogWithProgress();
@@ -724,6 +783,83 @@ void PcPane::openCatalogFor(const std::string& id) {
     if (!meta) return;
     const std::string sfId = (id == "all_catalog") ? "" : id;
     brls::Application::pushActivity(new PcCatalogView(sfId, meta->heroTitle));
+}
+
+void PcPane::refreshAutorunUi() {
+    auto it = sidebarRows_.find("__autorun__");
+    if (it != sidebarRows_.end() && it->second) {
+        auto& emuMgr = catalog::RetroEmulatorManager::instance();
+        const auto st = emuMgr.getInstallStatus("autorun");
+        it->second->setCountText(autorunStatusLabel(st));
+        if (st == catalog::EmulatorInstallStatus::INSTALLED) {
+            it->second->setStatusDot(true, style::stateOk());
+        } else if (st == catalog::EmulatorInstallStatus::UPDATE_AVAILABLE) {
+            it->second->setStatusDot(true, style::stateWarn());
+        } else {
+            it->second->setStatusDot(false, nvgRGBA(0, 0, 0, 0));
+        }
+    }
+    if (isAutorunEntry(selectedId_)) {
+        updateBanner(false);
+        rebuildPreviewCards(false);
+    }
+}
+
+void PcPane::openAutorunDialog() {
+    auto& emuMgr = catalog::RetroEmulatorManager::instance();
+    catalog::EmulatorPackage pkg;
+    if (!emuMgr.getPackageCopy("autorun", pkg)) {
+        brls::Application::notify("app/retro/emu_not_found"_i18n);
+        return;
+    }
+
+    const auto status = emuMgr.getInstallStatus("autorun");
+    auto flag = alive_;
+    auto onChanged = [this, flag]() {
+        if (!flag || !flag->load()) return;
+        refreshAutorunUi();
+        notifyMetaChanged();
+    };
+
+    if (status == catalog::EmulatorInstallStatus::NOT_INSTALLED) {
+        showEmulatorInstallDialog(pkg, [onChanged](bool ok) {
+            if (ok) onChanged();
+        });
+        return;
+    }
+
+    const std::string installedVer = emuMgr.getInstalledVersion("autorun");
+    std::string msg = "app/pc/autorun_dialog_msg"_i18n;
+    if (!installedVer.empty()) {
+        msg += "\n\n" + installedVer;
+        if (status == catalog::EmulatorInstallStatus::UPDATE_AVAILABLE && !pkg.version.empty()) {
+            msg += " -> " + pkg.version;
+        }
+    }
+
+    auto* dialog = new brls::Dialog(msg);
+    dialog->setCancelable(true);
+    dialog->addButton(status == catalog::EmulatorInstallStatus::UPDATE_AVAILABLE
+                          ? "app/retro/btn_update"_i18n
+                          : "app/retro/btn_reinstall"_i18n,
+                      [pkg, onChanged]() {
+        brls::sync([pkg, onChanged]() {
+            showEmulatorInstallDialog(pkg, [onChanged](bool ok) {
+                if (ok) onChanged();
+            });
+        });
+    });
+    dialog->addButton("app/retro/btn_delete"_i18n, [onChanged]() {
+        std::string err;
+        if (catalog::RetroEmulatorManager::instance().uninstallEmulator("autorun", err)) {
+            brls::Application::notify("app/pc/autorun_deleted_safe"_i18n);
+            onChanged();
+        } else {
+            brls::Application::notify("app/retro/emu_delete_error"_i18n + err);
+        }
+    });
+    dialog->addButton("app/common/cancel"_i18n, []() {});
+    dialog->open();
 }
 
 void PcPane::updateBanner(bool animateCrossfade) {
@@ -743,18 +879,44 @@ void PcPane::updateBanner(bool animateCrossfade) {
     content.title = meta->heroTitle;
     content.desc = meta->desc;
     content.baseColor = meta->color;
-    if (displayCount > 0) {
-        content.chips.push_back({util::pluralize("app/plural/games", displayCount), ChipTone::OnBanner});
-    }
-    if (meta->isRetro) {
-        content.chips.push_back({"app/pc/badge_retro_pc"_i18n, ChipTone::OnBannerGold});
+    if (isAutorunEntry(meta->id)) {
+        auto& emuMgr = catalog::RetroEmulatorManager::instance();
+        const auto st = emuMgr.getInstallStatus("autorun");
+        const std::string installedVer = emuMgr.getInstalledVersion("autorun");
+        catalog::EmulatorPackage pkg;
+        emuMgr.getPackageCopy("autorun", pkg);
+
+        if (st == catalog::EmulatorInstallStatus::UPDATE_AVAILABLE &&
+            !installedVer.empty() && !pkg.version.empty()) {
+            content.chips.push_back({"v" + installedVer + " -> v" + pkg.version, ChipTone::OnBannerGold});
+        } else {
+            const std::string& ver = installedVer.empty() ? pkg.version : installedVer;
+            if (!ver.empty()) content.chips.push_back({"v" + ver, ChipTone::OnBanner});
+        }
+        if (st == catalog::EmulatorInstallStatus::INSTALLED) {
+            content.chips.push_back({"app/pc/autorun_status_installed"_i18n, ChipTone::Ok});
+        } else if (st == catalog::EmulatorInstallStatus::UPDATE_AVAILABLE) {
+            content.chips.push_back({"app/pc/autorun_status_update"_i18n, ChipTone::Warn});
+        } else {
+            content.chips.push_back({"app/pc/autorun_status_install"_i18n, ChipTone::OnBanner});
+        }
+        content.ctaText = autorunCtaLabel(st) + "  \u2192";
+        content.onCta = [this]() { openAutorunDialog(); };
+        content.onBack = [this]() { returnFocusToSidebar(); };
     } else {
-        content.chips.push_back({"app/pc/badge_pc"_i18n, ChipTone::OnBanner});
+        if (displayCount > 0) {
+            content.chips.push_back({util::pluralize("app/plural/games", displayCount), ChipTone::OnBanner});
+        }
+        if (meta->isRetro) {
+            content.chips.push_back({"app/pc/badge_retro_pc"_i18n, ChipTone::OnBannerGold});
+        } else {
+            content.chips.push_back({"app/pc/badge_pc"_i18n, ChipTone::OnBanner});
+        }
+        content.ctaText = "app/collections/open_all"_i18n + "  \u2192";
+        const std::string idCopy = meta->id;
+        content.onCta = [this, idCopy]() { openCatalogFor(idCopy); };
+        content.onBack = [this]() { returnFocusToSidebar(); };
     }
-    content.ctaText = "app/collections/open_all"_i18n + "  \u2192";
-    const std::string idCopy = meta->id;
-    content.onCta = [this, idCopy]() { openCatalogFor(idCopy); };
-    content.onBack = [this]() { returnFocusToSidebar(); };
 
     banner_->setContent(content, animateCrossfade);
     updateRightNavigationRoutes();
@@ -783,6 +945,26 @@ void PcPane::rebuildPreviewCards(bool animateFade) {
 
     previewCards_.clear();
     previewContentHost_->clearViews();
+
+    if (isAutorunEntry(meta->id)) {
+        const auto st = catalog::RetroEmulatorManager::instance().getInstallStatus("autorun");
+        previewContentHost_->addView(makeHubSectionHeading("app/pc/autorun_card_title"_i18n, hubReadableAccent(meta->color)));
+        auto* card = new EmptyState();
+        card->setPaddingBottom(8.0f);
+        card->setContent(DashboardIcon::Kind::Download,
+                         "app/pc/autorun_card_title"_i18n,
+                         "app/pc/autorun_card_desc"_i18n,
+                         autorunCtaLabel(st),
+                         [this]() { openAutorunDialog(); });
+        card->registerAction("hints/back"_i18n, brls::ControllerButton::BUTTON_B, [this](brls::View*) {
+            returnFocusToSidebar();
+            return true;
+        });
+        previewCards_.push_back(card->actionView());
+        previewContentHost_->addView(card);
+        updateRightNavigationRoutes();
+        return;
+    }
 
     auto& mgr = catalog::PcCatalogManager::instance();
     const bool loaded = mgr.isLoaded();

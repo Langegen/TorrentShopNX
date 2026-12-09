@@ -358,6 +358,7 @@ private:
     datasource::DataSourceManager ds_manager_;
     std::vector<torrent::TorrentInfo> last_torrent_list_;
     std::chrono::steady_clock::time_point last_torrent_list_poll_{};
+    bool last_remote_server_reachable_ = true;
     std::chrono::steady_clock::time_point last_battery_check_{};
     std::chrono::steady_clock::time_point charger_connected_since_{};
     std::mutex stream_consumers_mtx_;

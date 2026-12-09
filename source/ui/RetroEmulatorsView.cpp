@@ -169,6 +169,7 @@ void RetroEmulatorsView::buildSidebar() {
     int standaloneInst = 0, standaloneTotal = 0;
     int otherInst = 0, otherTotal = 0;
     for (const auto& p : packages) {
+        if (p.category == "pc") continue;
         const bool inst = emuMgr.isInstalled(p.id);
         if (p.id == "tico" || p.category == "tico_module") {
             ++ticoTotal;
@@ -263,9 +264,14 @@ brls::Box* RetroEmulatorsView::buildPackageRow(const catalog::EmulatorPackage& p
         }
     }
 
+    const catalog::EmulatorInstallStatus status = emuMgr.getInstallStatus(pkg.id);
     std::string installedVer = emuMgr.getInstalledVersion(pkg.id);
     std::string shownVer = installedVer.empty() ? pkg.version : installedVer;
-    if (!shownVer.empty() && shownVer != "latest") {
+    if (status == catalog::EmulatorInstallStatus::UPDATE_AVAILABLE &&
+        !installedVer.empty() && !pkg.version.empty() && pkg.version != "latest" &&
+        installedVer != pkg.version) {
+        inlineChips.emplace_back("v" + installedVer + " -> v" + pkg.version, ChipTone::Warn);
+    } else if (!shownVer.empty() && shownVer != "latest") {
         inlineChips.emplace_back("v" + shownVer, ChipTone::Neutral);
     }
 
@@ -283,7 +289,6 @@ brls::Box* RetroEmulatorsView::buildPackageRow(const catalog::EmulatorPackage& p
         desc = "app/retro/author_prefix"_i18n + pkg.author + (desc.empty() ? "" : " · " + desc);
     }
 
-    const catalog::EmulatorInstallStatus status = emuMgr.getInstallStatus(pkg.id);
     std::vector<std::pair<std::string, ChipTone>> rightChips;
     if (status == catalog::EmulatorInstallStatus::INSTALLED) {
         rightChips.emplace_back("app/retro/emulator_installed"_i18n, ChipTone::Ok);
@@ -315,15 +320,19 @@ brls::Box* RetroEmulatorsView::buildPackageRow(const catalog::EmulatorPackage& p
     });
 
     const catalog::EmulatorPackage curPkg = pkg;
-    row->registerClickAction([this, curPkg, status](brls::View*) {
+    auto alive = alive_flag_;
+    row->registerClickAction([this, alive, curPkg, status](brls::View*) {
+        if (!alive->load()) return true;
         catalog::EmulatorPackage activePkg = curPkg;
         catalog::RetroEmulatorManager::instance().getPackageCopy(curPkg.id, activePkg);
 
-        auto afterInstall = [this, activePkg](bool ok) {
-            if (!ok) return;
+        auto afterInstall = [this, alive, activePkg](bool ok) {
+            if (!ok || !alive->load()) return;
             rebuildAll();
             if (activePkg.category != "bios" && activePkg.category != "tico_module") {
-                handlePostEmulatorInstallFlow(activePkg, [this]() { rebuildAll(); });
+                handlePostEmulatorInstallFlow(activePkg, [this, alive]() {
+                    if (alive->load()) rebuildAll();
+                });
             }
         };
 
@@ -342,19 +351,22 @@ brls::Box* RetroEmulatorsView::buildPackageRow(const catalog::EmulatorPackage& p
         if (!activePkg.bios_id.empty()) {
             catalog::EmulatorPackage biosPkg;
             if (catalog::RetroEmulatorManager::instance().getPackageCopy(activePkg.bios_id, biosPkg)) {
-                chooseDialog->addButton("app/retro/btn_bios"_i18n, [this, biosPkg]() {
-                    brls::sync([this, biosPkg]() {
-                        showEmulatorInstallDialog(biosPkg, [this](bool ok) { if (ok) rebuildAll(); });
+                chooseDialog->addButton("app/retro/btn_bios"_i18n, [this, alive, biosPkg]() {
+                    brls::sync([this, alive, biosPkg]() {
+                        if (!alive->load()) return;
+                        showEmulatorInstallDialog(biosPkg, [this, alive](bool ok) {
+                            if (ok && alive->load()) rebuildAll();
+                        });
                     });
                 });
             }
         }
 
-        chooseDialog->addButton("app/retro/btn_delete"_i18n, [this, activePkg]() {
+        chooseDialog->addButton("app/retro/btn_delete"_i18n, [this, alive, activePkg]() {
             std::string err;
             if (catalog::RetroEmulatorManager::instance().uninstallEmulator(activePkg.id, err)) {
                 brls::Application::notify("app/retro/emu_deleted"_i18n);
-                rebuildAll();
+                if (alive->load()) rebuildAll();
             } else {
                 brls::Application::notify("app/retro/emu_delete_error"_i18n + err);
             }
@@ -365,13 +377,14 @@ brls::Box* RetroEmulatorsView::buildPackageRow(const catalog::EmulatorPackage& p
     });
 
     if (status != catalog::EmulatorInstallStatus::NOT_INSTALLED) {
-        row->registerAction("app/retro/btn_delete"_i18n, brls::ControllerButton::BUTTON_X, [this, curPkg](brls::View*) {
+        row->registerAction("app/retro/btn_delete"_i18n, brls::ControllerButton::BUTTON_X, [this, alive, curPkg](brls::View*) {
+            if (!alive->load()) return true;
             auto* confirmDialog = new brls::Dialog("app/retro/confirm_delete_emu_title"_i18n + curPkg.name + "app/retro/confirm_delete_emu_suffix"_i18n);
-            confirmDialog->addButton("app/retro/btn_delete"_i18n, [this, curPkg]() {
+            confirmDialog->addButton("app/retro/btn_delete"_i18n, [this, alive, curPkg]() {
                 std::string err;
                 if (catalog::RetroEmulatorManager::instance().uninstallEmulator(curPkg.id, err)) {
                     brls::Application::notify("app/retro/emu_deleted"_i18n);
-                    rebuildAll();
+                    if (alive->load()) rebuildAll();
                 } else {
                     brls::Application::notify("app/retro/emu_delete_error"_i18n + err);
                 }
@@ -437,28 +450,32 @@ brls::Box* RetroEmulatorsView::buildSystemFileRow(const catalog::SystemFileCheck
         });
     } else {
         catalog::EmulatorPackage activePkg = *biosPkg;
+        auto alive = alive_flag_;
         if (!f.present) {
-            row->registerClickAction([this, activePkg](brls::View*) {
-                showEmulatorInstallDialog(activePkg, [this](bool ok) {
-                    if (ok) rebuildAll();
+            row->registerClickAction([this, alive, activePkg](brls::View*) {
+                if (!alive->load()) return true;
+                showEmulatorInstallDialog(activePkg, [this, alive](bool ok) {
+                    if (ok && alive->load()) rebuildAll();
                 });
                 return true;
             });
         } else {
-            row->registerClickAction([this, activePkg, title](brls::View*) {
+            row->registerClickAction([this, alive, activePkg, title](brls::View*) {
+                if (!alive->load()) return true;
                 auto* chooseDialog = new brls::Dialog(title + "\n\n" + "app/retro/bios_already_installed"_i18n);
-                chooseDialog->addButton("app/retro/btn_reinstall"_i18n, [this, activePkg]() {
-                    brls::sync([this, activePkg]() {
-                        showEmulatorInstallDialog(activePkg, [this](bool ok) {
-                            if (ok) rebuildAll();
+                chooseDialog->addButton("app/retro/btn_reinstall"_i18n, [this, alive, activePkg]() {
+                    brls::sync([this, alive, activePkg]() {
+                        if (!alive->load()) return;
+                        showEmulatorInstallDialog(activePkg, [this, alive](bool ok) {
+                            if (ok && alive->load()) rebuildAll();
                         });
                     });
                 });
-                chooseDialog->addButton("app/retro/btn_delete"_i18n, [this, activePkg]() {
+                chooseDialog->addButton("app/retro/btn_delete"_i18n, [this, alive, activePkg]() {
                     std::string err;
                     if (catalog::RetroEmulatorManager::instance().uninstallEmulator(activePkg.id, err)) {
                         brls::Application::notify("app/retro/bios_deleted"_i18n);
-                        rebuildAll();
+                        if (alive->load()) rebuildAll();
                     } else {
                         brls::Application::notify("app/retro/emu_delete_error"_i18n + err);
                     }
@@ -468,13 +485,14 @@ brls::Box* RetroEmulatorsView::buildSystemFileRow(const catalog::SystemFileCheck
                 return true;
             });
 
-            row->registerAction("app/retro/btn_delete"_i18n, brls::ControllerButton::BUTTON_X, [this, activePkg, title](brls::View*) {
+            row->registerAction("app/retro/btn_delete"_i18n, brls::ControllerButton::BUTTON_X, [this, alive, activePkg, title](brls::View*) {
+                if (!alive->load()) return true;
                 auto* confirmDialog = new brls::Dialog(brls::getStr("app/retro/confirm_delete_bios_title") + title + "?");
-                confirmDialog->addButton("app/retro/btn_delete"_i18n, [this, activePkg]() {
+                confirmDialog->addButton("app/retro/btn_delete"_i18n, [this, alive, activePkg]() {
                     std::string err;
                     if (catalog::RetroEmulatorManager::instance().uninstallEmulator(activePkg.id, err)) {
                         brls::Application::notify("app/retro/bios_deleted"_i18n);
-                        rebuildAll();
+                        if (alive->load()) rebuildAll();
                     } else {
                         brls::Application::notify("app/retro/emu_delete_error"_i18n + err);
                     }
@@ -632,7 +650,7 @@ void RetroEmulatorsView::rebuildRightList() {
     } else {
         listBox->addView(makeHubSectionHeading("app/retro/sec_other_emus"_i18n, nvgRGB(100, 116, 139)));
         for (const auto& p : packages) {
-            if (p.id == "tico" || p.category == "tico_module" || isStandaloneRunner(p)) continue;
+            if (p.category == "pc" || p.id == "tico" || p.category == "tico_module" || isStandaloneRunner(p)) continue;
             addRow(buildPackageRow(p), p.id);
         }
     }

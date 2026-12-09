@@ -212,12 +212,13 @@ void DownloadManager::addPortInstall(const Game& game, std::shared_ptr<installer
 }
 
 bool DownloadManager::pauseDownload(const std::string& topic_id) {
+    const std::string id = topic_id;
     bool ok = false;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
         const auto& queue = impl_.queue();
         for (size_t i = 0; i < queue.size(); ++i) {
-            if (queue[i].topic_id == topic_id) {
+            if (queue[i].topic_id == id) {
                 ok = impl_.pauseDownload(i);
                 break;
             }
@@ -231,12 +232,13 @@ bool DownloadManager::pauseDownload(const std::string& topic_id) {
 }
 
 bool DownloadManager::resumeDownload(const std::string& topic_id) {
+    const std::string id = topic_id;
     bool ok = false;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
         const auto& queue = impl_.queue();
         for (size_t i = 0; i < queue.size(); ++i) {
-            if (queue[i].topic_id == topic_id) {
+            if (queue[i].topic_id == id) {
                 ok = impl_.resumeDownload(i);
                 break;
             }
@@ -250,15 +252,16 @@ bool DownloadManager::resumeDownload(const std::string& topic_id) {
 }
 
 bool DownloadManager::cancelDownload(const std::string& topic_id) {
+    const std::string id = topic_id;
     bool ok = false;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
         const auto& queue = impl_.queue();
         for (size_t i = 0; i < queue.size(); ++i) {
-            if (queue[i].topic_id == topic_id) {
+            if (queue[i].topic_id == id) {
                 ok = impl_.cancelDownload(i);
                 if (ok) {
-                    util::logLine("download_ui: cancelled topic_id=" + topic_id);
+                    util::logLine("download_ui: cancelled topic_id=" + id);
                     if (!impl_.hasActiveTransfers()) {
                         impl_.startNextDownload();
                     }
@@ -275,15 +278,16 @@ bool DownloadManager::cancelDownload(const std::string& topic_id) {
 }
 
 bool DownloadManager::retryDownload(const std::string& topic_id) {
+    const std::string id = topic_id;
     bool ok = false;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
         const auto& queue = impl_.queue();
         for (size_t i = 0; i < queue.size(); ++i) {
-            if (queue[i].topic_id == topic_id) {
+            if (queue[i].topic_id == id) {
                 ok = impl_.retryDownload(i);
                 if (ok) {
-                    util::logLine("download_ui: retried topic_id=" + topic_id);
+                    util::logLine("download_ui: retried topic_id=" + id);
                 }
                 break;
             }
@@ -297,15 +301,16 @@ bool DownloadManager::retryDownload(const std::string& topic_id) {
 }
 
 bool DownloadManager::skipDownload(const std::string& topic_id) {
+    const std::string id = topic_id;
     bool ok = false;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
         const auto& queue = impl_.queue();
         for (size_t i = 0; i < queue.size(); ++i) {
-            if (queue[i].topic_id == topic_id) {
+            if (queue[i].topic_id == id) {
                 ok = impl_.skipDownload(i);
                 if (ok) {
-                    util::logLine("download_ui: skipped topic_id=" + topic_id);
+                    util::logLine("download_ui: skipped topic_id=" + id);
                 }
                 break;
             }
@@ -319,12 +324,13 @@ bool DownloadManager::skipDownload(const std::string& topic_id) {
 }
 
 bool DownloadManager::downloadNext(const std::string& topic_id) {
+    const std::string id = topic_id;
     bool ok = false;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
         const auto& queue = impl_.queue();
         for (size_t i = 0; i < queue.size(); ++i) {
-            if (queue[i].topic_id == topic_id) {
+            if (queue[i].topic_id == id) {
                 ok = impl_.downloadNext(i);
                 break;
             }
@@ -338,14 +344,15 @@ bool DownloadManager::downloadNext(const std::string& topic_id) {
 }
 
 bool DownloadManager::deleteDownload(const std::string& topic_id) {
+    const std::string id = topic_id;
     bool ok = false;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
         const auto& queue = impl_.queue();
         for (size_t i = 0; i < queue.size(); ++i) {
-            if (queue[i].topic_id == topic_id) {
+            if (queue[i].topic_id == id) {
                 impl_.deleteFromQueue(i);
-                util::logLine("download_ui: deleted topic_id=" + topic_id + " from queue");
+                util::logLine("download_ui: deleted topic_id=" + id + " from queue");
                 ok = true;
                 break;
             }

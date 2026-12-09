@@ -4,6 +4,7 @@
 #include "FavoritesManager.hpp"
 #include "FilterSortDialog.hpp"
 #include "style/HeaderHints.hpp"
+#include "TouchFastScrollbar.hpp"
 #include "VirtualKeyboard.hpp"
 #include "../catalog/filter_manager.hpp"
 #include "../utils/log.h"
@@ -183,6 +184,24 @@ void CollectionGamesView::onContentAvailable() {
 
     recycler->registerCell("Row", []() { return CollectionGameRowCell::create(); });
     recycler->setDataSource(new GamesDataSource(this));
+    TouchFastScrollbar::attach(recycler, [this](float t) -> std::string {
+        if (displayIdx_.empty()) return "";
+        const size_t pos = std::min(displayIdx_.size() - 1,
+            static_cast<size_t>(t * static_cast<float>(displayIdx_.size() - 1)));
+        const int orig = displayIdx_[pos];
+        if (orig < 0 || static_cast<size_t>(orig) >= matchedGames_.size()) return "";
+        const std::string& rawTitle = !matchedGames_[orig].title.empty()
+            ? matchedGames_[orig].title
+            : (static_cast<size_t>(orig) < entries_.size() ? entries_[orig].title : std::string());
+        if (filterState_.sort == catalog::SortOption::TITLE_ASC ||
+            filterState_.sort == catalog::SortOption::TITLE_DESC) {
+            return extractSortInitial(cleanTitle(rawTitle));
+        }
+        if (filterState_.sort == catalog::SortOption::YEAR_DESC && !matchedGames_[orig].year.empty()) {
+            return matchedGames_[orig].year;
+        }
+        return std::to_string(pos + 1);
+    });
     recycler->setVisibility(brls::Visibility::GONE);
 
     loadAndShow();

@@ -148,10 +148,19 @@ void showEmulatorInstallDialog(const catalog::EmulatorPackage& pkg,
                 if (wasCancelled) {
                     brls::Application::notify("app/retro/install_cancelled"_i18n);
                 } else if (!ok) {
-                    if (err.rfind("extract", 0) == 0) {
+                    util::logLine("EmulatorInstallDialog: failed for " + pkg.id + ": " + err);
+                    if (pkg.id == "vita_fw") {
+                        auto* fwInfoDlg = new brls::Dialog("app/retro/vita_fw_sony_failed_msg"_i18n);
+                        fwInfoDlg->addButton("app/common/ok"_i18n, []() {});
+                        fwInfoDlg->open();
+                    } else if (err.rfind("extract", 0) == 0) {
                         brls::Application::notify("app/retro/extract_error_prefix"_i18n + err);
                     } else {
-                        brls::Application::notify("app/retro/download_error_offline"_i18n);
+                        std::string msg = "app/retro/download_error_offline"_i18n;
+                        if (!err.empty() && err != "download failed") {
+                            msg += " (" + err + ")";
+                        }
+                        brls::Application::notify(msg);
                     }
                 } else {
                     brls::Application::notify(brls::getStr("app/retro/emu_installed_success_format", pkg.name));

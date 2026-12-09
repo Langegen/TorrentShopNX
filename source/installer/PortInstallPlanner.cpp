@@ -156,7 +156,7 @@ bool isSdRootMarker(const std::string& seg) {
 // Folders that ports keep at the SD root.
 bool isKnownRootDir(const std::string& seg) {
     std::string l = lowerName(seg);
-    return l == "openmw" || l == "retroarch" || l == "atmosphere";
+    return l == "openmw" || l == "retroarch" || l == "atmosphere" || l == "dusk";
 }
 
 bool isJunkFile(const std::string& lowerFile) {
@@ -1071,11 +1071,17 @@ PortInstallPlan PortInstallPlanner::analyze(const std::string& release_title,
 
     // Game folder: sdmc:/switch/<folder>/, preferring the one with an .nro inside.
     {
-        std::string withNro, any;
+        std::string withNro, any, dirWithNro, knownRoot;
         for (const auto& e : entries) {
             if (e.segs.empty() || units[e.unit].optional) continue;
             const auto& r = e.rel;
             size_t start = (r.size() > 1 && isSdRootMarker(r[0])) ? 1 : 0;
+            if (knownRoot.empty() && r.size() > start + 1 && isKnownRootDir(r[start])) {
+                knownRoot = lowerName(r[start]);
+            }
+            if (dirWithNro.empty() && isNroFile(e.lowerFile) && r.size() >= start + 2) {
+                dirWithNro = r[r.size() - 2];
+            }
             for (size_t i = start; i + 2 < r.size(); ++i) {
                 if (!isSwitchSeg(r[i])) continue;
                 if (any.empty()) any = r[i + 1];
@@ -1083,7 +1089,11 @@ PortInstallPlan PortInstallPlanner::analyze(const std::string& release_title,
                 break;
             }
         }
-        plan.port_game_name = !withNro.empty() ? withNro : (!any.empty() ? any : sanitizeTitle(release_title));
+        if (!withNro.empty()) plan.port_game_name = withNro;
+        else if (!any.empty()) plan.port_game_name = any;
+        else if (!dirWithNro.empty()) plan.port_game_name = dirWithNro;
+        else if (!knownRoot.empty()) plan.port_game_name = knownRoot;
+        else plan.port_game_name = sanitizeTitle(release_title);
     }
 
     // 7. Forwarders: per owner (a variant or common), one per title ID: a release

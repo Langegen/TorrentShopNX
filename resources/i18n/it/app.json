@@ -1127,7 +1127,9 @@
         "hero_tico_hint": "L'emulatore si installa automaticamente",
         "not_cached_title": "Catalogo console non ancora scaricato",
         "not_cached_sub": "Apri il catalogo per scaricare giochi e copertine",
-        "download_and_open": "Scarica e apri"
+        "download_and_open": "Scarica e apri",
+        "vita_fw_sony_failed_msg": "Vita3K installato! Impossibile scaricare il firmware dai server Sony: puoi scaricarlo direttamente dall'interno di Vita3K.",
+        "emu_not_found": "Pacchetto emulatore non trovato"
     },
     "dashboard": {
         "catalog_title": "NOVITÀ DEL CATALOGO",
@@ -1399,7 +1401,9 @@
         "preview_variant": "Variante: {0}",
         "variant_missing_hint": "La variante installata «{0}» non ha una corrispondenza univoca in questo pacchetto. Controlla la variante sostitutiva prima di installare.",
         "error_variant_unavailable": "La variante selezionata non è più disponibile. Apri il pacchetto e scegli di nuovo una variante.",
-        "update_separately": "Apri ogni port per controllare la variante e aggiornarlo."
+        "update_separately": "Apri ogni port per controllare la variante e aggiornarlo.",
+        "forwarder_only_warning": "Questo è un port homebrew! Hai selezionato solo il forwarder (.nsp) senza la cartella dei dati.\n\nAvviare il forwarder senza i file del gioco causerà un errore. Continuare comunque?",
+        "forwarder_only_continue": "Scarica comunque"
     },
     "plural": {
         "games_one": "{0} gioco",
@@ -1704,7 +1708,20 @@
         "category_strategy_rts": "Strategia in tempo reale",
         "category_action_fps": "Azione in prima persona",
         "category_action_tps": "Azione in terza persona",
-        "category_erotic": "Giochi erotici"
+        "category_erotic": "Giochi erotici",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — Runtime PC (Wine-NX)",
+        "autorun_desc": "Runtime Wine-NX (qret/autorun) per avviare giochi Windows su Nintendo Switch. Installato in sdmc:/switch/wine/.",
+        "autorun_card_title": "Ambiente giochi Windows (Wine-NX)",
+        "autorun_card_desc": "Scarica l'ultima release di qret/autorun in sdmc:/switch/wine/. La disinstallazione mantiene intatta la cartella drive_c.",
+        "autorun_status_installed": "Installato",
+        "autorun_status_update": "Aggiorna",
+        "autorun_status_install": "Installa",
+        "autorun_btn_install": "Installa Autorun",
+        "autorun_btn_update": "Aggiorna Autorun",
+        "autorun_btn_manage": "Gestisci Autorun",
+        "autorun_dialog_msg": "Autorun (Wine-NX) è installato in sdmc:/switch/wine/. La rimozione elimina solo i file di runtime preservando drive_c.",
+        "autorun_deleted_safe": "Autorun rimosso (drive_c conservato)"
     },
     "keyboard": {
         "space": "Spazio",

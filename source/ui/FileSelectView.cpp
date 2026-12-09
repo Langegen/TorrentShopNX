@@ -2750,82 +2750,120 @@ void FileSelectView::startDownloadAndGoToDownloads() {
         }
     }
 
-    if (isFolderHierarchyMode() || noInstall_) {
+    auto proceedToSpaceCheckAndStart = [this, selectedIndices, forcedIndex, forcedName, totalNeededSize]() {
+        if (isFolderHierarchyMode() || noInstall_) {
+            int64_t freeSpace = 0;
+            util::getStorageFreeSpace(1, freeSpace);
+            if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
+                std::string msg = brls::getStr("app/fileselect/low_space_prompt", "SD", util::formatFileSize(totalNeededSize), util::formatFileSize(freeSpace));
+                brls::Dialog* dialog = new brls::Dialog(msg);
+                dialog->addButton("app/common/continue"_i18n, [this, selectedIndices, forcedIndex, forcedName]() {
+                    this->promptAndExecuteDownloads(selectedIndices, forcedIndex, forcedName);
+                });
+                dialog->addButton("app/common/cancel"_i18n, []() {});
+                dialog->open();
+                return;
+            }
+            promptAndExecuteDownloads(selectedIndices, forcedIndex, forcedName);
+            return;
+        }
+
+        // Check free space depending on install_location setting
+        auto& cfg = config::ConfigManager::instance();
+        std::string loc = cfg.getInstallLocation();
+
         int64_t freeSpace = 0;
-        util::getStorageFreeSpace(1, freeSpace);
-        if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
-            std::string msg = brls::getStr("app/fileselect/low_space_prompt", "SD", util::formatFileSize(totalNeededSize), util::formatFileSize(freeSpace));
+        std::string targetStorageName;
+        bool checkPassed = true;
+
+        if (loc == "usb") {
+            targetStorageName = "app/fileselect/storage_usb"_i18n;
+            if (!util::getUsbStorageFreeSpace(freeSpace)) {
+                checkPassed = false;
+            } else if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
+                checkPassed = false;
+            }
+        } else if (loc == "sd") {
+            targetStorageName = "app/fileselect/storage_sd"_i18n;
+            util::getStorageFreeSpace(1, freeSpace);
+            if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
+                checkPassed = false;
+            }
+        } else if (loc == "nand") {
+            targetStorageName = "app/fileselect/storage_nand"_i18n;
+            util::getStorageFreeSpace(0, freeSpace);
+            if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
+                checkPassed = false;
+            }
+        } else { // "auto"
+            targetStorageName = "app/fileselect/storage_auto"_i18n;
+            int64_t sdFree = 0;
+            int64_t nandFree = 0;
+            util::getStorageFreeSpace(1, sdFree);
+            util::getStorageFreeSpace(0, nandFree);
+
+            if (static_cast<int64_t>(totalNeededSize) <= sdFree) {
+                freeSpace = sdFree;
+            } else if (static_cast<int64_t>(totalNeededSize) <= nandFree) {
+                freeSpace = nandFree;
+            } else {
+                freeSpace = sdFree; // default display
+                checkPassed = false;
+            }
+        }
+
+        if (!checkPassed) {
+            std::string msg = brls::getStr("app/fileselect/low_space_prompt", targetStorageName, util::formatFileSize(totalNeededSize), util::formatFileSize(freeSpace));
+
             brls::Dialog* dialog = new brls::Dialog(msg);
+            // Dialog closes itself via Dialog::buttonClick; do NOT call close() here
+            // (it would pop this FileSelectView too).
             dialog->addButton("app/common/continue"_i18n, [this, selectedIndices, forcedIndex, forcedName]() {
-                this->promptAndExecuteDownloads(selectedIndices, forcedIndex, forcedName);
+                this->executeDownloads(selectedIndices, forcedIndex, forcedName);
             });
             dialog->addButton("app/common/cancel"_i18n, []() {});
             dialog->open();
             return;
         }
-        promptAndExecuteDownloads(selectedIndices, forcedIndex, forcedName);
-        return;
-    }
 
-    // Check free space depending on install_location setting
-    auto& cfg = config::ConfigManager::instance();
-    std::string loc = cfg.getInstallLocation();
+        executeDownloads(selectedIndices, forcedIndex, forcedName);
+    };
 
-    int64_t freeSpace = 0;
-    std::string targetStorageName;
-    bool checkPassed = true;
-
-    if (loc == "usb") {
-        targetStorageName = "app/fileselect/storage_usb"_i18n;
-        if (!util::getUsbStorageFreeSpace(freeSpace)) {
-            checkPassed = false;
-        } else if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
-            checkPassed = false;
+    // Warn if the user picked only a forwarder .nsp on a port release while data files exist in the torrent.
+    if ((isHomebrewPort(game_) || game_.image_format == "NRO") && !noInstall_) {
+        bool selSwitchPkg = false;
+        bool selDataFile = false;
+        bool torrentHasDataFile = false;
+        for (size_t i = 0; i < files_.size(); ++i) {
+            const bool isPkg = isSwitchGameFile(files_[i].name);
+            std::string lower = files_[i].name;
+            std::transform(lower.begin(), lower.end(), lower.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            auto endsWith = [&](const char* ext) {
+                size_t n = std::strlen(ext);
+                return lower.size() >= n && lower.compare(lower.size() - n, n, ext) == 0;
+            };
+            const bool isIgnoredMeta = endsWith(".txt") || endsWith(".nfo") || endsWith(".md") ||
+                                       endsWith(".jpg") || endsWith(".jpeg") || endsWith(".png");
+            if (!isPkg && !isIgnoredMeta) {
+                torrentHasDataFile = true;
+            }
+            if (i < selected_.size() && selected_[i]) {
+                if (isPkg) selSwitchPkg = true;
+                else if (!isIgnoredMeta) selDataFile = true;
+            }
         }
-    } else if (loc == "sd") {
-        targetStorageName = "app/fileselect/storage_sd"_i18n;
-        util::getStorageFreeSpace(1, freeSpace);
-        if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
-            checkPassed = false;
-        }
-    } else if (loc == "nand") {
-        targetStorageName = "app/fileselect/storage_nand"_i18n;
-        util::getStorageFreeSpace(0, freeSpace);
-        if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
-            checkPassed = false;
-        }
-    } else { // "auto"
-        targetStorageName = "app/fileselect/storage_auto"_i18n;
-        int64_t sdFree = 0;
-        int64_t nandFree = 0;
-        util::getStorageFreeSpace(1, sdFree);
-        util::getStorageFreeSpace(0, nandFree);
-
-        if (static_cast<int64_t>(totalNeededSize) <= sdFree) {
-            freeSpace = sdFree;
-        } else if (static_cast<int64_t>(totalNeededSize) <= nandFree) {
-            freeSpace = nandFree;
-        } else {
-            freeSpace = sdFree; // default display
-            checkPassed = false;
+        if (selSwitchPkg && !selDataFile && torrentHasDataFile) {
+            brls::Dialog* warnDlg = new brls::Dialog("app/ports/forwarder_only_warning"_i18n);
+            warnDlg->setCancelable(true);
+            warnDlg->addButton("app/ports/forwarder_only_continue"_i18n, proceedToSpaceCheckAndStart);
+            warnDlg->addButton("app/common/cancel"_i18n, []() {});
+            warnDlg->open();
+            return;
         }
     }
 
-    if (!checkPassed) {
-        std::string msg = brls::getStr("app/fileselect/low_space_prompt", targetStorageName, util::formatFileSize(totalNeededSize), util::formatFileSize(freeSpace));
-
-        brls::Dialog* dialog = new brls::Dialog(msg);
-        // Dialog closes itself via Dialog::buttonClick; do NOT call close() here
-        // (it would pop this FileSelectView too).
-        dialog->addButton("app/common/continue"_i18n, [this, selectedIndices, forcedIndex, forcedName]() {
-            this->executeDownloads(selectedIndices, forcedIndex, forcedName);
-        });
-        dialog->addButton("app/common/cancel"_i18n, []() {});
-        dialog->open();
-        return;
-    }
-
-    executeDownloads(selectedIndices, forcedIndex, forcedName);
+    proceedToSpaceCheckAndStart();
 }
 
 void FileSelectView::promptAndExecuteDownloads(const std::vector<int>& selectedIndices, int forcedIndex, const std::string& forcedName) {

@@ -1127,7 +1127,9 @@
         "hero_tico_hint": "模拟器将自动安装",
         "not_cached_title": "尚未下载该主机目录",
         "not_cached_sub": "打开目录即可下载游戏列表与封面",
-        "download_and_open": "下载并打开"
+        "download_and_open": "下载并打开",
+        "vita_fw_sony_failed_msg": "Vita3K 已安装！无法从 Sony 服务器下载固件，您可以直接在 Vita3K 内部下载并安装固件。",
+        "emu_not_found": "未找到模拟器安装包"
     },
     "dashboard": {
         "catalog_title": "目录新品",
@@ -1399,7 +1401,9 @@
         "preview_variant": "变体：{0}",
         "variant_missing_hint": "无法在此发布中匹配已安装的变体“{0}”。安装前请确认替换的变体。",
         "error_variant_unavailable": "所选变体已不可用，请打开发布页面并重新选择变体。",
-        "update_separately": "请逐个打开移植游戏，确认变体后更新。"
+        "update_separately": "请逐个打开移植游戏，确认变体后更新。",
+        "forwarder_only_warning": "这是自制移植版游戏！您仅选择了桌面快捷方式 (.nsp)，未包含游戏数据文件夹。\n\n缺少数据文件时直接启动会报错退出。仍要下载吗？",
+        "forwarder_only_continue": "仍然下载"
     },
     "plural": {
         "games_one": "{0} 款游戏",
@@ -1704,7 +1708,20 @@
         "category_strategy_rts": "即时战略",
         "category_action_fps": "第一人称动作游戏",
         "category_action_tps": "第三人称动作游戏",
-        "category_erotic": "成人游戏"
+        "category_erotic": "成人游戏",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — PC 游戏运行环境 (Wine-NX)",
+        "autorun_desc": "用于在 Nintendo Switch 上运行 Windows 游戏的 Wine-NX 环境 (qret/autorun)，将安装至 sdmc:/switch/wine/。",
+        "autorun_card_title": "Windows 游戏运行环境 (Wine-NX)",
+        "autorun_card_desc": "下载最新版 qret/autorun 并解压至 sdmc:/switch/wine/。卸载时会自动保留 drive_c 中的游戏。",
+        "autorun_status_installed": "已安装",
+        "autorun_status_update": "更新",
+        "autorun_status_install": "未安装",
+        "autorun_btn_install": "安装 Autorun",
+        "autorun_btn_update": "更新 Autorun",
+        "autorun_btn_manage": "管理 Autorun",
+        "autorun_dialog_msg": "Autorun (Wine-NX) 已安装到 sdmc:/switch/wine/。卸载仅删除运行库文件，drive_c 会保留。",
+        "autorun_deleted_safe": "已移除 Autorun 运行环境（已保留 drive_c）"
     },
     "keyboard": {
         "space": "空格",

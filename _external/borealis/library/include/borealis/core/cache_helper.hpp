@@ -109,7 +109,10 @@ class LRUCache
         {
             return;
         }
-        valueMap[value]->count--;
+        if (valueMap[value]->count > 0)
+        {
+            valueMap[value]->count--;
+        }
     }
 
     /**

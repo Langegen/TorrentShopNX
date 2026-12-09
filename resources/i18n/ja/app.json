@@ -1127,7 +1127,9 @@
         "hero_tico_hint": "エミュレータは自動で導入されます",
         "not_cached_title": "この機種のカタログは未取得です",
         "not_cached_sub": "カタログを開いてゲーム一覧とジャケットを取得します",
-        "download_and_open": "取得して開く"
+        "download_and_open": "取得して開く",
+        "vita_fw_sony_failed_msg": "Vita3Kをインストールしました！Sonyサーバーからファームウェアを取得できませんでした。Vita3K本体内から直接ダウンロードできます。",
+        "emu_not_found": "エミュレーターパッケージが見つかりません"
     },
     "dashboard": {
         "catalog_title": "カタログの新着",
@@ -1399,7 +1401,9 @@
         "preview_variant": "バリエーション: {0}",
         "variant_missing_hint": "インストール済みの「{0}」をこの配布内で一意に特定できません。インストール前に代わりのバリエーションを確認してください。",
         "error_variant_unavailable": "選択したバリエーションは利用できなくなりました。配布ページを開き、もう一度選択してください。",
-        "update_separately": "各移植版を開き、バリエーションを確認してから更新してください。"
+        "update_separately": "各移植版を開き、バリエーションを確認してから更新してください。",
+        "forwarder_only_warning": "これは自作移植(ポート)作品です！ゲームデータを含まずフォーワーダ(.nsp)のみが選択されています。\n\nデータがない場合起動時にエラーになります。続行しますか？",
+        "forwarder_only_continue": "そのままダウンロード"
     },
     "plural": {
         "games_one": "{0} 本",
@@ -1704,7 +1708,20 @@
         "category_strategy_rts": "リアルタイムストラテジー",
         "category_action_fps": "一人称アクション",
         "category_action_tps": "三人称アクション",
-        "category_erotic": "成人向けゲーム"
+        "category_erotic": "成人向けゲーム",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — PCゲーム環境 (Wine-NX)",
+        "autorun_desc": "Nintendo Switch上でWindowsゲームを起動するためのWine-NX環境 (qret/autorun)。sdmc:/switch/wine/ に導入されます。",
+        "autorun_card_title": "Windowsゲーム実行環境 (Wine-NX)",
+        "autorun_card_desc": "最新の qret/autorun を sdmc:/switch/wine/ に展開します。削除時も drive_c 内のゲームは保持されます。",
+        "autorun_status_installed": "導入済",
+        "autorun_status_update": "更新",
+        "autorun_status_install": "未導入",
+        "autorun_btn_install": "Autorunを導入",
+        "autorun_btn_update": "Autorunを更新",
+        "autorun_btn_manage": "Autorun管理",
+        "autorun_dialog_msg": "Autorun (Wine-NX) は sdmc:/switch/wine/ に導入されています。削除しても drive_c のゲームデータは残ります。",
+        "autorun_deleted_safe": "Autorunを削除しました (drive_c 保持)"
     },
     "keyboard": {
         "space": "スペース",

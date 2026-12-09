@@ -6,6 +6,7 @@
 #include "FavoritesManager.hpp"
 #include "FilterSortDialog.hpp"
 #include "ThemeManager.hpp"
+#include "TouchFastScrollbar.hpp"
 #include "VirtualKeyboard.hpp"
 #include "../catalog/pc_catalog_manager.h"
 #include "../catalog/game_stats_manager.h"
@@ -300,6 +301,22 @@ void PcCatalogView::onContentAvailable() {
 
     recycler->registerCell("Row", []() { return GameRowCell::create(); });
     recycler->setDataSource(new PcCatalogDataSource(this));
+    TouchFastScrollbar::attach(recycler, [this](float t) -> std::string {
+        if (filteredGames_.empty()) return "";
+        const size_t idx = std::min(filteredGames_.size() - 1,
+            static_cast<size_t>(t * static_cast<float>(filteredGames_.size() - 1)));
+        const catalog::SortOption effectiveSort = (filterState_.sort == catalog::SortOption::DEFAULT)
+            ? catalog::SortOption::TITLE_ASC
+            : filterState_.sort;
+        if (effectiveSort == catalog::SortOption::TITLE_ASC ||
+            effectiveSort == catalog::SortOption::TITLE_DESC) {
+            return extractSortInitial(cleanTitle(filteredGames_[idx]->title));
+        }
+        if (effectiveSort == catalog::SortOption::YEAR_DESC && !filteredGames_[idx]->year.empty()) {
+            return filteredGames_[idx]->year;
+        }
+        return std::to_string(idx + 1);
+    });
 
     if (catalog::PcCatalogManager::instance().isLoaded()) {
         filterCatalog();

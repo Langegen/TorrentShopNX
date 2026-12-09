@@ -805,6 +805,19 @@ void drawVectorIcon(NVGcontext* vg,
         nvgCircle(vg, 0.0f, 0.0f, 4.0f);
         nvgCircle(vg, 11.0f, 0.0f, 4.0f);
         nvgFill(vg);
+    } else if (id == "pc_autorun") {
+        // Wine/launcher window + play triangle
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, -16.0f, -13.0f, 32.0f, 26.0f, 4.5f);
+        nvgFill(vg);
+        nvgFillColor(vg, cutoutColor);
+        nvgBeginPath(vg);
+        nvgRect(vg, -12.0f, -9.0f, 24.0f, 3.0f);
+        nvgMoveTo(vg, -4.0f, -2.0f);
+        nvgLineTo(vg, 8.0f, 3.5f);
+        nvgLineTo(vg, -4.0f, 9.0f);
+        nvgClosePath(vg);
+        nvgFill(vg);
     } else {
         // Generic gamepad fallback (also covers "pc_generic" and unknown)
         nvgBeginPath(vg);

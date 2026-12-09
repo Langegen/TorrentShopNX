@@ -1152,7 +1152,9 @@
         "hero_tico_hint": "Емулятор встановлюється автоматично",
         "not_cached_title": "Базу консолі ще не завантажено",
         "not_cached_sub": "Відкрийте каталог, щоб завантажити список ігор та обкладинки",
-        "download_and_open": "Завантажити й відкрити"
+        "download_and_open": "Завантажити й відкрити",
+        "vita_fw_sony_failed_msg": "Vita3K встановлено! Не вдалося завантажити прошивку із серверів Sony — ви можете завантажити та встановити її безпосередньо всередині самого Vita3K.",
+        "emu_not_found": "Пакет емулятора не знайдено"
     },
     "dashboard": {
         "catalog_title": "НОВИНКИ КАТАЛОГУ",
@@ -1399,7 +1401,9 @@
         "preview_variant": "Варіант: {0}",
         "variant_missing_hint": "Установлений варіант «{0}» не знайдено однозначно в цій роздачі. Перед установленням перевірте варіант заміни.",
         "error_variant_unavailable": "Вибраний варіант більше недоступний. Відкрийте роздачу та виберіть варіант знову.",
-        "update_separately": "Відкрийте кожен порт, щоб перевірити варіант і оновити його."
+        "update_separately": "Відкрийте кожен порт, щоб перевірити варіант і оновити його.",
+        "forwarder_only_warning": "Це реліз хоумбрю-порту! Ви вибрали лише ярлик (.nsp) без папки з даними гри.\n\nЗапуск самого ярлика без файлів порту завершиться помилкою. Завантажити попри це?",
+        "forwarder_only_continue": "Завантажити все одно"
     },
     "plural": {
         "games_one": "{0} гра",
@@ -1704,7 +1708,20 @@
         "category_strategy_rts": "Стратегії в реальному часі",
         "category_action_fps": "Екшени від першої особи",
         "category_action_tps": "Екшени від третьої особи",
-        "category_erotic": "Еротичні ігри"
+        "category_erotic": "Еротичні ігри",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — запуск PC-ігор (Wine-NX)",
+        "autorun_desc": "Офіційний пакет середовища Wine-NX (qret/autorun) для запуску Windows-ігор на Nintendo Switch. Встановлюється в sdmc:/switch/wine/.",
+        "autorun_card_title": "Середовище запуску Windows-ігор (Wine-NX)",
+        "autorun_card_desc": "Завантажує останній архів qret/autorun і розпаковує wine-nx-runtime.nro у sdmc:/switch/wine/. Під час видалення папка drive_c і ваші ігри зберігаються.",
+        "autorun_status_installed": "Встан.",
+        "autorun_status_update": "Оновити",
+        "autorun_status_install": "Не вст.",
+        "autorun_btn_install": "Встановити Autorun",
+        "autorun_btn_update": "Оновити Autorun",
+        "autorun_btn_manage": "Керування Autorun",
+        "autorun_dialog_msg": "Autorun (Wine-NX) встановлено у sdmc:/switch/wine/. Під час видалення прибираються лише файли середовища, а ваші ігри у drive_c зберігаються.",
+        "autorun_deleted_safe": "Середовище Autorun видалено (drive_c збережено)"
     },
     "keyboard": {
         "space": "Пробіл",

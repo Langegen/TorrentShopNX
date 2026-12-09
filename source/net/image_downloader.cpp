@@ -506,6 +506,10 @@ void uploadRgbaToImage(const ImageTask& task, stbi_uc* rgba, int dw, int dh) {
                     return;
                 }
                 if (img) {
+                    const int prevTex = img->getTexture();
+                    if (prevTex > 0 && !img->getFreeTexture()) {
+                        brls::TextureCache::instance().removeCache(prevTex);
+                    }
                     img->innerSetImage(tex);
                     img->setFreeTexture(true); // Own dynamically created non-cached texture
                 }
@@ -543,7 +547,12 @@ void uploadRgbaToImage(const ImageTask& task, stbi_uc* rgba, int dw, int dh) {
                 return;
             }
             if (tex > 0 && img) {
+                const int prevTex = img->getTexture();
+                if (prevTex > 0 && !img->getFreeTexture()) {
+                    brls::TextureCache::instance().removeCache(prevTex);
+                }
                 img->innerSetImage(tex);
+                img->setFreeTexture(false); // Texture is owned by TextureCache
             }
         }
     });

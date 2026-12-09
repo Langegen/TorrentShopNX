@@ -2004,17 +2004,16 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
         // The header's focus subscription is made once in cellForRow
         // (focusSubscribed); subscribing here added one per progress tick.
 
+        // Capture stable topic_ids rather than queue indices, since queue edits shift indices.
+        std::vector<std::string> groupIds;
+        groupIds.reserve(group.item_indices.size());
+        for (size_t qidx : group.item_indices) {
+            if (qidx < queue.size()) groupIds.push_back(queue[qidx].topic_id);
+        }
+
         if (group.state == download::DownloadState::Completed) {
-            cell->headerBox->registerAction("app/downloads/action_delete"_i18n, brls::ControllerButton::BUTTON_Y, [group](brls::View* view) {
-                std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
-                const auto& q = ui::DownloadManager::instance().getImpl().queue();
-                // Collect ids first: every delete erases from the queue and
-                // shifts the indices of the remaining items.
-                std::vector<std::string> ids;
-                for (size_t qidx : group.item_indices) {
-                    if (qidx < q.size()) ids.push_back(q[qidx].topic_id);
-                }
-                for (const auto& id : ids) {
+            cell->headerBox->registerAction("app/downloads/action_delete"_i18n, brls::ControllerButton::BUTTON_Y, [groupIds](brls::View* view) {
+                for (const auto& id : groupIds) {
                     ui::DownloadManager::instance().deleteDownload(id);
                 }
                 return true;
@@ -2041,20 +2040,20 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
                 }
             }
         } else if (group.state == download::DownloadState::Failed || group.failed_item_idx >= 0) {
-            cell->headerBox->registerAction("app/downloads/action_retry"_i18n, brls::ControllerButton::BUTTON_A, [group](brls::View* view) {
-                std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
-                const auto& q = ui::DownloadManager::instance().getImpl().queue();
-                if (group.failed_item_idx >= 0 && static_cast<size_t>(group.failed_item_idx) < q.size()) {
-                    ui::DownloadManager::instance().retryDownload(q[group.failed_item_idx].topic_id);
+            std::string failedTopicId;
+            if (group.failed_item_idx >= 0 && static_cast<size_t>(group.failed_item_idx) < queue.size()) {
+                failedTopicId = queue[group.failed_item_idx].topic_id;
+            }
+            cell->headerBox->registerAction("app/downloads/action_retry"_i18n, brls::ControllerButton::BUTTON_A, [failedTopicId](brls::View* view) {
+                if (!failedTopicId.empty()) {
+                    ui::DownloadManager::instance().retryDownload(failedTopicId);
                 }
                 return true;
             }, false, false, brls::SOUND_CLICK);
 
-            cell->headerBox->registerAction("app/downloads/action_delete"_i18n, brls::ControllerButton::BUTTON_Y, [group](brls::View* view) {
-                std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
-                const auto& q = ui::DownloadManager::instance().getImpl().queue();
-                if (group.failed_item_idx >= 0 && static_cast<size_t>(group.failed_item_idx) < q.size()) {
-                    ui::DownloadManager::instance().deleteDownload(q[group.failed_item_idx].topic_id);
+            cell->headerBox->registerAction("app/downloads/action_delete"_i18n, brls::ControllerButton::BUTTON_Y, [failedTopicId](brls::View* view) {
+                if (!failedTopicId.empty()) {
+                    ui::DownloadManager::instance().deleteDownload(failedTopicId);
                 }
                 return true;
             });
@@ -2075,13 +2074,9 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
             registerQueueAction(cell->headerBox, group);
 
             // On header: CANCEL ENTIRE TORRENT
-            cell->headerBox->registerAction("app/downloads/action_cancel"_i18n, brls::ControllerButton::BUTTON_Y, [group](brls::View* view) {
-                std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
-                const auto& q = ui::DownloadManager::instance().getImpl().queue();
-                for (size_t qidx : group.item_indices) {
-                    if (qidx < q.size()) {
-                        ui::DownloadManager::instance().cancelDownload(q[qidx].topic_id);
-                    }
+            cell->headerBox->registerAction("app/downloads/action_cancel"_i18n, brls::ControllerButton::BUTTON_Y, [groupIds](brls::View* view) {
+                for (const auto& id : groupIds) {
+                    ui::DownloadManager::instance().cancelDownload(id);
                 }
                 return true;
             });
@@ -2157,10 +2152,16 @@ void DownloadsView::DownloadsDataSource::didSelectRowAt(brls::RecyclerFrame* rec
     if (row < 0 || static_cast<size_t>(row) >= parent_->groups_.size()) return;
     auto& group = parent_->groups_[row];
     if (group.state == download::DownloadState::Failed && group.failed_item_idx >= 0) {
-        std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
-        const auto& q = ui::DownloadManager::instance().getImpl().queue();
-        if (static_cast<size_t>(group.failed_item_idx) < q.size()) {
-            ui::DownloadManager::instance().retryDownload(q[group.failed_item_idx].topic_id);
+        std::string topic_id;
+        {
+            std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
+            const auto& q = ui::DownloadManager::instance().getImpl().queue();
+            if (static_cast<size_t>(group.failed_item_idx) < q.size()) {
+                topic_id = q[group.failed_item_idx].topic_id;
+            }
+        }
+        if (!topic_id.empty()) {
+            ui::DownloadManager::instance().retryDownload(topic_id);
         }
         return;
     }
@@ -2171,16 +2172,25 @@ void DownloadsView::DownloadsDataSource::didSelectRowAt(brls::RecyclerFrame* rec
         recycler->setDefaultCellFocus(brls::IndexPath(0, row));
         recycler->reloadData();
     } else if (!group.item_indices.empty()) {
-        std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
-        const auto& q = ui::DownloadManager::instance().getImpl().queue();
-        size_t qidx = group.item_indices.front();
-        if (qidx < q.size()) {
-            const auto& item = q[qidx];
-            if (item.state == download::DownloadState::Completed && isFileDownloadItem(item)) {
-                openDownloadsFolderForItem(item);
-            } else if (item.state == download::DownloadState::Failed || item.state == download::DownloadState::Cancelled) {
-                ui::DownloadManager::instance().retryDownload(item.topic_id);
+        std::optional<download::DownloadItem> folderItem;
+        std::string retryTopicId;
+        {
+            std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
+            const auto& q = ui::DownloadManager::instance().getImpl().queue();
+            size_t qidx = group.item_indices.front();
+            if (qidx < q.size()) {
+                const auto& item = q[qidx];
+                if (item.state == download::DownloadState::Completed && isFileDownloadItem(item)) {
+                    folderItem = item;
+                } else if (item.state == download::DownloadState::Failed || item.state == download::DownloadState::Cancelled) {
+                    retryTopicId = item.topic_id;
+                }
             }
+        }
+        if (folderItem) {
+            openDownloadsFolderForItem(*folderItem);
+        } else if (!retryTopicId.empty()) {
+            ui::DownloadManager::instance().retryDownload(retryTopicId);
         }
     }
 }

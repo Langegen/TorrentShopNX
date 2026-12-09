@@ -1152,7 +1152,9 @@
         "hero_tico_hint": "يتم تثبيت المحاكي تلقائياً",
         "not_cached_title": "لم يتم تنزيل كتالوج الجهاز بعد",
         "not_cached_sub": "افتح الكتالوج لتنزيل قائمة الألعاب والأغلفة",
-        "download_and_open": "تنزيل وفتح"
+        "download_and_open": "تنزيل وفتح",
+        "vita_fw_sony_failed_msg": "تم تثبيت Vita3K! تعذر تنزيل البرنامج الثابت من خوادم Sony — يمكنك تنزيله مباشرة داخل Vita3K.",
+        "emu_not_found": "لم يتم العثور على حزمة المحاكي"
     },
     "dashboard": {
         "catalog_title": "جديد الكتالوج",
@@ -1399,7 +1401,9 @@
         "preview_variant": "النسخة: {0}",
         "variant_missing_hint": "تعذّر تحديد النسخة المثبّتة «{0}» بشكل فريد في هذه الحزمة. راجع النسخة البديلة قبل التثبيت.",
         "error_variant_unavailable": "النسخة المختارة لم تعد متاحة. افتح الحزمة واختر نسخة مجددًا.",
-        "update_separately": "افتح كل لعبة منقولة لمراجعة نسختها وتحديثها."
+        "update_separately": "افتح كل لعبة منقولة لمراجعة نسختها وتحديثها.",
+        "forwarder_only_warning": "هذا إصدار منفذ Homebrew! لقد حددت ملف الاختصار (.nsp) فقط بدون مجلد بيانات اللعبة.\n\nالتشغيل بدون ملفات البيانات سيؤدي إلى خطأ. هل تريد المتابعة؟",
+        "forwarder_only_continue": "تنزيل على أي حال"
     },
     "plural": {
         "games_one": "لعبة واحدة",
@@ -1704,7 +1708,20 @@
         "category_strategy_rts": "استراتيجية الوقت الحقيقي",
         "category_action_fps": "ألعاب حركة بمنظور الشخص الأول",
         "category_action_tps": "ألعاب حركة بمنظور الشخص الثالث",
-        "category_erotic": "ألعاب إيروتيكية"
+        "category_erotic": "ألعاب إيروتيكية",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — بيئة تشغيل ألعاب PC (Wine-NX)",
+        "autorun_desc": "بيئة تشغيل Wine-NX (qret/autorun) لتشغيل ألعاب Windows على Nintendo Switch في sdmc:/switch/wine/.",
+        "autorun_card_title": "بيئة تشغيل ألعاب Windows (Wine-NX)",
+        "autorun_card_desc": "تنزيل أحدث إصدار من qret/autorun إلى sdmc:/switch/wine/. عند الحذف يتم الحفاظ على مجلد drive_c.",
+        "autorun_status_installed": "مثبّت",
+        "autorun_status_update": "تحديث",
+        "autorun_status_install": "تثبيت",
+        "autorun_btn_install": "تثبيت Autorun",
+        "autorun_btn_update": "تحديث Autorun",
+        "autorun_btn_manage": "إدارة Autorun",
+        "autorun_dialog_msg": "Autorun (Wine-NX) مثبّت في sdmc:/switch/wine/. الإزالة تحذف ملفات البيئة فقط وتحافظ على drive_c.",
+        "autorun_deleted_safe": "تمت إزالة Autorun (مع الحفاظ على drive_c)"
     },
     "keyboard": {
         "space": "مسافة",

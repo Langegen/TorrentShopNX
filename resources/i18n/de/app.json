@@ -1127,7 +1127,9 @@
         "hero_tico_hint": "Emulator wird automatisch installiert",
         "not_cached_title": "Konsolenkatalog noch nicht geladen",
         "not_cached_sub": "Öffne den Katalog, um Spiele und Cover zu laden",
-        "download_and_open": "Laden & Öffnen"
+        "download_and_open": "Laden & Öffnen",
+        "vita_fw_sony_failed_msg": "Vita3K wurde installiert! Die Firmware konnte nicht von den Sony-Servern geladen werden – du kannst sie direkt in Vita3K herunterladen.",
+        "emu_not_found": "Emulatorpaket nicht gefunden"
     },
     "dashboard": {
         "catalog_title": "NEU IM KATALOG",
@@ -1399,7 +1401,9 @@
         "preview_variant": "Variante: {0}",
         "variant_missing_hint": "Die installierte Variante „{0}“ wurde in diesem Paket nicht eindeutig gefunden. Prüfe vor der Installation die Ersatzvariante.",
         "error_variant_unavailable": "Die ausgewählte Variante ist nicht mehr verfügbar. Öffne das Paket und wähle erneut eine Variante.",
-        "update_separately": "Öffne jede Portierung, um ihre Variante zu prüfen und sie zu aktualisieren."
+        "update_separately": "Öffne jede Portierung, um ihre Variante zu prüfen und sie zu aktualisieren.",
+        "forwarder_only_warning": "Dies ist ein Homebrew-Port! Sie haben nur den Forwarder (.nsp) ohne den Datenordner ausgewählt.\n\nOhne die Spieldaten stürzt der Forwarder beim Start ab. Trotzdem fortfahren?",
+        "forwarder_only_continue": "Trotzdem laden"
     },
     "plural": {
         "games_one": "{0} Spiel",
@@ -1704,7 +1708,20 @@
         "category_strategy_rts": "Echtzeitstrategie",
         "category_action_fps": "First-Person-Action",
         "category_action_tps": "Third-Person-Action",
-        "category_erotic": "Erotikspiele"
+        "category_erotic": "Erotikspiele",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — PC-Spiele-Laufzeit (Wine-NX)",
+        "autorun_desc": "Wine-NX-Laufzeitpaket (qret/autorun) zum Ausführen von Windows-Spielen auf Nintendo Switch. Installation nach sdmc:/switch/wine/.",
+        "autorun_card_title": "Windows-Spiele-Laufzeit (Wine-NX)",
+        "autorun_card_desc": "Lädt das aktuelle qret/autorun-Archiv und entpackt wine-nx-runtime.nro nach sdmc:/switch/wine/. Beim Deinstallieren bleiben drive_c und Spiele erhalten.",
+        "autorun_status_installed": "Installiert",
+        "autorun_status_update": "Update",
+        "autorun_status_install": "Fehlt",
+        "autorun_btn_install": "Autorun installieren",
+        "autorun_btn_update": "Autorun aktualisieren",
+        "autorun_btn_manage": "Autorun verwalten",
+        "autorun_dialog_msg": "Autorun (Wine-NX) ist in sdmc:/switch/wine/ installiert. Beim Entfernen werden nur Laufzeitdateien gelöscht, drive_c bleibt erhalten.",
+        "autorun_deleted_safe": "Autorun entfernt (drive_c behalten)"
     },
     "keyboard": {
         "space": "Leertaste",

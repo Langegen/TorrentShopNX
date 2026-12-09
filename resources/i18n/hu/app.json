@@ -1152,7 +1152,9 @@
         "hero_tico_hint": "Az emulátor automatikusan települ",
         "not_cached_title": "A konzol katalógusa még nincs letöltve",
         "not_cached_sub": "Nyisd meg a katalógust a játékok és borítók letöltéséhez",
-        "download_and_open": "Letöltés és megnyitás"
+        "download_and_open": "Letöltés és megnyitás",
+        "vita_fw_sony_failed_msg": "A Vita3K telepítve van! A firmware letöltése a Sony szervereiről sikertelen — közvetlenül a Vita3K-n belül letöltheted.",
+        "emu_not_found": "Emulátor csomag nem található"
     },
     "dashboard": {
         "catalog_title": "ÚJDONSÁGOK A KATALÓGUSBAN",
@@ -1399,7 +1401,9 @@
         "preview_variant": "Változat: {0}",
         "variant_missing_hint": "A telepített „{0}” változat nem azonosítható egyértelműen ebben a csomagban. Telepítés előtt ellenőrizd a helyettesítő változatot.",
         "error_variant_unavailable": "A kiválasztott változat már nem érhető el. Nyisd meg a csomagot, és válassz újra változatot.",
-        "update_separately": "Nyisd meg egyenként a portokat a változat ellenőrzéséhez és a frissítéshez."
+        "update_separately": "Nyisd meg egyenként a portokat a változat ellenőrzéséhez és a frissítéshez.",
+        "forwarder_only_warning": "Ez egy homebrew port kiadás! Csak az indítóikont (.nsp) jelölted ki az adatfájlok nélkül.\n\nAz adatmappa nélkül az indítás hibával leáll. Biztosan folytatod?",
+        "forwarder_only_continue": "Letöltés így is"
     },
     "plural": {
         "games_one": "{0} játék",
@@ -1704,7 +1708,20 @@
         "category_strategy_rts": "Valós idejű stratégia",
         "category_action_fps": "Belső nézetű akciójátékok",
         "category_action_tps": "Külső nézetű akciójátékok",
-        "category_erotic": "Erotikus játékok"
+        "category_erotic": "Erotikus játékok",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — PC futtatókörnyezet (Wine-NX)",
+        "autorun_desc": "Wine-NX (qret/autorun) környezet Windows-játékok futtatásához Nintendo Switch-en. Telepítés: sdmc:/switch/wine/.",
+        "autorun_card_title": "Windows játékok futtatókörnyezete (Wine-NX)",
+        "autorun_card_desc": "Letölti a legújabb qret/autorun csomagot az sdmc:/switch/wine/ mappába. Törléskor a drive_c mappa megmarad.",
+        "autorun_status_installed": "Telepítve",
+        "autorun_status_update": "Frissítés",
+        "autorun_status_install": "Telepítés",
+        "autorun_btn_install": "Autorun telepítése",
+        "autorun_btn_update": "Autorun frissítése",
+        "autorun_btn_manage": "Autorun kezelése",
+        "autorun_dialog_msg": "Az Autorun (Wine-NX) telepítve van az sdmc:/switch/wine/ mappában. Törléskor csak a futtatókörnyezet fájljai törlődnek, a drive_c megmarad.",
+        "autorun_deleted_safe": "Autorun eltávolítva (drive_c megtartva)"
     },
     "keyboard": {
         "space": "Szóköz",

@@ -4161,22 +4161,51 @@ void DownloadManager::startNextDownload() {
 }
 
 void DownloadManager::trackProgress() {
-    // Poll the engine's torrent list BEFORE taking the queue mutex: the UI
-    // thread takes the same mutex, and nothing here needs the queue. The list
-    // and its timestamp are only ever touched by this (progress) thread.
+    // Poll the engine/TorrServer torrent list BEFORE taking the queue mutex:
+    // the UI thread takes queue_mutex_, and HTTP/engine calls can block for seconds
+    // when TorrServer is unreachable.
     bool list_refreshed = false;
+    std::vector<torrent::TorrentInfo> fresh_list;
+    bool poll_has_list = false;
+    bool poll_remote_mode = false;
+    bool poll_remote_reachable = true;
+    const auto now = std::chrono::steady_clock::now();
+
     if (isLocalBackend() &&
         (ds_manager_.mode() == datasource::DataSourceMode::CustomEngine ||
          ds_manager_.mode() == datasource::DataSourceMode::LocalClient)) {
-        const auto now = std::chrono::steady_clock::now();
         if (last_torrent_list_poll_.time_since_epoch().count() == 0 ||
             (now - last_torrent_list_poll_) >= std::chrono::milliseconds(800)) {
-            std::vector<torrent::TorrentInfo> fresh_list;
             customEngineGetTorrentList(fresh_list);
             last_torrent_list_ = std::move(fresh_list);
             last_torrent_list_poll_ = now;
             list_refreshed = true;
         }
+    } else if (!isLocalBackend()) {
+        torrent::TorrentManager* tm = nullptr;
+        {
+            std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+            tm = torrent_.get();
+        }
+        if (tm) {
+            const auto poll_interval = (last_remote_server_reachable_ && tm->isServerReachable())
+                ? std::chrono::milliseconds(800)
+                : std::chrono::milliseconds(5000);
+            if (last_torrent_list_poll_.time_since_epoch().count() == 0 ||
+                (now - last_torrent_list_poll_) >= poll_interval) {
+                fresh_list = tm->getTorrentList();
+                poll_remote_mode = true;
+                poll_remote_reachable = tm->isServerReachable();
+                poll_has_list = !fresh_list.empty();
+                last_torrent_list_poll_ = now;
+                last_remote_server_reachable_ = poll_remote_reachable;
+                list_refreshed = true;
+            }
+        }
+    }
+
+    if (poll_remote_mode && poll_has_list) {
+        last_torrent_list_ = std::move(fresh_list);
     }
 
     std::vector<std::string> deferred_releases;
@@ -4195,19 +4224,10 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
     reapRetiredWorkers();
     if (g_appExiting.load()) return;
     auto now = std::chrono::steady_clock::now();
-    bool refreshed_torrent_list = false;
+    bool refreshed_torrent_list = list_refreshed;
     const bool is_local_client = (isLocalBackend());
     if (torrent_ && !is_local_client) {
-        const auto poll_interval = std::chrono::milliseconds(800);
-        if (last_torrent_list_poll_.time_since_epoch().count() == 0 ||
-            (now - last_torrent_list_poll_) >= poll_interval) {
-            auto fresh_list = torrent_->getTorrentList();
-            if (!fresh_list.empty()) {
-                last_torrent_list_ = std::move(fresh_list);
-            }
-            last_torrent_list_poll_ = now;
-            refreshed_torrent_list = true;
-        }
+        // Remote TorrServer list was already polled without queue_mutex_ in trackProgress().
     } else if (is_local_client) {
         const auto poll_interval = std::chrono::milliseconds(800);
         if (list_refreshed) {
@@ -5236,6 +5256,22 @@ bool DownloadManager::startHybridInstall(size_t index) {
                     item.error_message = "no installable NSP/NSZ/XCI file found in local torrent";
                     return false;
                 }
+            } else if (!local_client_mode) {
+                if (metadataTimedOut()) {
+                    item.state = DownloadState::Failed;
+                    item.error_message = "TorrServer unreachable or torrent metadata unavailable";
+                    util::logLine("download: hybrid install timed out waiting for TorrServer (torrent_id=" +
+                                  std::to_string(item.torrent_id) + ")");
+                    return false;
+                }
+                const auto now = std::chrono::steady_clock::now();
+                if (item.probe_retry_at.time_since_epoch().count() == 0 || now >= item.probe_retry_at) {
+                    util::logLine("download: waiting for TorrServer in hybrid install (torrent_id=" +
+                                  std::to_string(item.torrent_id) + ", reachable=" +
+                                  std::string((torrent_ && torrent_->isServerReachable()) ? "1" : "0") + ")");
+                    item.probe_retry_at = now + std::chrono::seconds(5);
+                }
+                return false;
             } else {
                 util::logLine("download: hybrid install requires an explicit file selection in local mode");
                 return false;

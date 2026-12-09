@@ -1152,7 +1152,9 @@
         "hero_tico_hint": "Giả lập được cài tự động",
         "not_cached_title": "Chưa tải danh mục hệ máy này",
         "not_cached_sub": "Mở danh mục để tải danh sách game và ảnh bìa",
-        "download_and_open": "Tải về & Mở"
+        "download_and_open": "Tải về & Mở",
+        "vita_fw_sony_failed_msg": "Đã cài Vita3K! Không tải được firmware từ máy chủ Sony — bạn có thể tải trực tiếp bên trong ứng dụng Vita3K.",
+        "emu_not_found": "Không tìm thấy gói giả lập"
     },
     "dashboard": {
         "catalog_title": "MỚI TRONG DANH MỤC",
@@ -1399,7 +1401,9 @@
         "preview_variant": "Biến thể: {0}",
         "variant_missing_hint": "Không tìm thấy duy nhất biến thể đã cài “{0}” trong gói này. Hãy kiểm tra biến thể thay thế trước khi cài đặt.",
         "error_variant_unavailable": "Biến thể đã chọn không còn khả dụng. Hãy mở gói và chọn lại biến thể.",
-        "update_separately": "Mở từng bản chuyển thể để kiểm tra biến thể và cập nhật."
+        "update_separately": "Mở từng bản chuyển thể để kiểm tra biến thể và cập nhật.",
+        "forwarder_only_warning": "Đây là bản port homebrew! Bạn chỉ chọn tệp lối tắt (.nsp) mà không có thư mục dữ liệu.\n\nMở riêng tệp NSP không có dữ liệu sẽ bị lỗi. Vẫn tiếp tục tải?",
+        "forwarder_only_continue": "Vẫn tải"
     },
     "plural": {
         "games_one": "{0} game",
@@ -1704,7 +1708,20 @@
         "category_strategy_rts": "Chiến thuật thời gian thực",
         "category_action_fps": "Hành động góc nhìn thứ nhất",
         "category_action_tps": "Hành động góc nhìn thứ ba",
-        "category_erotic": "Game người lớn"
+        "category_erotic": "Game người lớn",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — Môi trường PC (Wine-NX)",
+        "autorun_desc": "Gói Wine-NX (qret/autorun) để chạy game Windows trên Nintendo Switch. Cài đặt vào sdmc:/switch/wine/.",
+        "autorun_card_title": "Môi trường chạy game Windows (Wine-NX)",
+        "autorun_card_desc": "Tải bản mới nhất qret/autorun vào sdmc:/switch/wine/. Thư mục drive_c sẽ được giữ lại khi gỡ cài đặt.",
+        "autorun_status_installed": "Đã cài",
+        "autorun_status_update": "Cập nhật",
+        "autorun_status_install": "Cài đặt",
+        "autorun_btn_install": "Cài đặt Autorun",
+        "autorun_btn_update": "Cập nhật Autorun",
+        "autorun_btn_manage": "Quản lý Autorun",
+        "autorun_dialog_msg": "Autorun (Wine-NX) đã được cài ở sdmc:/switch/wine/. Khi xóa chỉ xóa tệp runtime và giữ nguyên drive_c.",
+        "autorun_deleted_safe": "Đã xóa Autorun (giữ nguyên drive_c)"
     },
     "keyboard": {
         "space": "Dấu cách",
