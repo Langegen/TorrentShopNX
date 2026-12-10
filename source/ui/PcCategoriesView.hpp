@@ -71,6 +71,8 @@ private:
     void startBackgroundCatalogLoad();
     void showUpdateDialog();
     void loadCatalogWithProgress();
+    void openAutorunDialog();
+    void refreshAutorunUi();
     const PcEntryMeta* findEntry(const std::string& id) const;
 
     HubSidebarPanel* sidebarPanel_ = nullptr;

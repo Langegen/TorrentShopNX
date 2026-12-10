@@ -77,6 +77,11 @@ public:
     int getListenPort() const;
     void setListenPort(int port);
 
+    // Prefer MSE/PE encrypted BitTorrent handshakes on outbound peer dials
+    // (helps bypass ISP BitTorrent throttling; falls back to plaintext).
+    bool getPreferMse() const;
+    void setPreferMse(bool enabled);
+
     static constexpr const char* DEFAULT_CATALOG_DIFF_URL = "https://raw.githubusercontent.com/Langegen/switch-game-collection/refs/heads/main/catalog_diff.json";
 
     std::string getLastCatalogUpdateDate() const;
@@ -105,7 +110,7 @@ public:
     void setInstallLocation(const std::string& location);
 
     static constexpr const char* DEFAULT_APP_UPDATE_URL = "https://api.github.com/repos/Langegen/TorrentShopNX/releases/latest";
-    static constexpr const char* APP_VERSION = "2.30"; // Keep in sync with Makefile APP_VERSION
+    static constexpr const char* APP_VERSION = "2.31"; // Keep in sync with Makefile APP_VERSION
 
     std::string getAppUpdateUrl() const;
     std::string getEffectiveAppUpdateUrl() const;
@@ -116,6 +121,9 @@ public:
 
     bool getCacheCoverThumbnails() const;
     void setCacheCoverThumbnails(bool enabled);
+
+    std::string getCatalogMirrorMode() const;
+    void setCatalogMirrorMode(const std::string& mode);
 
     std::string getLastAppUpdateCheckDate() const;
     void setLastAppUpdateCheckDate(const std::string& date_yyyy_mm_dd);
@@ -177,6 +185,7 @@ public:
 private:
     ConfigManager();
     ~ConfigManager() = default;
+    void syncCatalogMirrorPolicy() const;
 
     std::string torrserver_url_;
     std::string torrserver_login_;
@@ -184,6 +193,7 @@ private:
     std::string report_contact_;
     std::string homebrew_section_;
     std::string catalog_source_url_;
+    std::string catalog_mirror_mode_ = "auto";
     std::string data_mode_;
     bool keep_awake_during_downloads_;
     int backlight_timeout_;
@@ -192,6 +202,7 @@ private:
     int slow_skip_hours_ = 3;
     bool cache_cover_thumbnails_;
     int listen_port_;
+    bool prefer_mse_ = false;
     std::string last_catalog_update_date_;
     int64_t last_catalog_diff_time_ = 0;
     int64_t last_catalog_full_time_ = 0;

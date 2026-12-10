@@ -680,7 +680,7 @@ int main(int argc, char** argv) {
         curl_global_init(CURL_GLOBAL_ALL);
     #endif
     #ifdef __SWITCH__
-        net::ImageDownloader::instance().init(2);
+        net::ImageDownloader::instance().init(4);
     #else
         net::ImageDownloader::instance().init(4);
     #endif

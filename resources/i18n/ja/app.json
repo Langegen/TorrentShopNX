@@ -546,7 +546,8 @@
         "comp_total_size": "合計サイズ: {0}",
         "comp_none": "コンポーネントが見つかりません",
         "comp_confirm_delete_base": "ベースゲームを削除すると、ゲームが本体から完全に削除されます。\n続行しますか？",
-        "comp_mods_label": "MOD"
+        "comp_mods_label": "MOD",
+        "badge_no_update_download": "更新ファイルなし"
     },
     "filter": {
         "sort_label": "並び替え",
@@ -593,7 +594,9 @@
         "sort_downloads_asc": "ダウンロード数昇順 (少ない順)",
         "sort_date_desc": "追加日降順 (新しい順)",
         "sort_date_asc": "追加日昇順 (古い順)",
-        "lang_ara": "アラビア語を含む (ARA)"
+        "lang_ara": "アラビア語を含む (ARA)",
+        "lang_chs": "簡体字中国語 (CHS)",
+        "lang_cht": "繁体字中国語 (CHT)"
     },
     "settings": {
         "title": "設定",
@@ -841,7 +844,14 @@
         "use_builtin_keyboard_hint": "Nintendo Switchのシステムキーボードの代わりにアプリ内蔵のオンスクリーンキーボードを使用します（システムキーボードで本体が再起動するファームウェア対策）。",
         "battery_auto_pause": "低バッテリー時に自動一時停止",
         "battery_auto_pause_off": "オフ",
-        "download_complete_sound": "ダウンロード完了時の通知音"
+        "download_complete_sound": "ダウンロード完了時の通知音",
+        "catalog_mirror": "カタログ・カバーミラー",
+        "catalog_mirror_auto": "自動",
+        "catalog_mirror_github": "GitHub 優先",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN（中国向け）",
+        "catalog_mirror_gitlab": "GitLab / GitVerse 優先",
+        "prefer_mse": "暗号化を優先 (MSE)",
+        "prefer_mse_hint": "ISPの帯域制限を回避するためBitTorrent暗号化(MSE/PE)を優先して使用します（相手が非対応の場合は自動で平文接続にフォールバックします）。"
     },
     "applet": {
         "title": "アプレットモードを検出しました",
@@ -1121,7 +1131,9 @@
         "hero_tico_hint": "エミュレータは自動で導入されます",
         "not_cached_title": "この機種のカタログは未取得です",
         "not_cached_sub": "カタログを開いてゲーム一覧とジャケットを取得します",
-        "download_and_open": "取得して開く"
+        "download_and_open": "取得して開く",
+        "vita_fw_sony_failed_msg": "Vita3Kをインストールしました！Sonyサーバーからファームウェアを取得できませんでした。Vita3K本体内から直接ダウンロードできます。",
+        "emu_not_found": "エミュレーターパッケージが見つかりません"
     },
     "dashboard": {
         "catalog_title": "カタログの新着",
@@ -1378,7 +1390,24 @@
         "variant_all": "すべてのバージョン",
         "variant_default": "標準インストール",
         "variant_folder": "バージョン「{0}」",
-        "preview_data_note": "ポートの起動にはSD上のゲームデータファイルとショートカット用のsys-patchが必要です"
+        "preview_data_note": "ポートの起動にはSD上のゲームデータファイルとショートカット用のsys-patchが必要です",
+        "untracked_section": "未登録のショートカットと移植版 ({0})",
+        "untracked_badge": "未登録",
+        "release_changed_badge": "配布内容が変更",
+        "catalog_older_badge": "カタログが旧版",
+        "release_version": "カタログのバージョン: {0}",
+        "installed_release": "インストール済み: {0}",
+        "release_changed_hint": "カタログの配布内容が異なりますが、ゲームが新しいバージョンとは限りません。再インストール前に選択したバリエーションを確認してください。",
+        "version_unavailable_hint": "インストール済みのバージョンまたは配布識別子が記録されていない可能性があり、正確に比較できません。",
+        "catalog_older_hint": "カタログのバージョンはインストール済みより古いため、再インストールするとダウングレードされる可能性があります。",
+        "review_update_btn": "更新を確認",
+        "release_changes": "移植版の配布変更: {0}",
+        "preview_variant": "バリエーション: {0}",
+        "variant_missing_hint": "インストール済みの「{0}」をこの配布内で一意に特定できません。インストール前に代わりのバリエーションを確認してください。",
+        "error_variant_unavailable": "選択したバリエーションは利用できなくなりました。配布ページを開き、もう一度選択してください。",
+        "update_separately": "各移植版を開き、バリエーションを確認してから更新してください。",
+        "forwarder_only_warning": "これは自作移植(ポート)作品です！ゲームデータを含まずフォーワーダ(.nsp)のみが選択されています。\n\nデータがない場合起動時にエラーになります。続行しますか？",
+        "forwarder_only_continue": "そのままダウンロード"
     },
     "plural": {
         "games_one": "{0} 本",
@@ -1614,7 +1643,9 @@
         "sec_on_console": "本体管理",
         "sysmodule_reboot_chip": "再起動後に反映",
         "sysmodules_note_fmt": "{0} で起動・停止、{1} で自動起動を切替",
-        "sysmodules_note_reboot_fmt": "{0} で自動起動を切替（即時制御は Switch 実機のみ対応）"
+        "sysmodules_note_reboot_fmt": "{0} で自動起動を切替（即時制御は Switch 実機のみ対応）",
+        "btn_apply_store_release": "ストア版をインストール",
+        "confirm_store_release": "現在のプログラムファイルをストア版 {} {} に置き換えますか？インストール済みのバージョンが不明な場合も実行でき、リストにない古いファイルは保持されます。"
     },
     "modcd": {
         "dialog_title": "ModCD 内の Mod",
@@ -1681,7 +1712,20 @@
         "category_strategy_rts": "リアルタイムストラテジー",
         "category_action_fps": "一人称アクション",
         "category_action_tps": "三人称アクション",
-        "category_erotic": "成人向けゲーム"
+        "category_erotic": "成人向けゲーム",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — PCゲーム環境 (Wine-NX)",
+        "autorun_desc": "Nintendo Switch上でWindowsゲームを起動するためのWine-NX環境 (qret/autorun)。sdmc:/switch/wine/ に導入されます。",
+        "autorun_card_title": "Windowsゲーム実行環境 (Wine-NX)",
+        "autorun_card_desc": "最新の qret/autorun を sdmc:/switch/wine/ に展開します。削除時も drive_c 内のゲームは保持されます。",
+        "autorun_status_installed": "導入済",
+        "autorun_status_update": "更新",
+        "autorun_status_install": "未導入",
+        "autorun_btn_install": "Autorunを導入",
+        "autorun_btn_update": "Autorunを更新",
+        "autorun_btn_manage": "Autorun管理",
+        "autorun_dialog_msg": "Autorun (Wine-NX) は sdmc:/switch/wine/ に導入されています。削除しても drive_c のゲームデータは残ります。",
+        "autorun_deleted_safe": "Autorunを削除しました (drive_c 保持)"
     },
     "keyboard": {
         "space": "スペース",

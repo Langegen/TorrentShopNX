@@ -92,7 +92,8 @@ brls::Box* makeTextBox(const std::vector<TextLine>& lines) {
     return box;
 }
 
-void showPreview(const Game& game, std::shared_ptr<installer::PortInstallPlan> plan, int variant) {
+void showPreview(const Game& game, std::shared_ptr<installer::PortInstallPlan> plan, int variant,
+                 const std::string& installedVariant = "", bool previousVariantMissing = false) {
     const auto& v = plan->variants[static_cast<size_t>(variant)];
 
     std::set<std::string> folders;
@@ -108,7 +109,11 @@ void showPreview(const Game& game, std::shared_ptr<installer::PortInstallPlan> p
     }
     std::vector<TextLine> lines;
     lines.push_back({cleanTitle(game.title), 24.0f});
-    lines.push_back({brls::getStr("app/ports/preview_version", variantTitle(v))});
+    lines.push_back({brls::getStr("app/ports/release_version", game.version.empty() ? "—" : game.version)});
+    lines.push_back({brls::getStr("app/ports/preview_variant", variantTitle(v))});
+    if (previousVariantMissing) {
+        lines.push_back({brls::getStr("app/ports/variant_missing_hint", installedVariant), 17.0f, true});
+    }
     lines.push_back({brls::getStr("app/ports/preview_download", formatSize(static_cast<unsigned long long>(v.total_size)))});
     int64_t sdFree = -1;
     util::getStorageFreeSpace(1, sdFree);
@@ -166,15 +171,28 @@ void showPreview(const Game& game, std::shared_ptr<installer::PortInstallPlan> p
 }
 
 void chooseVariant(const Game& game, std::shared_ptr<installer::PortInstallPlan> plan) {
+    // Reordering a recipe or changing the UI language must not change the
+    // installed language/mod/engine variant on an update.
+    installer::InstalledPort installed;
+    installer::InstalledPorts::instance().load(
+        installer::InstalledPorts::keyFor(game.topic_id, game.title), installed);
+    int preferred = plan->default_variant_index;
+    if (preferred < 0 || preferred >= static_cast<int>(plan->variants.size())) preferred = 0;
+    const int installedIndex = plan->variantIndexForId(installed.variant_id);
+    const bool previousVariantMissing = !installed.variant_id.empty() && installedIndex < 0;
+    if (installedIndex >= 0) preferred = installedIndex;
+    const std::string installedLabel = installed.variant_title.empty() ? installed.variant_id : installed.variant_title;
     if (plan->variants.size() <= 1) {
-        showPreview(game, plan, 0);
+        // The preview explicitly explains a missing variant, even when there
+        // is only one replacement. Nothing is installed without confirmation.
+        showPreview(game, plan, 0, installedLabel, previousVariantMissing);
         return;
     }
     std::vector<std::string> labels;
     for (size_t i = 0; i < plan->variants.size(); ++i) {
         const auto& v = plan->variants[i];
         std::string label = variantTitle(v) + "  •  " + formatSize(static_cast<unsigned long long>(v.total_size));
-        if (static_cast<int>(i) == plan->default_variant_index) label = "★ " + label;
+        if (static_cast<int>(i) == preferred) label = "★ " + label;
         labels.push_back(label);
     }
     auto chosen = std::make_shared<int>(-1);
@@ -183,11 +201,13 @@ void chooseVariant(const Game& game, std::shared_ptr<installer::PortInstallPlan>
     auto* dropdown = new brls::Dropdown(
         "app/detail/choose_version_title"_i18n, labels,
         [chosen](int sel) { *chosen = sel; },
-        plan->default_variant_index,
-        [gameCopy, plan, chosen](int) {
+        preferred,
+        [gameCopy, plan, chosen, installedVariant = installedLabel, previousVariantMissing](int) {
             if (*chosen < 0 || *chosen >= static_cast<int>(plan->variants.size())) return;
             const int v = *chosen;
-            brls::sync([gameCopy, plan, v]() { showPreview(gameCopy, plan, v); });
+            brls::sync([gameCopy, plan, v, installedVariant, previousVariantMissing]() {
+                showPreview(gameCopy, plan, v, installedVariant, previousVariantMissing);
+            });
         });
     brls::Application::pushActivity(new brls::Activity(dropdown));
 }
@@ -364,6 +384,34 @@ void startPortInstallFlow(const Game& game) {
 
 bool isPortInstalled(const Game& game) {
     return installer::InstalledPorts::instance().isInstalled(game.topic_id, game.title);
+}
+
+std::string portUpdateStatusText(catalog::PortUpdateStatus status) {
+    switch (status) {
+        case catalog::PortUpdateStatus::CatalogUnavailable: return "app/library/badge_catalog_unavailable"_i18n;
+        case catalog::PortUpdateStatus::NotInCatalog: return "app/library/badge_not_in_catalog"_i18n;
+        case catalog::PortUpdateStatus::VersionUnavailable: return "app/library/badge_version_unavailable"_i18n;
+        case catalog::PortUpdateStatus::UpToDate: return "app/library/badge_uptodate"_i18n;
+        case catalog::PortUpdateStatus::UpdateAvailable: return "app/library/badge_update"_i18n;
+        case catalog::PortUpdateStatus::ReleaseChanged: return "app/ports/release_changed_badge"_i18n;
+        case catalog::PortUpdateStatus::Older: return "app/ports/catalog_older_badge"_i18n;
+        case catalog::PortUpdateStatus::NoDownload: return "app/library/badge_no_update_download"_i18n;
+    }
+    return "app/library/badge_version_unavailable"_i18n;
+}
+
+std::string portUpdateStatusHint(catalog::PortUpdateStatus status) {
+    switch (status) {
+        case catalog::PortUpdateStatus::ReleaseChanged: return "app/ports/release_changed_hint"_i18n;
+        case catalog::PortUpdateStatus::VersionUnavailable: return "app/ports/version_unavailable_hint"_i18n;
+        case catalog::PortUpdateStatus::Older: return "app/ports/catalog_older_hint"_i18n;
+        default: return "";
+    }
+}
+
+bool portUpdateNeedsReview(catalog::PortUpdateStatus status) {
+    return status == catalog::PortUpdateStatus::UpdateAvailable ||
+           status == catalog::PortUpdateStatus::ReleaseChanged;
 }
 
 namespace {

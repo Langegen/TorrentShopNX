@@ -546,7 +546,8 @@
         "comp_total_size": "Total size: {0}",
         "comp_none": "No components found",
         "comp_confirm_delete_base": "Deleting the base game will remove the game from the console completely.\nContinue?",
-        "comp_mods_label": "Mods"
+        "comp_mods_label": "Mods",
+        "badge_no_update_download": "No update download"
     },
     "filter": {
         "title": "Filters & Sorting",
@@ -593,7 +594,9 @@
         "sort_downloads_asc": "By downloads (lowest first)",
         "sort_date_desc": "By date (newest first)",
         "sort_date_asc": "By date (oldest first)",
-        "lang_ara": "Arabic included (ARA)"
+        "lang_ara": "Arabic included (ARA)",
+        "lang_chs": "Simplified Chinese (CHS)",
+        "lang_cht": "Traditional Chinese (CHT)"
     },
     "genres": {
         "action": "Action",
@@ -866,7 +869,14 @@
         "retro_folder_auto": "Automatic (Tico, Vita3K, Cemu)",
         "retro_folder_hint": "Automatic: games go to Tico folders (sdmc:/tico/roms/<console>), PS Vita to Vita3K, Wii U to Cemu. Custom folder: <folder>/<console>/ — add it in Tico under Settings › General › Game folders.",
         "use_builtin_keyboard": "Built-in Keyboard",
-        "use_builtin_keyboard_hint": "Use the built-in on-screen keyboard instead of the Nintendo Switch system keyboard (helps on firmwares where the system keyboard reboots the console)."
+        "use_builtin_keyboard_hint": "Use the built-in on-screen keyboard instead of the Nintendo Switch system keyboard (helps on firmwares where the system keyboard reboots the console).",
+        "catalog_mirror": "Catalog & cover mirror",
+        "catalog_mirror_auto": "Auto",
+        "catalog_mirror_github": "GitHub first",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN (CN friendly)",
+        "catalog_mirror_gitlab": "GitLab / GitVerse first",
+        "prefer_mse": "Prefer encryption (MSE)",
+        "prefer_mse_hint": "Try BitTorrent protocol encryption (MSE/PE) first to bypass ISP throttling (helpful in China); falls back to plaintext automatically if a peer refuses."
     },
     "applet": {
         "title": "Applet Mode Not Supported",
@@ -1146,7 +1156,9 @@
         "hero_tico_hint": "Emulator installs automatically",
         "not_cached_title": "Console catalog not downloaded yet",
         "not_cached_sub": "Open the catalog to download games and covers",
-        "download_and_open": "Download & Open"
+        "download_and_open": "Download & Open",
+        "vita_fw_sony_failed_msg": "Vita3K is installed! Firmware could not be downloaded from Sony servers — you can download and install it directly inside Vita3K.",
+        "emu_not_found": "Emulator package not found"
     },
     "dashboard": {
         "catalog_title": "NEW IN CATALOG",
@@ -1378,7 +1390,24 @@
         "variant_main": "Main version",
         "variant_all": "All versions",
         "variant_default": "Standard install",
-        "variant_folder": "Version \"{0}\""
+        "variant_folder": "Version \"{0}\"",
+        "untracked_section": "Untracked shortcuts and ports ({0})",
+        "untracked_badge": "Untracked",
+        "release_changed_badge": "RELEASE CHANGED",
+        "catalog_older_badge": "CATALOG OLDER",
+        "release_version": "Catalog release: {0}",
+        "installed_release": "Installed release: {0}",
+        "release_changed_hint": "The catalog contains a different release. This does not prove the game version is newer. Review the selected variant before reinstalling.",
+        "version_unavailable_hint": "The installed and catalog releases cannot be compared reliably. The recorded version or release identity may be missing.",
+        "catalog_older_hint": "The catalog version is older than the installed version. Reinstalling may downgrade the port.",
+        "review_update_btn": "Review update",
+        "release_changes": "Changed port releases: {0}",
+        "preview_variant": "Variant: {0}",
+        "variant_missing_hint": "The installed variant \"{0}\" could not be matched in this release. Review the replacement variant before installing.",
+        "error_variant_unavailable": "The selected variant is no longer available. Open the release and choose a variant again.",
+        "update_separately": "Open each port to review its variant and update it.",
+        "forwarder_only_warning": "This is a homebrew port release! You selected only the forwarder (.nsp) without the game data folder.\n\nLaunching the forwarder without the port data files will fail with an error. Continue anyway?",
+        "forwarder_only_continue": "Download anyway"
     },
     "plural": {
         "games_one": "{0} game",
@@ -1614,7 +1643,9 @@
         "sec_on_console": "ON CONSOLE",
         "sysmodule_reboot_chip": "Needs reboot",
         "sysmodules_note_fmt": "{0} — start or stop now, {1} — toggle autostart on boot",
-        "sysmodules_note_reboot_fmt": "{0} — toggle autostart on boot. Live control works on console only"
+        "sysmodules_note_reboot_fmt": "{0} — toggle autostart on boot. Live control works on console only",
+        "btn_apply_store_release": "Install store release",
+        "confirm_store_release": "Replace the current program files with the store release {} {}? This also works if the installed version is unknown. Old unlisted files are kept."
     },
     "modcd": {
         "dialog_title": "Mods in ModCD",
@@ -1681,7 +1712,20 @@
         "category_strategy_rts": "Real-Time Strategy",
         "category_action_fps": "First-Person Action",
         "category_action_tps": "Third-Person Action",
-        "category_erotic": "Erotic Games"
+        "category_erotic": "Erotic Games",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — PC Games Runtime (Wine-NX)",
+        "autorun_desc": "Wine-NX runtime package (qret/autorun) to run Windows games directly on Nintendo Switch. Installs to sdmc:/switch/wine/.",
+        "autorun_card_title": "Windows Games Runtime (Wine-NX)",
+        "autorun_card_desc": "Downloads the latest qret/autorun release and extracts wine-nx-runtime.nro into sdmc:/switch/wine/. Uninstalling preserves drive_c and your games.",
+        "autorun_status_installed": "Installed",
+        "autorun_status_update": "Update",
+        "autorun_status_install": "Install",
+        "autorun_btn_install": "Install Autorun",
+        "autorun_btn_update": "Update Autorun",
+        "autorun_btn_manage": "Manage Autorun",
+        "autorun_dialog_msg": "Autorun (Wine-NX) is installed in sdmc:/switch/wine/. Uninstalling removes only runtime files and keeps your games in drive_c.",
+        "autorun_deleted_safe": "Autorun runtime removed (drive_c preserved)"
     },
     "keyboard": {
         "space": "Space",

@@ -1,4 +1,5 @@
 #include "emulator_installer.h"
+#include "catalog_fallback.hpp"
 
 #include "../net/http_client.h"
 #include "../utils/app_paths.h"
@@ -31,40 +32,76 @@ bool cancelled(const std::shared_ptr<std::atomic<bool>>& cancel) {
     return cancel && cancel->load();
 }
 
-// Downloads url to dest through a temp file in cache/tmp.
+// Downloads url to dest through a temp file in cache/tmp, falling back to jsDelivr CDN mirrors for GitHub raw URLs.
 bool downloadFile(const std::string& url, const std::string& dest, int64_t expected_size,
                   const std::shared_ptr<std::atomic<bool>>& cancel,
-                  const std::function<void(int64_t done, int64_t total)>& on_progress) {
+                  const std::function<void(int64_t done, int64_t total)>& on_progress,
+                  std::string* out_detail = nullptr) {
     std::string tmp = std::string(TSNX_CACHE_TMP) + "/" + fs::path(dest).filename().string() + ".part";
     tsnx_ensure_parent_dirs(tmp.c_str());
     std::error_code ec;
-    fs::remove(tmp, ec);
 
-    net::HttpClient client;
-    client.setTimeout(600);
-    client.setCancelFlag(cancel.get());
-    client.setProgressCallback([&](int64_t dltotal, int64_t dlnow) {
-        if (on_progress) on_progress(dlnow, dltotal > 0 ? dltotal : expected_size);
-    });
+    std::vector<std::string> urls;
+    std::vector<std::string> cdnUrls = toJsDelivrUrls(url);
+    if (!cdnUrls.empty() && shouldPreferJsDelivr()) {
+        urls = std::move(cdnUrls);
+        urls.push_back(url);
+    } else {
+        urls.push_back(url);
+        urls.insert(urls.end(), cdnUrls.begin(), cdnUrls.end());
+    }
 
-    bool ok = client.downloadToFile(url, tmp, cancel.get(), 600);
-    if (!ok || cancelled(cancel)) {
+    int lastHttp = 0;
+    for (const auto& candidate : urls) {
+        if (cancelled(cancel)) break;
         fs::remove(tmp, ec);
-        return false;
+        ec.clear();
+
+        net::HttpClient client;
+        client.setTimeout(600);
+        client.setCancelFlag(cancel.get());
+        client.setProgressCallback([&](int64_t dltotal, int64_t dlnow) {
+            if (on_progress) on_progress(dlnow, dltotal > 0 ? dltotal : expected_size);
+        });
+
+        auto res = client.downloadToFileEx(candidate, tmp, {}, cancel.get(), 600);
+        if (res.success && !cancelled(cancel)) {
+            tsnx_ensure_parent_dirs(dest.c_str());
+            fs::remove(dest, ec);
+            ec.clear();
+            fs::rename(tmp, dest, ec);
+            if (ec) {
+                std::string copy_err;
+                const bool copied = util::copyFile(tmp, dest, copy_err);
+                std::error_code ec2;
+                fs::remove(tmp, ec2);
+                if (!copied) {
+                    if (out_detail) *out_detail = "copy failed: " + copy_err;
+                    util::logLine("EmulatorInstall: failed to write " + dest + ": " + copy_err);
+                    return false;
+                }
+            }
+            if (!cdnUrls.empty() && candidate != url) {
+                recordMirrorSuccess(candidate);
+            }
+            return true;
+        }
+
+        lastHttp = res.http_code;
+        util::logLine("EmulatorInstall: download failed url=" + candidate +
+                      " http=" + std::to_string(res.http_code) +
+                      " bytes=" + std::to_string(res.bytes_written));
+        fs::remove(tmp, ec);
+        ec.clear();
+        if (cancelled(cancel)) break;
     }
 
-    tsnx_ensure_parent_dirs(dest.c_str());
-    fs::remove(dest, ec);
-    ec.clear();
-    fs::rename(tmp, dest, ec);
-    if (ec) {
-        std::string copy_err;
-        const bool copied = util::copyFile(tmp, dest, copy_err);
-        std::error_code ec2;
-        fs::remove(tmp, ec2);
-        if (!copied) return false;
+    if (out_detail) {
+        if (cancelled(cancel)) *out_detail = "cancelled";
+        else if (lastHttp > 0) *out_detail = "HTTP " + std::to_string(lastHttp);
+        else *out_detail = "network error";
     }
-    return true;
+    return false;
 }
 
 // Emulator archives often wrap the .nro in extra folders: bring the folder
@@ -169,6 +206,7 @@ bool installEmulatorPackage(const EmulatorPackage& pkg,
                 continue;
             }
 
+            std::string compDetail;
             bool ok = downloadFile(comp.download_url, target, comp.file_size, cancel,
                 [&](int64_t done, int64_t total) {
                     InstallProgress p;
@@ -181,9 +219,9 @@ bool installEmulatorPackage(const EmulatorPackage& pkg,
                     float f = total > 0 ? std::min(1.0f, static_cast<float>(done) / total) : 0.0f;
                     p.fraction = (i + f) / count;
                     report(p);
-                });
+                }, &compDetail);
             if (!ok) {
-                out_error = cancelled(cancel) ? "cancelled" : ("download failed: " + name);
+                out_error = cancelled(cancel) ? "cancelled" : (name + ": " + compDetail);
                 return false;
             }
         }
@@ -193,6 +231,7 @@ bool installEmulatorPackage(const EmulatorPackage& pkg,
 
     std::string fileName = pkg.filename.empty() ? fs::path(pkg.download_url).filename().string() : pkg.filename;
     std::string tmpFile = std::string(TSNX_CACHE_TMP) + "/" + fileName;
+    std::string dlDetail;
     bool dlOk = downloadFile(pkg.download_url, tmpFile, pkg.file_size, cancel,
         [&](int64_t done, int64_t total) {
             InstallProgress p;
@@ -202,9 +241,9 @@ bool installEmulatorPackage(const EmulatorPackage& pkg,
             p.total = total;
             p.fraction = total > 0 ? std::min(1.0f, static_cast<float>(done) / total) : 0.0f;
             report(p);
-        });
+        }, &dlDetail);
     if (!dlOk) {
-        out_error = cancelled(cancel) ? "cancelled" : "download failed";
+        out_error = cancelled(cancel) ? "cancelled" : dlDetail;
         return false;
     }
 
@@ -243,6 +282,12 @@ bool installEmulatorPackage(const EmulatorPackage& pkg,
             std::string marker = RetroEmulatorManager::resolvePlatformPath(pkg.install_path);
             if (!fs::exists(marker, ec)) {
                 out_error = "module.json not found after unpacking";
+                return false;
+            }
+        } else if (pkg.id == "autorun" || pkg.category == "pc" || pkg.extract_dir == "sdmc:/") {
+            std::string marker = RetroEmulatorManager::resolvePlatformPath(pkg.install_path);
+            if (!fs::exists(marker, ec)) {
+                out_error = fs::path(pkg.install_path).filename().string() + " not found after unpacking";
                 return false;
             }
         } else {

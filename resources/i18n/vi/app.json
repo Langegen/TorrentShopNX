@@ -546,7 +546,8 @@
         "comp_total_size": "Tổng dung lượng: {0}",
         "comp_none": "Không tìm thấy thành phần nào",
         "comp_confirm_delete_base": "Xóa game gốc sẽ gỡ hoàn toàn game khỏi máy.\nTiếp tục?",
-        "comp_mods_label": "Mod"
+        "comp_mods_label": "Mod",
+        "badge_no_update_download": "Không có tệp cập nhật"
     },
     "filter": {
         "title": "Bộ lọc & Sắp xếp",
@@ -593,7 +594,9 @@
         "sort_downloads_asc": "Theo lượt tải (thấp nhất trước)",
         "sort_date_desc": "Theo ngày thêm (mới nhất trước)",
         "sort_date_asc": "Theo ngày thêm (cũ nhất trước)",
-        "lang_ara": "Có tiếng Ả Rập (ARA)"
+        "lang_ara": "Có tiếng Ả Rập (ARA)",
+        "lang_chs": "Tiếng Trung giản thể (CHS)",
+        "lang_cht": "Tiếng Trung phồn thể (CHT)"
     },
     "genres": {
         "action": "Hành động",
@@ -866,7 +869,14 @@
         "use_builtin_keyboard_hint": "Sử dụng bàn phím ảo tích hợp thay cho bàn phím hệ thống Nintendo Switch (hữu ích trên các firmware mà bàn phím hệ thống làm khởi động lại máy).",
         "battery_auto_pause": "Tự tạm dừng khi pin yếu",
         "battery_auto_pause_off": "Tắt",
-        "download_complete_sound": "Âm báo khi tải xong"
+        "download_complete_sound": "Âm báo khi tải xong",
+        "catalog_mirror": "Máy chủ dự phòng danh mục",
+        "catalog_mirror_auto": "Tự động",
+        "catalog_mirror_github": "Ưu tiên GitHub",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN (tối ưu cho TQ)",
+        "catalog_mirror_gitlab": "Ưu tiên GitLab / GitVerse",
+        "prefer_mse": "Ưu tiên mã hóa (MSE)",
+        "prefer_mse_hint": "Thử mã hóa giao thức BitTorrent (MSE/PE) trước để tránh bị nhà mạng bóp băng thông; tự động chuyển về kết nối thường nếu peer từ chối."
     },
     "applet": {
         "title": "Không hỗ trợ chế độ Applet",
@@ -1146,7 +1156,9 @@
         "hero_tico_hint": "Giả lập được cài tự động",
         "not_cached_title": "Chưa tải danh mục hệ máy này",
         "not_cached_sub": "Mở danh mục để tải danh sách game và ảnh bìa",
-        "download_and_open": "Tải về & Mở"
+        "download_and_open": "Tải về & Mở",
+        "vita_fw_sony_failed_msg": "Đã cài Vita3K! Không tải được firmware từ máy chủ Sony — bạn có thể tải trực tiếp bên trong ứng dụng Vita3K.",
+        "emu_not_found": "Không tìm thấy gói giả lập"
     },
     "dashboard": {
         "catalog_title": "MỚI TRONG DANH MỤC",
@@ -1378,7 +1390,24 @@
         "variant_main": "Phiên bản chính",
         "variant_all": "Tất cả phiên bản",
         "variant_default": "Cài đặt tiêu chuẩn",
-        "variant_folder": "Phiên bản \"{0}\""
+        "variant_folder": "Phiên bản \"{0}\"",
+        "untracked_section": "Lối tắt và bản chuyển hệ chưa đăng ký ({0})",
+        "untracked_badge": "Chưa đăng ký",
+        "release_changed_badge": "GÓI ĐÃ THAY ĐỔI",
+        "catalog_older_badge": "DANH MỤC CŨ HƠN",
+        "release_version": "Phiên bản trong danh mục: {0}",
+        "installed_release": "Phiên bản đã cài: {0}",
+        "release_changed_hint": "Danh mục chứa một gói khác. Điều này không chứng minh phiên bản trò chơi mới hơn. Hãy kiểm tra biến thể trước khi cài lại.",
+        "version_unavailable_hint": "Không thể so sánh đáng tin cậy: bản ghi cài đặt có thể thiếu phiên bản hoặc mã nhận dạng gói.",
+        "catalog_older_hint": "Phiên bản trong danh mục cũ hơn bản đã cài. Cài lại có thể hạ phiên bản bản chuyển thể.",
+        "review_update_btn": "Kiểm tra cập nhật",
+        "release_changes": "Gói chuyển thể đã đổi: {0}",
+        "preview_variant": "Biến thể: {0}",
+        "variant_missing_hint": "Không tìm thấy duy nhất biến thể đã cài “{0}” trong gói này. Hãy kiểm tra biến thể thay thế trước khi cài đặt.",
+        "error_variant_unavailable": "Biến thể đã chọn không còn khả dụng. Hãy mở gói và chọn lại biến thể.",
+        "update_separately": "Mở từng bản chuyển thể để kiểm tra biến thể và cập nhật.",
+        "forwarder_only_warning": "Đây là bản port homebrew! Bạn chỉ chọn tệp lối tắt (.nsp) mà không có thư mục dữ liệu.\n\nMở riêng tệp NSP không có dữ liệu sẽ bị lỗi. Vẫn tiếp tục tải?",
+        "forwarder_only_continue": "Vẫn tải"
     },
     "plural": {
         "games_one": "{0} game",
@@ -1614,7 +1643,9 @@
         "sec_on_console": "TRÊN MÁY",
         "sysmodule_reboot_chip": "Cần khởi động lại",
         "sysmodules_note_fmt": "{0} — bật/tắt ngay, {1} — tự khởi động khi mở máy",
-        "sysmodules_note_reboot_fmt": "{0} — bật/tắt tự khởi động. Điều khiển trực tiếp chỉ hoạt động trên máy"
+        "sysmodules_note_reboot_fmt": "{0} — bật/tắt tự khởi động. Điều khiển trực tiếp chỉ hoạt động trên máy",
+        "btn_apply_store_release": "Cài bản từ cửa hàng",
+        "confirm_store_release": "Thay thế các tệp chương trình hiện tại bằng bản {} {} từ cửa hàng? Cách này vẫn hoạt động ngay cả khi không rõ phiên bản đã cài. Các tệp cũ không nằm trong danh sách sẽ được giữ lại."
     },
     "modcd": {
         "dialog_title": "Mod trong ModCD",
@@ -1681,7 +1712,20 @@
         "category_strategy_rts": "Chiến thuật thời gian thực",
         "category_action_fps": "Hành động góc nhìn thứ nhất",
         "category_action_tps": "Hành động góc nhìn thứ ba",
-        "category_erotic": "Game người lớn"
+        "category_erotic": "Game người lớn",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — Môi trường PC (Wine-NX)",
+        "autorun_desc": "Gói Wine-NX (qret/autorun) để chạy game Windows trên Nintendo Switch. Cài đặt vào sdmc:/switch/wine/.",
+        "autorun_card_title": "Môi trường chạy game Windows (Wine-NX)",
+        "autorun_card_desc": "Tải bản mới nhất qret/autorun vào sdmc:/switch/wine/. Thư mục drive_c sẽ được giữ lại khi gỡ cài đặt.",
+        "autorun_status_installed": "Đã cài",
+        "autorun_status_update": "Cập nhật",
+        "autorun_status_install": "Cài đặt",
+        "autorun_btn_install": "Cài đặt Autorun",
+        "autorun_btn_update": "Cập nhật Autorun",
+        "autorun_btn_manage": "Quản lý Autorun",
+        "autorun_dialog_msg": "Autorun (Wine-NX) đã được cài ở sdmc:/switch/wine/. Khi xóa chỉ xóa tệp runtime và giữ nguyên drive_c.",
+        "autorun_deleted_safe": "Đã xóa Autorun (giữ nguyên drive_c)"
     },
     "keyboard": {
         "space": "Dấu cách",

@@ -222,6 +222,11 @@ void torrentfs_nat_counts(const torrentfs *tfs, int out[7]);
 void torrentfs_set_nat_traversal(int on);
 int  torrentfs_nat_traversal(void);
 
+// Prefer MSE/PE encrypted handshakes first on outbound dials (with automatic
+// plaintext fallback if a peer refuses encryption). Process-wide; off by default.
+void torrentfs_set_prefer_mse(int on);
+int  torrentfs_prefer_mse(void);
+
 // Fill-rate governor (an Options toggle, on by default): when the backlog is
 // deep, pause claiming while the measured download rate exceeds a
 // backlog-tied target (unlimited under 10 s of backlog, tapering to 1.5 MB/s

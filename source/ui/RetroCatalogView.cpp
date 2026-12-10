@@ -2,6 +2,7 @@
 #include "EmptyState.hpp"
 #include "style/HeaderHints.hpp"
 #include "style/UiTokens.hpp"
+#include "TouchFastScrollbar.hpp"
 #include "VirtualKeyboard.hpp"
 #include "../utils/string_utils.h"
 #include "../utils/i18n_plural.h"
@@ -200,15 +201,16 @@ void RetroCatalogView::updateEmulatorBadge() {
 }
 
 void RetroCatalogView::triggerEmulatorAction() {
+    auto alive = alive_flag_;
     if (consoleInfo_.route == catalog::RetroRoute::Tico) {
-        const auto* ticoPkg = catalog::RetroEmulatorManager::instance().findPackage("tico");
-        if (ticoPkg) {
+        catalog::EmulatorPackage ticoPkg;
+        if (catalog::RetroEmulatorManager::instance().getPackageCopy("tico", ticoPkg)) {
             bool ticoInstalled = catalog::RetroEmulatorManager::instance().isInstalled("tico");
             if (ticoInstalled) {
                 brls::Application::pushActivity(new RetroEmulatorsView());
             } else {
-                showEmulatorInstallDialog(*ticoPkg, [this, ticoPkg](bool ok) {
-                    if (ok) {
+                showEmulatorInstallDialog(ticoPkg, [this, alive](bool ok) {
+                    if (ok && alive && alive->load()) {
                         brls::Application::notify("app/retro/emu_ready_notify"_i18n);
                         updateEmulatorBadge();
                     }
@@ -219,21 +221,20 @@ void RetroCatalogView::triggerEmulatorAction() {
     }
 
     if (consoleInfo_.recommended_emulator_id.empty()) return;
-    const auto* emuPkg = catalog::RetroEmulatorManager::instance().findPackage(consoleInfo_.recommended_emulator_id);
-    if (!emuPkg) return;
+    catalog::EmulatorPackage emuPkg;
+    if (!catalog::RetroEmulatorManager::instance().getPackageCopy(consoleInfo_.recommended_emulator_id, emuPkg)) return;
 
-    bool isNowInstalled = catalog::RetroEmulatorManager::instance().isInstalled(emuPkg->id);
+    bool isNowInstalled = catalog::RetroEmulatorManager::instance().isInstalled(emuPkg.id);
     if (isNowInstalled) {
         brls::Application::pushActivity(new RetroEmulatorsView());
     } else {
-        showEmulatorInstallDialog(*emuPkg, [this, emuPkg](bool ok) {
-            if (ok) {
-                brls::Application::notify("app/retro/emu_ready_notify"_i18n);
-                updateEmulatorBadge();
-                handlePostEmulatorInstallFlow(*emuPkg, [this]() {
-                    updateEmulatorBadge();
-                });
-            }
+        showEmulatorInstallDialog(emuPkg, [this, alive, emuPkg](bool ok) {
+            if (!ok || !alive || !alive->load()) return;
+            brls::Application::notify("app/retro/emu_ready_notify"_i18n);
+            updateEmulatorBadge();
+            handlePostEmulatorInstallFlow(emuPkg, [this, alive]() {
+                if (alive && alive->load()) updateEmulatorBadge();
+            });
         });
     }
 }
@@ -364,6 +365,35 @@ void RetroCatalogView::onContentAvailable() {
     RetroGridRowCell::s_lastFocusedColumn = 0;
     recycler->setDefaultCellFocus(brls::IndexPath(0, 0));
     recycler->setDataSource(new RetroDataSource(this));
+    TouchFastScrollbar::attach(recycler, [this](float t) -> std::string {
+        size_t total = 0;
+        for (const auto& s : sections_) {
+            if (s.games) total += s.games->size();
+        }
+        if (total == 0) return "";
+        size_t target = std::min(total - 1, static_cast<size_t>(t * static_cast<float>(total - 1)));
+        const Game* found = nullptr;
+        for (const auto& s : sections_) {
+            if (!s.games) continue;
+            if (target < s.games->size()) {
+                found = &(*s.games)[target];
+                break;
+            }
+            target -= s.games->size();
+        }
+        if (!found) return "";
+        const catalog::SortOption effectiveSort = (filterState_.sort == catalog::SortOption::DEFAULT)
+            ? catalog::SortOption::TITLE_ASC
+            : filterState_.sort;
+        if (effectiveSort == catalog::SortOption::TITLE_ASC ||
+            effectiveSort == catalog::SortOption::TITLE_DESC) {
+            return extractSortInitial(cleanTitle(found->title));
+        }
+        if (effectiveSort == catalog::SortOption::YEAR_DESC && !found->year.empty()) {
+            return found->year;
+        }
+        return "";
+    });
 
     // Asynchronously load console games from cache / network
     std::shared_ptr<std::atomic<bool>> flag = alive_flag_;
@@ -456,7 +486,9 @@ void RetroCatalogView::toggleViewMode() {
     recycler->setDefaultCellFocus(brls::IndexPath(static_cast<int>(targetSection), targetRow));
     recycler->reloadData();
 
-    brls::sync([this, targetSection, targetRow]() {
+    auto alive = alive_flag_;
+    brls::sync([this, alive, targetSection, targetRow]() {
+        if (!alive || !alive->load()) return;
         if (recycler) {
             recycler->selectRowAt(brls::IndexPath(static_cast<int>(targetSection), targetRow), false);
             brls::View* defFocus = recycler->getDefaultFocus();
@@ -776,7 +808,7 @@ brls::RecyclerCell* RetroCatalogView::RetroDataSource::cellForRow(brls::Recycler
                               (hasGenre ? game.genre : parent_->consoleInfo_.name);
         cell->meta->setText(metaStr);
 
-        GameLangBadge badge = getGameLangBadge(game.interface_lang, brls::Application::getLocale());
+        GameLangBadge badge = getGameLangBadge(game, getActiveBadgeLocale(), brls::Application::getLocale());
         if (!badge.text.empty()) {
             cell->lang->setVisibility(brls::Visibility::VISIBLE);
             cell->lang->setText(badge.text);
@@ -940,7 +972,7 @@ brls::RecyclerCell* RetroCatalogView::RetroDataSource::cellForRow(brls::Recycler
                 titleLabel->setAnimated(false);
             });
 
-            GameLangBadge badge = getGameLangBadge(game.interface_lang, brls::Application::getLocale());
+            GameLangBadge badge = getGameLangBadge(game, getActiveBadgeLocale(), brls::Application::getLocale());
             if (!badge.text.empty()) {
                 cards[i].lang->setVisibility(brls::Visibility::VISIBLE);
                 cards[i].lang->setText("  " + badge.text + "  ");

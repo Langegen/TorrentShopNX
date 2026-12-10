@@ -1,4 +1,7 @@
+#include "local_port_identity.hpp"
+#include "homebrew_library_status.hpp"
 #include "homebrew_installer.hpp"
+#include "homebrew_hbmenu.hpp"
 
 #include "../utils/atomic_file.h"
 #include "../utils/hash_utils.h"
@@ -104,7 +107,7 @@ std::string Installer::registryDirFor(const std::string& name) const {
 }
 
 InstallResult Installer::install(const Package& pkg, const Installed& current, const InstallProgressFn& progress,
-                                 const std::shared_ptr<std::atomic<bool>>& cancel) {
+                                 const std::shared_ptr<std::atomic<bool>>& cancel, bool libraryReplace) {
     std::lock_guard<std::mutex> guard(mutex_);
     InstallResult res;
     std::string dl;  // downloaded file, removed on every exit
@@ -128,6 +131,10 @@ InstallResult Installer::install(const Package& pkg, const Installed& current, c
         progress(p);
     };
 
+    // Protect the root launcher regardless of which store screen requested the install.
+    if (isNxHbmenu(pkg) && nxHbmenuRootIsProtected(cfg_.sd_root))
+        return fail(InstallError::Forbidden, "Homebrew Menu store package targets the root launcher slot");
+
     // 1. What goes where.
     report(InstallProgress::Stage::Prepare, 0.f);
     std::vector<ManifestEntry> files = pkg.files;
@@ -144,6 +151,38 @@ InstallResult Installer::install(const Package& pkg, const Installed& current, c
     }
     if (pkg.download_type == DownloadType::File && files.size() != 1)
         return fail(InstallError::BadArchive, "single-file package with " + std::to_string(files.size()) + " files");
+    if (libraryReplace) {
+        if (!libraryCanApplyStorePackage(pkg, current))
+            return fail(InstallError::Forbidden, "no compatible installed package, or catalog version is older");
+        auto writable = [](const ManifestEntry& e) {
+            return e.op == ManifestOp::Update || e.op == ManifestOp::Extract;
+        };
+        auto exactTarget = [&](const std::string& p) {
+            if (current.untracked) return lower(current.detected_nro) == lower(p);
+            for (const auto& e : current.manifest) if (writable(e) && lower(e.path) == lower(p)) return true;
+            return false;
+        };
+        bool overlapping = false;
+        for (const auto& e : files) {
+            if (writable(e) && exactTarget(e.path) && fileExists(cfg_.sd_root + e.path))
+                overlapping = true;
+        }
+        if (!overlapping) return fail(InstallError::Forbidden, "store manifest does not replace an existing program file");
+        // Keep configuration-bearing files already present, even when a source
+        // mistakenly marks them for replacement; never purge stale files in this path.
+        for (auto& e : files) {
+            if (!writable(e)) continue;
+            const auto k = lower(e.path);
+            auto hasSuffix = [&](const std::string& ext) {
+                return k.size() >= ext.size() && k.compare(k.size() - ext.size(), ext.size(), ext) == 0;
+            };
+            if (k.rfind("config/", 0) == 0 || k.find("/config/") != std::string::npos ||
+                hasSuffix(".ini") || hasSuffix(".cfg") || hasSuffix(".config") ||
+                hasSuffix(".save") || hasSuffix(".sav") || hasSuffix(".db") || hasSuffix(".sqlite")) {
+                e.op = ManifestOp::Get;
+            }
+        }
+    }
     const FileAnalysis fa = analyzeFiles(files);
     if (fa.worst == PathVerdict::Forbidden)
         return fail(InstallError::Forbidden, fa.worst_path + " (" + fa.worst_reason + ")");
@@ -184,7 +223,7 @@ InstallResult Installer::install(const Package& pkg, const Installed& current, c
     if (cancelled()) return fail(InstallError::Cancelled, "cancelled");
 
     // 5. Every file goes next to its target as <file>.hbnew first.
-    const std::vector<ManifestEntry> old_files = current.untracked ? std::vector<ManifestEntry>{} : current.manifest;
+    const std::vector<ManifestEntry> old_files = (libraryReplace || current.untracked) ? std::vector<ManifestEntry>{} : current.manifest;
     const InstallPlan plan = planInstall(files, old_files,
                                          [&](const std::string& p) { return fileExists(cfg_.sd_root + p); });
     res.kept = plan.keep_existing;
@@ -236,6 +275,10 @@ InstallResult Installer::install(const Package& pkg, const Installed& current, c
         } else {
             const util::ZipEntry* ze = zip.find(pkg.zip_root + w.path);
             if (!ze || ze->is_dir) {
+                if (libraryReplace) {
+                    rollback();
+                    return fail(InstallError::BadArchive, "missing declared update file: " + w.path);
+                }
                 res.missing.push_back(w.path);
                 continue;
             }
@@ -258,6 +301,58 @@ InstallResult Installer::install(const Package& pkg, const Installed& current, c
     if (cancelled()) {
         rollback();
         return fail(InstallError::Cancelled, "cancelled");
+    }
+
+    if (libraryReplace) {
+        // Validate what the package actually places, not only its label.
+        // Compare an NRO's title and version before swapping any live files.
+        auto probe = [&](const std::string& path, const std::string& title) {
+            std::ifstream in(path, std::ios::binary);
+            return in ? catalog::localNroVersion(in, title) : std::string{};
+        };
+        std::vector<std::string> labels{pkg.name, pkg.title};
+        for (const auto& entry : staged) {
+            const std::string path = lower(entry.first);
+            if (path.size() < 4 || path.substr(path.size() - 4) != ".nro" || !fileExists(entry.first)) continue;
+            bool checked = false;
+            for (const auto& label : labels) {
+                if (label.empty()) continue;
+                const auto previous = probe(entry.first, label);
+                const auto incoming = probe(entry.second, label);
+                if (previous.empty() && incoming.empty()) continue;
+                checked = true;
+                if ((!previous.empty() && incoming.empty()) ||
+                    catalog::comparePortVersions(incoming, previous) == -1) {
+                    rollback();
+                    return fail(InstallError::BadArchive, "replacement has an incompatible title or an older embedded version");
+                }
+                const int cmp = catalog::comparePortVersions(incoming, pkg.version);
+                if (cmp == -1 || cmp == 1) {
+                    rollback();
+                    return fail(InstallError::BadArchive, "archive version does not match the catalog version");
+                }
+                break;
+            }
+            if (!checked) {
+                const auto previous = probe(entry.first, "");
+                const auto incoming = probe(entry.second, "");
+                if (!previous.empty() && incoming.empty()) {
+                    rollback();
+                    return fail(InstallError::BadArchive, "replacement has an incompatible title or an older embedded version");
+                }
+                if (!incoming.empty()) {
+                    if (!previous.empty() && catalog::comparePortVersions(incoming, previous) == -1) {
+                        rollback();
+                        return fail(InstallError::BadArchive, "replacement has an incompatible title or an older embedded version");
+                    }
+                    const int cmp = catalog::comparePortVersions(incoming, pkg.version);
+                    if (cmp == -1 || cmp == 1) {
+                        rollback();
+                        return fail(InstallError::BadArchive, "archive version does not match the catalog version");
+                    }
+                }
+            }
+        }
     }
 
     // 6. Swap in: old files aside, new ones in place; any failure puts the old ones back.

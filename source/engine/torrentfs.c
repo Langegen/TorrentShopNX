@@ -356,6 +356,11 @@ static volatile int g_nat_traversal = 1;
 void torrentfs_set_nat_traversal(int on) { g_nat_traversal = on ? 1 : 0; }
 int  torrentfs_nat_traversal(void)       { return g_nat_traversal; }
 
+// Prefer MSE/PE encrypted handshakes first on outbound dials (with plaintext fallback).
+static volatile int g_prefer_mse = 0;
+void torrentfs_set_prefer_mse(int on) { g_prefer_mse = on ? 1 : 0; }
+int  torrentfs_prefer_mse(void)       { return g_prefer_mse; }
+
 static volatile int g_governor = 1;
 void torrentfs_set_governor(int on) { g_governor = on ? 1 : 0; }
 int  torrentfs_governor(void)       { return g_governor; }
@@ -2007,7 +2012,7 @@ static void sess_close(torrentfs *t, sess *s, bool failed) {
         bool immediate_plain = false;
         mutexLock(&t->lock);
         t->peer_mse_off[s->pidx] = 1;
-        immediate_plain = (!t->peer_mse_try[s->pidx] && was_mse_failed);
+        immediate_plain = (!t->peer_mse_try[s->pidx] && (was_mse_failed || g_prefer_mse));
         if (immediate_plain) {
             t->peer_fails[s->pidx]    = 0;
             t->peer_next_try[s->pidx] = armGetSystemTick();
@@ -2163,9 +2168,9 @@ static bool sess_dial_utp_ex(torrentfs *t, u64 now, int pidx, peer_addr pa, int 
         return true;
     }
     mutexLock(&t->lock);
-    // Plaintext first, MSE only for a peer that refused it: see sess_connected
+    // Plaintext first unless prefer_mse is enabled; MSE also used for peers that refused plaintext or advertise PEXF_ENCRYPT
     s->nb.mse_want = (pidx >= 0 && !t->peer_mse_off[pidx] &&
-                      (t->peer_mse_try[pidx] || (t->peer_pexf[pidx] & PEXF_ENCRYPT)));
+                      (g_prefer_mse || t->peer_mse_try[pidx] || (t->peer_pexf[pidx] & PEXF_ENCRYPT)));
     if (s->nb.mse_want) t->st_mse_tries++;
     s->src =t->peer_src[pidx] <= PEER_SRC_DHT ? t->peer_src[pidx] : PEER_SRC_DHT;
     mutexUnlock(&t->lock);
@@ -2219,7 +2224,7 @@ static void sess_connected(torrentfs *t, sess *s, u64 now) {
     // ever completed an MSE handshake -- 0 of ~300 in field logs. The old
     // "MSE on is slower" A/B (66 vs 39 KB/s) measured that broken version.
     s->nb.mse_want = (s->pidx >= 0 && !t->peer_mse_off[s->pidx] &&
-                      (t->peer_mse_try[s->pidx] || (t->peer_pexf[s->pidx] & PEXF_ENCRYPT)));
+                      (g_prefer_mse || t->peer_mse_try[s->pidx] || (t->peer_pexf[s->pidx] & PEXF_ENCRYPT)));
     if (s->nb.mse_want) t->st_mse_tries++;
     mutexUnlock(&t->lock);
     peer_nb_send_handshake(&s->nb, t->meta.info_hash, t->peer_id);

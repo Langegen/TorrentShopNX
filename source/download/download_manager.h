@@ -228,6 +228,11 @@ struct DownloadItem {
     // Автоматическая установка портов хоумбрю
     bool is_port_auto_install = false;
     bool port_include_optional = false;   // also install the release's optional extras
+    // Snapshot of the queued release, not the catalog at completion/resume time.
+    std::string port_release_version;
+    std::string port_release_hash;
+    std::string port_variant_id;          // stable across recipe/variant reordering
+    bool port_variant_requires_review = false; // restored queue lacks a stable choice
     std::shared_ptr<installer::PortInstallPlan> port_plan;
     int selected_variant_index = 0;
     std::string install_stage_label;
@@ -353,6 +358,7 @@ private:
     datasource::DataSourceManager ds_manager_;
     std::vector<torrent::TorrentInfo> last_torrent_list_;
     std::chrono::steady_clock::time_point last_torrent_list_poll_{};
+    bool last_remote_server_reachable_ = true;
     std::chrono::steady_clock::time_point last_battery_check_{};
     std::chrono::steady_clock::time_point charger_connected_since_{};
     std::mutex stream_consumers_mtx_;

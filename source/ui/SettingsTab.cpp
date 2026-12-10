@@ -19,6 +19,9 @@
 #include "../utils/completion_sound.h"
 #include "../utils/update_journal.h"
 #include "../net/http_client.h"
+#ifdef TSNX_USE_CUSTOM_ENGINE
+#include <engine/engine.h>
+#endif
 #include <borealis/extern/nlohmann/json.hpp>
 #include <fstream>
 #include <filesystem>
@@ -748,6 +751,32 @@ brls::View* SettingsTab::buildUpdatesTab() {
     });
     box->addView(catalogUrlCell);
 
+    // Выбор приоритетного зеркала каталогов и обложек (GitHub / jsDelivr / GitLab)
+    {
+        const std::vector<std::string> mirrorModes = {"auto", "github", "jsdelivr", "gitlab"};
+        const std::vector<std::string> mirrorLabels = {
+            "app/settings/catalog_mirror_auto"_i18n,
+            "app/settings/catalog_mirror_github"_i18n,
+            "app/settings/catalog_mirror_jsdelivr"_i18n,
+            "app/settings/catalog_mirror_gitlab"_i18n
+        };
+        int initialMirrorIdx = 0;
+        const std::string currentMirror = cfg.getCatalogMirrorMode();
+        for (size_t i = 0; i < mirrorModes.size(); ++i) {
+            if (mirrorModes[i] == currentMirror) {
+                initialMirrorIdx = static_cast<int>(i);
+                break;
+            }
+        }
+        auto* mirrorCell = new brls::SelectorCell();
+        mirrorCell->init("app/settings/catalog_mirror"_i18n, mirrorLabels, initialMirrorIdx, [](int) {}, [&cfg, mirrorModes](int selected) {
+            if (selected >= 0 && static_cast<size_t>(selected) < mirrorModes.size()) {
+                cfg.setCatalogMirrorMode(mirrorModes[selected]);
+            }
+        });
+        box->addView(mirrorCell);
+    }
+
     // Обновление каталога игр (принудительное обновление)
     auto* catalogUpdateCell = new brls::DetailCell();
     catalogUpdateCell->setText("app/settings/update_catalog_btn"_i18n);
@@ -1180,9 +1209,27 @@ brls::View* SettingsTab::buildDownloadsTab() {
         return true;
     });
 
+    auto* preferMseCell = new brls::BooleanCell();
+    preferMseCell->init("app/settings/prefer_mse"_i18n, cfg.getPreferMse(), [&cfg](bool value) {
+        cfg.setPreferMse(value);
+#ifdef TSNX_USE_CUSTOM_ENGINE
+        tsnx_engine_set_prefer_mse(nullptr, value ? 1 : 0);
+#endif
+    });
+
+    auto* preferMseHint = new brls::Label();
+    preferMseHint->setText("app/settings/prefer_mse_hint"_i18n);
+    preferMseHint->setFontSize(14.0f);
+    preferMseHint->setTextColor(ThemeManager::instance().getTextSecondaryColor());
+    preferMseHint->setMarginTop(6.0f);
+    preferMseHint->setMarginBottom(14.0f);
+    preferMseHint->setMarginLeft(16.0f);
+    preferMseHint->setMarginRight(16.0f);
+
     auto* modeCell = new brls::SelectorCell();
-    modeCell->init("app/settings/data_mode"_i18n, modes, initialMode, [](int selected) {}, [&cfg, &dm, remoteUrlCell, loginCell, passwordCell](int selected) {
+    modeCell->init("app/settings/data_mode"_i18n, modes, initialMode, [](int selected) {}, [&cfg, &dm, remoteUrlCell, loginCell, passwordCell, preferMseCell, preferMseHint](int selected) {
         const auto vis = (selected == 1) ? brls::Visibility::GONE : brls::Visibility::VISIBLE;
+        const auto engineVis = (selected == 1) ? brls::Visibility::VISIBLE : brls::Visibility::GONE;
         if (selected == 1) {
             cfg.setDataMode("custom_engine");
             dm.dataSourceManager().setMode(datasource::DataSourceMode::CustomEngine);
@@ -1196,18 +1243,25 @@ brls::View* SettingsTab::buildDownloadsTab() {
         remoteUrlCell->setVisibility(vis);
         loginCell->setVisibility(vis);
         passwordCell->setVisibility(vis);
+        preferMseCell->setVisibility(engineVis);
+        preferMseHint->setVisibility(engineVis);
         cfg.save();
         brls::Application::notify("app/settings/mode_changed"_i18n);
     });
     box->addView(modeCell);
 
     const auto serverVis = (initialMode == 0) ? brls::Visibility::VISIBLE : brls::Visibility::GONE;
+    const auto engineVis = (initialMode == 1) ? brls::Visibility::VISIBLE : brls::Visibility::GONE;
     remoteUrlCell->setVisibility(serverVis);
     loginCell->setVisibility(serverVis);
     passwordCell->setVisibility(serverVis);
+    preferMseCell->setVisibility(engineVis);
+    preferMseHint->setVisibility(engineVis);
     box->addView(remoteUrlCell);
     box->addView(loginCell);
     box->addView(passwordCell);
+    box->addView(preferMseCell);
+    box->addView(preferMseHint);
 
     return scroll;
 }

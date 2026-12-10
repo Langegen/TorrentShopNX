@@ -50,6 +50,7 @@ FetchResult appHttpFetch(const std::string& url, const std::string& etag) {
         util::logLine("homebrew: GET " + candidateUrl + " -> " + std::to_string(out.status) + ", " +
                       std::to_string(out.body.size()) + " bytes");
         if (res.success || res.not_modified) {
+            catalog::recordMirrorSuccess(candidateUrl);
             break;
         }
     }

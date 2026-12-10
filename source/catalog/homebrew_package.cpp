@@ -675,7 +675,7 @@ bool isNew(const Package& pkg, const std::string& today, int days) {
 
 Status statusFor(const Package& pkg, const Installed& inst) {
     if (!inst.present) return Status::NotInstalled;
-    if (inst.untracked) return Status::Installed;  // version unknown; the card offers a reinstall
+    if (inst.untracked && inst.version.empty()) return Status::Installed;  // version unknown; the card offers a reinstall
     if (inst.version.empty()) return Status::UpdateAvailable;  // libget: manifest without info
     return compareVersions(pkg.version, inst.version) > 0 ? Status::UpdateAvailable : Status::Installed;
 }

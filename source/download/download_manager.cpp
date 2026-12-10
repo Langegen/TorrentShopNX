@@ -26,6 +26,7 @@
 #include "../catalog/retro_layout.h"
 #include "../catalog/retro_readiness.h"
 #include "../catalog/installed_retro_games.h"
+#include "../catalog/port_version.hpp"
 #include "../utils/big_file.h"
 #include "../utils/archive_utils.h"
 #include "../utils/file_ops.h"
@@ -1795,6 +1796,9 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
                               const std::string& magnet,
                               const std::string& release_title,
                               const std::string& topic_id,
+                              const std::string& release_version,
+                              const std::string& release_hash,
+                              const std::string& variant_id,
                               std::shared_ptr<installer::PortInstallPlan> plan,
                               int variant_index,
                               bool with_optional,
@@ -1866,6 +1870,22 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
             std::lock_guard<std::mutex> lk(st->msg_mutex);
             st->resolved_plan = plan;
         }
+    }
+
+    // Restored downloads rebuild the plan. A recipe may have reordered its
+    // variants since enqueueing: the saved ID, not its old position, wins.
+    if (!variant_id.empty()) {
+        variant_index = plan->variantIndexForId(variant_id);
+        if (variant_index < 0) {
+            st->failed = true;
+            st->error = "app/ports/error_variant_unavailable"_i18n;
+            return;
+        }
+    }
+    if (plan->variants.empty()) {
+        st->failed = true;
+        st->error = "app/detail/auto_install_not_port"_i18n;
+        return;
     }
 
     // -1: the user did not pick a version, use the one for the UI language.
@@ -2545,6 +2565,13 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
             : (variant.title_arg.empty() ? brls::getStr(variant.title_key) : brls::getStr(variant.title_key, variant.title_arg));
         record.game = plan->port_game_name;
         record.recipe_id = plan->recipe_id;
+        record.release_hash = catalog::installedPortReleaseHash(hash, magnet);
+        // Record the actual installed torrent. Only attach the captured
+        // catalog version when it belongs to that same content identity.
+        if (!record.release_hash.empty() &&
+            record.release_hash == catalog::portReleaseHash(release_hash)) {
+            record.version = release_version;
+        }
         record.installed_at = std::time(nullptr);
         record.files = resume->written;
         record.forwarder_tids = resume->forwarder_tids;
@@ -2829,6 +2856,10 @@ size_t DownloadManager::addPortInstall(const std::string& title,
     item.magnet = magnet;
     item.is_port_auto_install = true;
     item.port_plan = plan;
+    item.port_release_hash = catalog::portReleaseHash(magnet);
+    if (plan && variant_index >= 0 && variant_index < static_cast<int>(plan->variants.size())) {
+        item.port_variant_id = plan->variants[variant_index].id;
+    }
     item.selected_variant_index = variant_index;
     item.port_include_optional = with_optional;
     if (plan) {
@@ -3834,6 +3865,9 @@ void DownloadManager::handlePortAutoInstall(size_t index,
         const std::string title = item.title;
         const std::string topic_id = item.topic_id;
         auto plan = item.port_plan;
+        const std::string release_version = item.port_release_version;
+        const std::string release_hash = item.port_release_hash;
+        const std::string variant_id = item.port_variant_id;
         const int variant_idx = item.selected_variant_index;
         const bool with_optional = item.port_include_optional;
         if (!item.port_resume) item.port_resume = std::make_shared<PortInstallResume>();
@@ -3842,8 +3876,8 @@ void DownloadManager::handlePortAutoInstall(size_t index,
         item.dl_speed_last_at = now;
 
         item.port_install_worker = std::make_shared<std::future<void>>(
-            std::async(std::launch::async, [source, local_backend, remote_url, hash, magnet, title, topic_id, plan, variant_idx, with_optional, cancel, pause, st, resume]() {
-                portInstallWorker(source, local_backend, remote_url, hash, magnet, title, topic_id, plan, variant_idx, with_optional, cancel, pause, st, resume);
+            std::async(std::launch::async, [source, local_backend, remote_url, hash, magnet, title, topic_id, release_version, release_hash, variant_id, plan, variant_idx, with_optional, cancel, pause, st, resume]() {
+                portInstallWorker(source, local_backend, remote_url, hash, magnet, title, topic_id, release_version, release_hash, variant_id, plan, variant_idx, with_optional, cancel, pause, st, resume);
             }));
         item.port_install_dispatched = true;
         util::logLine("download: port auto install started hash=" + hash +
@@ -3877,6 +3911,10 @@ void DownloadManager::handlePortAutoInstall(size_t index,
             if (!item.port_plan && st->resolved_plan) {
                 item.port_plan = st->resolved_plan;
                 item.selected_files = item.port_plan->getFilesForVariant(item.selected_variant_index, item.port_include_optional);
+            }
+            if (item.port_variant_id.empty() && item.port_plan && rv >= 0 &&
+                rv < static_cast<int>(item.port_plan->variants.size())) {
+                item.port_variant_id = item.port_plan->variants[rv].id;
             }
             if (!st->stage_label.empty()) {
                 item.install_stage_label = st->stage_label;
@@ -3962,6 +4000,14 @@ bool DownloadManager::startDownload(size_t index) {
     if (index >= queue_.size()) return false;
     auto& item = queue_[index];
     if (item.state != DownloadState::Queued) return false;
+    // Legacy queues stored only a positional variant index. Replanning that
+    // index after a recipe change could install a different language/engine.
+    // Keep this guard across retries; a fresh reviewed install gets a new item.
+    if (item.is_port_auto_install && item.port_variant_requires_review) {
+        item.state = DownloadState::Failed;
+        item.error_message = "app/ports/error_variant_unavailable"_i18n;
+        return false;
+    }
     if (hasOtherActiveWork(index)) {
         util::logLine("download: start deferred while another transfer owns the download slot");
         return false;
@@ -4115,22 +4161,51 @@ void DownloadManager::startNextDownload() {
 }
 
 void DownloadManager::trackProgress() {
-    // Poll the engine's torrent list BEFORE taking the queue mutex: the UI
-    // thread takes the same mutex, and nothing here needs the queue. The list
-    // and its timestamp are only ever touched by this (progress) thread.
+    // Poll the engine/TorrServer torrent list BEFORE taking the queue mutex:
+    // the UI thread takes queue_mutex_, and HTTP/engine calls can block for seconds
+    // when TorrServer is unreachable.
     bool list_refreshed = false;
+    std::vector<torrent::TorrentInfo> fresh_list;
+    bool poll_has_list = false;
+    bool poll_remote_mode = false;
+    bool poll_remote_reachable = true;
+    const auto now = std::chrono::steady_clock::now();
+
     if (isLocalBackend() &&
         (ds_manager_.mode() == datasource::DataSourceMode::CustomEngine ||
          ds_manager_.mode() == datasource::DataSourceMode::LocalClient)) {
-        const auto now = std::chrono::steady_clock::now();
         if (last_torrent_list_poll_.time_since_epoch().count() == 0 ||
             (now - last_torrent_list_poll_) >= std::chrono::milliseconds(800)) {
-            std::vector<torrent::TorrentInfo> fresh_list;
             customEngineGetTorrentList(fresh_list);
             last_torrent_list_ = std::move(fresh_list);
             last_torrent_list_poll_ = now;
             list_refreshed = true;
         }
+    } else if (!isLocalBackend()) {
+        torrent::TorrentManager* tm = nullptr;
+        {
+            std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+            tm = torrent_.get();
+        }
+        if (tm) {
+            const auto poll_interval = (last_remote_server_reachable_ && tm->isServerReachable())
+                ? std::chrono::milliseconds(800)
+                : std::chrono::milliseconds(5000);
+            if (last_torrent_list_poll_.time_since_epoch().count() == 0 ||
+                (now - last_torrent_list_poll_) >= poll_interval) {
+                fresh_list = tm->getTorrentList();
+                poll_remote_mode = true;
+                poll_remote_reachable = tm->isServerReachable();
+                poll_has_list = !fresh_list.empty();
+                last_torrent_list_poll_ = now;
+                last_remote_server_reachable_ = poll_remote_reachable;
+                list_refreshed = true;
+            }
+        }
+    }
+
+    if (poll_remote_mode && poll_has_list) {
+        last_torrent_list_ = std::move(fresh_list);
     }
 
     std::vector<std::string> deferred_releases;
@@ -4149,19 +4224,10 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
     reapRetiredWorkers();
     if (g_appExiting.load()) return;
     auto now = std::chrono::steady_clock::now();
-    bool refreshed_torrent_list = false;
+    bool refreshed_torrent_list = list_refreshed;
     const bool is_local_client = (isLocalBackend());
     if (torrent_ && !is_local_client) {
-        const auto poll_interval = std::chrono::milliseconds(800);
-        if (last_torrent_list_poll_.time_since_epoch().count() == 0 ||
-            (now - last_torrent_list_poll_) >= poll_interval) {
-            auto fresh_list = torrent_->getTorrentList();
-            if (!fresh_list.empty()) {
-                last_torrent_list_ = std::move(fresh_list);
-            }
-            last_torrent_list_poll_ = now;
-            refreshed_torrent_list = true;
-        }
+        // Remote TorrServer list was already polled without queue_mutex_ in trackProgress().
     } else if (is_local_client) {
         const auto poll_interval = std::chrono::milliseconds(800);
         if (list_refreshed) {
@@ -5190,6 +5256,22 @@ bool DownloadManager::startHybridInstall(size_t index) {
                     item.error_message = "no installable NSP/NSZ/XCI file found in local torrent";
                     return false;
                 }
+            } else if (!local_client_mode) {
+                if (metadataTimedOut()) {
+                    item.state = DownloadState::Failed;
+                    item.error_message = "TorrServer unreachable or torrent metadata unavailable";
+                    util::logLine("download: hybrid install timed out waiting for TorrServer (torrent_id=" +
+                                  std::to_string(item.torrent_id) + ")");
+                    return false;
+                }
+                const auto now = std::chrono::steady_clock::now();
+                if (item.probe_retry_at.time_since_epoch().count() == 0 || now >= item.probe_retry_at) {
+                    util::logLine("download: waiting for TorrServer in hybrid install (torrent_id=" +
+                                  std::to_string(item.torrent_id) + ", reachable=" +
+                                  std::string((torrent_ && torrent_->isServerReachable()) ? "1" : "0") + ")");
+                    item.probe_retry_at = now + std::chrono::seconds(5);
+                }
+                return false;
             } else {
                 util::logLine("download: hybrid install requires an explicit file selection in local mode");
                 return false;

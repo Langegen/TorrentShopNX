@@ -414,6 +414,56 @@ int RetroCatalogManager::getTotalCachedGamesCount() {
     return getCachedTotalGamesCountFast();
 }
 
+namespace {
+
+bool downloadCatalogWithMirrors(const std::string& console_id,
+                                const std::string& url,
+                                const std::string& tmpDest,
+                                float baseProgress,
+                                float spanProgress,
+                                const char* statusText,
+                                const std::function<void(float, const std::string&)>& progress_cb,
+                                const std::atomic<bool>* cancel_flag) {
+    auto isCancelled = [cancel_flag]() {
+        return g_appExiting.load() || (cancel_flag && cancel_flag->load());
+    };
+
+    if (progress_cb) progress_cb(baseProgress, statusText);
+
+    net::HttpClient client;
+    client.setTimeout(120);
+    auto lastUpdate = std::make_shared<std::chrono::steady_clock::time_point>(std::chrono::steady_clock::now());
+    client.setProgressCallback([progress_cb, lastUpdate, baseProgress, spanProgress, statusText](int64_t dltotal, int64_t dlnow) {
+        if (!progress_cb || dltotal <= 0) return;
+        auto now = std::chrono::steady_clock::now();
+        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - *lastUpdate).count();
+        if (elapsed < 150 && dlnow < dltotal) {
+            return; // Throttle to ~6-7 Hz
+        }
+        *lastUpdate = now;
+        float frac = static_cast<float>(dlnow) / static_cast<float>(dltotal);
+        progress_cb(baseProgress + frac * spanProgress, statusText);
+    });
+
+    bool ok = false;
+    const auto urls = catalog::getRetroDataFallbackUrls(url);
+    const std::atomic<bool>* activeCancel = cancel_flag ? cancel_flag : &g_appExiting;
+    for (const auto& candidate : urls) {
+        if (isCancelled()) break;
+        util::logLine("RetroCatalog: trying catalog download for " + console_id + " from " + candidate);
+        ok = client.downloadToFile(candidate, tmpDest, activeCancel, 120);
+        if (ok && !isCancelled()) {
+            catalog::recordMirrorSuccess(candidate);
+            break;
+        }
+        std::error_code ec;
+        std::filesystem::remove(tmpDest, ec);
+    }
+    return ok && !isCancelled();
+}
+
+} // namespace
+
 bool RetroCatalogManager::downloadConsoleCatalog(const std::string& console_id,
                                                 std::function<void(float, const std::string&)> progress_cb) {
     std::string url = getConsoleDownloadUrl(console_id);
@@ -427,34 +477,7 @@ bool RetroCatalogManager::downloadConsoleCatalog(const std::string& console_id,
     }
 
     util::logLine("RetroCatalog: downloading catalog from " + url + " to " + tmpDest);
-    if (progress_cb) progress_cb(0.05f, "Загрузка базы с GitHub...");
-
-    net::HttpClient client;
-    client.setTimeout(120);
-    auto lastUpdate = std::make_shared<std::chrono::steady_clock::time_point>(std::chrono::steady_clock::now());
-    client.setProgressCallback([progress_cb, lastUpdate](int64_t dltotal, int64_t dlnow) {
-        if (!progress_cb || dltotal <= 0) return;
-        auto now = std::chrono::steady_clock::now();
-        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - *lastUpdate).count();
-        if (elapsed < 150 && dlnow < dltotal) {
-            return; // Throttle to ~6-7 Hz
-        }
-        *lastUpdate = now;
-        float frac = static_cast<float>(dlnow) / static_cast<float>(dltotal);
-        progress_cb(0.05f + frac * 0.70f, "Загрузка базы с GitHub...");
-    });
-
-    bool ok = false;
-    auto urls = catalog::getRetroDataFallbackUrls(url);
-    for (const auto& candidate : urls) {
-        if (g_appExiting.load()) break;
-        util::logLine("RetroCatalog: trying catalog download from " + candidate);
-        ok = client.downloadToFile(candidate, tmpDest, &g_appExiting, 120);
-        if (ok && !g_appExiting.load()) break;
-        std::error_code ec;
-        std::filesystem::remove(tmpDest, ec);
-    }
-    if (!ok || g_appExiting.load()) {
+    if (!downloadCatalogWithMirrors(console_id, url, tmpDest, 0.05f, 0.70f, "Загрузка базы с GitHub...", progress_cb, nullptr)) {
         util::logLine("RetroCatalog: failed to download catalog for " + console_id);
         std::error_code ec;
         std::filesystem::remove(tmpDest, ec);
@@ -531,7 +554,8 @@ bool RetroCatalogManager::loadConsoleGames(const std::string& console_id,
 
 bool RetroCatalogManager::refreshConsoleCatalog(const std::string& console_id,
                                                 std::vector<Game>& out_games,
-                                                std::function<void(float progress, const std::string& status)> progress_cb) {
+                                                std::function<void(float progress, const std::string& status)> progress_cb,
+                                                const std::atomic<bool>* cancel_flag) {
     std::string url = getConsoleDownloadUrl(console_id);
     std::string finalJson = getConsoleJsonPath(console_id);
     std::string tmpJson = finalJson + ".tmp";
@@ -544,25 +568,7 @@ bool RetroCatalogManager::refreshConsoleCatalog(const std::string& console_id,
     }
 
     util::logLine("RetroCatalog: refreshing catalog for " + console_id + " from " + url);
-    if (progress_cb) progress_cb(0.05f, "Загрузка обновления с GitHub...");
-
-    net::HttpClient client;
-    client.setTimeout(120);
-    auto lastUpdate = std::make_shared<std::chrono::steady_clock::time_point>(std::chrono::steady_clock::now());
-    client.setProgressCallback([progress_cb, lastUpdate](int64_t dltotal, int64_t dlnow) {
-        if (!progress_cb || dltotal <= 0) return;
-        auto now = std::chrono::steady_clock::now();
-        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - *lastUpdate).count();
-        if (elapsed < 150 && dlnow < dltotal) {
-            return; // Throttle to ~6-7 Hz
-        }
-        *lastUpdate = now;
-        float frac = static_cast<float>(dlnow) / static_cast<float>(dltotal);
-        progress_cb(0.05f + frac * 0.65f, "Загрузка обновления с GitHub...");
-    });
-
-    bool ok = client.downloadToFile(url, tmpJson, &g_appExiting, 120);
-    if (!ok || g_appExiting.load()) {
+    if (!downloadCatalogWithMirrors(console_id, url, tmpJson, 0.05f, 0.65f, "Загрузка обновления с GitHub...", progress_cb, cancel_flag)) {
         util::logLine("RetroCatalog: failed to download catalog update for " + console_id);
         std::error_code ec;
         std::filesystem::remove(tmpJson, ec);
@@ -629,7 +635,7 @@ bool RetroCatalogManager::updateAllConsoleCatalogs(bool only_cached,
         }
 
         std::vector<Game> dummy;
-        if (refreshConsoleCatalog(c.id, dummy, nullptr)) {
+        if (refreshConsoleCatalog(c.id, dummy, nullptr, cancel_flag)) {
             successCount++;
         }
     }

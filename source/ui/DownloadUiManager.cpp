@@ -185,6 +185,7 @@ void DownloadManager::addPortInstall(const Game& game, std::shared_ptr<installer
         idx = impl_.addPortInstall(game.title, game.magnet, plan, variant_index, with_optional);
 
         auto& item = impl_.queueMutable()[idx];
+        item.port_release_version = game.version;
         item.topic_id = game.topic_id;
         item.title_id = game.title_id;
         item.cover_url = game.cover;
@@ -211,12 +212,13 @@ void DownloadManager::addPortInstall(const Game& game, std::shared_ptr<installer
 }
 
 bool DownloadManager::pauseDownload(const std::string& topic_id) {
+    const std::string id = topic_id;
     bool ok = false;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
         const auto& queue = impl_.queue();
         for (size_t i = 0; i < queue.size(); ++i) {
-            if (queue[i].topic_id == topic_id) {
+            if (queue[i].topic_id == id) {
                 ok = impl_.pauseDownload(i);
                 break;
             }
@@ -230,12 +232,13 @@ bool DownloadManager::pauseDownload(const std::string& topic_id) {
 }
 
 bool DownloadManager::resumeDownload(const std::string& topic_id) {
+    const std::string id = topic_id;
     bool ok = false;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
         const auto& queue = impl_.queue();
         for (size_t i = 0; i < queue.size(); ++i) {
-            if (queue[i].topic_id == topic_id) {
+            if (queue[i].topic_id == id) {
                 ok = impl_.resumeDownload(i);
                 break;
             }
@@ -249,15 +252,16 @@ bool DownloadManager::resumeDownload(const std::string& topic_id) {
 }
 
 bool DownloadManager::cancelDownload(const std::string& topic_id) {
+    const std::string id = topic_id;
     bool ok = false;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
         const auto& queue = impl_.queue();
         for (size_t i = 0; i < queue.size(); ++i) {
-            if (queue[i].topic_id == topic_id) {
+            if (queue[i].topic_id == id) {
                 ok = impl_.cancelDownload(i);
                 if (ok) {
-                    util::logLine("download_ui: cancelled topic_id=" + topic_id);
+                    util::logLine("download_ui: cancelled topic_id=" + id);
                     if (!impl_.hasActiveTransfers()) {
                         impl_.startNextDownload();
                     }
@@ -274,15 +278,16 @@ bool DownloadManager::cancelDownload(const std::string& topic_id) {
 }
 
 bool DownloadManager::retryDownload(const std::string& topic_id) {
+    const std::string id = topic_id;
     bool ok = false;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
         const auto& queue = impl_.queue();
         for (size_t i = 0; i < queue.size(); ++i) {
-            if (queue[i].topic_id == topic_id) {
+            if (queue[i].topic_id == id) {
                 ok = impl_.retryDownload(i);
                 if (ok) {
-                    util::logLine("download_ui: retried topic_id=" + topic_id);
+                    util::logLine("download_ui: retried topic_id=" + id);
                 }
                 break;
             }
@@ -296,15 +301,16 @@ bool DownloadManager::retryDownload(const std::string& topic_id) {
 }
 
 bool DownloadManager::skipDownload(const std::string& topic_id) {
+    const std::string id = topic_id;
     bool ok = false;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
         const auto& queue = impl_.queue();
         for (size_t i = 0; i < queue.size(); ++i) {
-            if (queue[i].topic_id == topic_id) {
+            if (queue[i].topic_id == id) {
                 ok = impl_.skipDownload(i);
                 if (ok) {
-                    util::logLine("download_ui: skipped topic_id=" + topic_id);
+                    util::logLine("download_ui: skipped topic_id=" + id);
                 }
                 break;
             }
@@ -318,12 +324,13 @@ bool DownloadManager::skipDownload(const std::string& topic_id) {
 }
 
 bool DownloadManager::downloadNext(const std::string& topic_id) {
+    const std::string id = topic_id;
     bool ok = false;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
         const auto& queue = impl_.queue();
         for (size_t i = 0; i < queue.size(); ++i) {
-            if (queue[i].topic_id == topic_id) {
+            if (queue[i].topic_id == id) {
                 ok = impl_.downloadNext(i);
                 break;
             }
@@ -337,14 +344,15 @@ bool DownloadManager::downloadNext(const std::string& topic_id) {
 }
 
 bool DownloadManager::deleteDownload(const std::string& topic_id) {
+    const std::string id = topic_id;
     bool ok = false;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
         const auto& queue = impl_.queue();
         for (size_t i = 0; i < queue.size(); ++i) {
-            if (queue[i].topic_id == topic_id) {
+            if (queue[i].topic_id == id) {
                 impl_.deleteFromQueue(i);
-                util::logLine("download_ui: deleted topic_id=" + topic_id + " from queue");
+                util::logLine("download_ui: deleted topic_id=" + id + " from queue");
                 ok = true;
                 break;
             }
@@ -450,6 +458,9 @@ void DownloadManager::saveDownloads(bool force) {
                 {"retro_console_id", item->retro_console_id},
                 {"is_port_auto_install", item->is_port_auto_install},
                 {"port_include_optional", item->port_include_optional},
+                {"port_release_version", item->port_release_version},
+                {"port_release_hash", item->port_release_hash},
+                {"port_variant_id", item->port_variant_id},
                 {"selected_variant_index", item->selected_variant_index},
                 {"file_dl_dest", saved_file_dest},
                 {"game_stage_file_index", item->game_stage_file_index},
@@ -590,6 +601,12 @@ void DownloadManager::loadDownloads() {
             item.file_dl_dest = jsonValue<std::string>(saved, "file_dl_dest", "");
             item.is_port_auto_install = is_port;
             item.port_include_optional = with_optional;
+            // Missing fields in old queue files stay unknown. Never infer the
+            // installed version from today's catalog.
+            item.port_release_version = jsonValue<std::string>(saved, "port_release_version", "");
+            item.port_release_hash = jsonValue<std::string>(saved, "port_release_hash", "");
+            item.port_variant_id = jsonValue<std::string>(saved, "port_variant_id", "");
+            item.port_variant_requires_review = is_port && item.port_variant_id.empty();
             item.selected_variant_index = variant;
             item.resume_enabled = resume_enabled;
 

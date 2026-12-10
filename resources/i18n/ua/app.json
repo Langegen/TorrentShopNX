@@ -546,7 +546,8 @@
         "comp_total_size": "Загальний розмір: {0}",
         "comp_none": "Компоненти не знайдено",
         "comp_confirm_delete_base": "Видалення базової гри повністю видалить гру з пам'яті.\nПродовжити?",
-        "comp_mods_label": "Моди"
+        "comp_mods_label": "Моди",
+        "badge_no_update_download": "Немає файлу оновлення"
     },
     "filter": {
         "title": "Фільтри та сортування",
@@ -593,7 +594,9 @@
         "sort_downloads_asc": "За завантаженнями (спочатку менше)",
         "sort_date_desc": "За датою (спочатку нові)",
         "sort_date_asc": "За датою (спочатку старі)",
-        "lang_ara": "З арабською мовою (ARA)"
+        "lang_ara": "З арабською мовою (ARA)",
+        "lang_chs": "Спрощена китайська (CHS)",
+        "lang_cht": "Традиційна китайська (CHT)"
     },
     "genres": {
         "action": "Екшен",
@@ -866,7 +869,14 @@
         "retro_folder_auto": "Автоматично (Tico, Vita3K, Cemu)",
         "retro_folder_hint": "Автоматично: ігри кладуться в папки Tico (sdmc:/tico/roms/<консоль>), PS Vita — у Vita3K, Wii U — у Cemu. Власна папка: <папка>/<консоль>/ — додайте її в Tico: Налаштування › Загальні › Папки з іграми.",
         "use_builtin_keyboard": "Вбудована клавіатура",
-        "use_builtin_keyboard_hint": "Використовувати вбудовану екранну клавіатуру замість стандартної клавіатури Nintendo Switch (допомагає на прошивках, де системна клавіатура спричиняє перезавантаження консолі)."
+        "use_builtin_keyboard_hint": "Використовувати вбудовану екранну клавіатуру замість стандартної клавіатури Nintendo Switch (допомагає на прошивках, де системна клавіатура спричиняє перезавантаження консолі).",
+        "catalog_mirror": "Дзеркало каталогів та обкладинок",
+        "catalog_mirror_auto": "Авто",
+        "catalog_mirror_github": "Спочатку GitHub",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN (краще для Китаю)",
+        "catalog_mirror_gitlab": "Спочатку GitLab / GitVerse",
+        "prefer_mse": "Віддавати перевагу шифруванню (MSE)",
+        "prefer_mse_hint": "Використовувати шифрування BitTorrent (MSE/PE) насамперед для обходу обмеження швидкості провайдером; за відмови піра автоматично повертається до звичайного з'єднання."
     },
     "applet": {
         "title": "Режим аплета не підтримується",
@@ -1146,7 +1156,9 @@
         "hero_tico_hint": "Емулятор встановлюється автоматично",
         "not_cached_title": "Базу консолі ще не завантажено",
         "not_cached_sub": "Відкрийте каталог, щоб завантажити список ігор та обкладинки",
-        "download_and_open": "Завантажити й відкрити"
+        "download_and_open": "Завантажити й відкрити",
+        "vita_fw_sony_failed_msg": "Vita3K встановлено! Не вдалося завантажити прошивку із серверів Sony — ви можете завантажити та встановити її безпосередньо всередині самого Vita3K.",
+        "emu_not_found": "Пакет емулятора не знайдено"
     },
     "dashboard": {
         "catalog_title": "НОВИНКИ КАТАЛОГУ",
@@ -1378,7 +1390,24 @@
         "variant_main": "Основна версія",
         "variant_all": "Усі версії",
         "variant_default": "Стандартне встановлення",
-        "variant_folder": "Версія «{0}»"
+        "variant_folder": "Версія «{0}»",
+        "untracked_section": "Незареєстровані ярлики й порти ({0})",
+        "untracked_badge": "Не зареєстровано",
+        "release_changed_badge": "РОЗДАЧУ ЗМІНЕНО",
+        "catalog_older_badge": "КАТАЛОГ СТАРІШИЙ",
+        "release_version": "Версія в каталозі: {0}",
+        "installed_release": "Установлена версія: {0}",
+        "release_changed_hint": "У каталозі інша роздача. Це не означає, що версія гри новіша. Перед перевстановленням перевірте вибраний варіант.",
+        "version_unavailable_hint": "Неможливо надійно порівняти встановлену роздачу з каталогом: у записі може бракувати версії або ідентифікатора роздачі.",
+        "catalog_older_hint": "Версія в каталозі старіша за встановлену. Перевстановлення може понизити версію порту.",
+        "review_update_btn": "Перевірити оновлення",
+        "release_changes": "Змінених роздач портів: {0}",
+        "preview_variant": "Варіант: {0}",
+        "variant_missing_hint": "Установлений варіант «{0}» не знайдено однозначно в цій роздачі. Перед установленням перевірте варіант заміни.",
+        "error_variant_unavailable": "Вибраний варіант більше недоступний. Відкрийте роздачу та виберіть варіант знову.",
+        "update_separately": "Відкрийте кожен порт, щоб перевірити варіант і оновити його.",
+        "forwarder_only_warning": "Це реліз хоумбрю-порту! Ви вибрали лише ярлик (.nsp) без папки з даними гри.\n\nЗапуск самого ярлика без файлів порту завершиться помилкою. Завантажити попри це?",
+        "forwarder_only_continue": "Завантажити все одно"
     },
     "plural": {
         "games_one": "{0} гра",
@@ -1614,7 +1643,9 @@
         "sec_on_console": "НА КОНСОЛІ",
         "sysmodule_reboot_chip": "Після перезавантаження",
         "sysmodules_note_fmt": "{0} — запустити або зупинити зараз, {1} — автозапуск при увімкненні",
-        "sysmodules_note_reboot_fmt": "{0} — автозапуск при увімкненні. Запуск і зупинка працюють лише на консолі"
+        "sysmodules_note_reboot_fmt": "{0} — автозапуск при увімкненні. Запуск і зупинка працюють лише на консолі",
+        "btn_apply_store_release": "Установити версію з магазину",
+        "confirm_store_release": "Замінити файли програми версією з магазину {} {}? Це працює, навіть якщо встановлена версія невідома. Старі неперелічені файли збережуться."
     },
     "modcd": {
         "dialog_title": "Моди в ModCD",
@@ -1681,7 +1712,20 @@
         "category_strategy_rts": "Стратегії в реальному часі",
         "category_action_fps": "Екшени від першої особи",
         "category_action_tps": "Екшени від третьої особи",
-        "category_erotic": "Еротичні ігри"
+        "category_erotic": "Еротичні ігри",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — запуск PC-ігор (Wine-NX)",
+        "autorun_desc": "Офіційний пакет середовища Wine-NX (qret/autorun) для запуску Windows-ігор на Nintendo Switch. Встановлюється в sdmc:/switch/wine/.",
+        "autorun_card_title": "Середовище запуску Windows-ігор (Wine-NX)",
+        "autorun_card_desc": "Завантажує останній архів qret/autorun і розпаковує wine-nx-runtime.nro у sdmc:/switch/wine/. Під час видалення папка drive_c і ваші ігри зберігаються.",
+        "autorun_status_installed": "Встан.",
+        "autorun_status_update": "Оновити",
+        "autorun_status_install": "Не вст.",
+        "autorun_btn_install": "Встановити Autorun",
+        "autorun_btn_update": "Оновити Autorun",
+        "autorun_btn_manage": "Керування Autorun",
+        "autorun_dialog_msg": "Autorun (Wine-NX) встановлено у sdmc:/switch/wine/. Під час видалення прибираються лише файли середовища, а ваші ігри у drive_c зберігаються.",
+        "autorun_deleted_safe": "Середовище Autorun видалено (drive_c збережено)"
     },
     "keyboard": {
         "space": "Пробіл",

@@ -33,4 +33,30 @@ int main() {
         "испанский (spa); итальянский (ita); португальский бразильский (por-br)") ==
         (LangRus | LangEng | LangGer | LangFra | LangSpa | LangIta | LangPor));
     assert(metadataLanguageMask("русский (официальный перевод) [rus]") == LangRus);
+
+    // Preferred locale -> language mask
+    assert(localeToPreferredLanguageMask("ru") == LangRus);
+    assert(localeToPreferredLanguageMask("ru-RU") == LangRus);
+    assert(localeToPreferredLanguageMask("en-US") == LangEng);
+    assert(localeToPreferredLanguageMask("zh-Hans") == LangChinese);
+    assert(localeToPreferredLanguageMask("zh-Hant") == LangChinese);
+    assert(localeToPreferredLanguageMask("zh_hans") == LangChinese);
+    assert(localeToPreferredLanguageMask("pt-BR") == LangPor);
+    assert(localeToPreferredLanguageMask("pt_br") == LangPor);
+    assert(localeToPreferredLanguageMask("ja") == LangJpn);
+    assert(localeToPreferredLanguageMask("ua") == LangUkr);
+    assert(localeToPreferredLanguageMask("uk") == LangUkr);
+    assert(localeToPreferredLanguageMask("auto") == 0);
+    assert(localeToPreferredLanguageMask("") == 0);
+
+    // TitleDB canonical CSV strings (case-folded by callers via toLowerUtf8)
+    const auto csvMask = metadataLanguageMask("zh-hans,zh-hant,en,ja,ru");
+    assert((csvMask & LangChs) != 0);
+    assert((csvMask & LangCht) != 0);
+    assert((csvMask & LangEng) != 0);
+    assert((csvMask & LangJpn) != 0);
+    assert((csvMask & LangRus) != 0);
+    assert(formatLanguageMaskList(csvMask, false) == "CHS, CHT, ENG, RUS, JPN");
+    assert(formatLanguageMaskList(csvMask, true, false) == "简中, 繁中, ENG, RUS, JPN");
+    assert(formatLanguageMaskList(csvMask, true, true) == "簡中, 繁中, ENG, RUS, JPN");
 }

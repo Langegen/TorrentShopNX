@@ -546,7 +546,8 @@
         "comp_total_size": "Tamaño total: {0}",
         "comp_none": "No se encontraron componentes",
         "comp_confirm_delete_base": "Eliminar el juego base lo borrará por completo de la consola.\n¿Continuar?",
-        "comp_mods_label": "Mods"
+        "comp_mods_label": "Mods",
+        "badge_no_update_download": "Sin archivo de actualización"
     },
     "filter": {
         "sort_label": "Ordenar por",
@@ -593,7 +594,9 @@
         "sort_downloads_asc": "Por descargas (menos primero)",
         "sort_date_desc": "Por fecha (más recientes)",
         "sort_date_asc": "Por fecha (más antiguos)",
-        "lang_ara": "Árabe incluido (ARA)"
+        "lang_ara": "Árabe incluido (ARA)",
+        "lang_chs": "Chino simplificado (CHS)",
+        "lang_cht": "Chino tradicional (CHT)"
     },
     "settings": {
         "title": "Ajustes",
@@ -841,7 +844,14 @@
         "use_builtin_keyboard_hint": "Usar el teclado integrado en pantalla en lugar del teclado del sistema de Nintendo Switch (ayuda en firmwares donde el teclado del sistema reinicia la consola).",
         "battery_auto_pause": "Pausa automática con batería baja",
         "battery_auto_pause_off": "Desactivado",
-        "download_complete_sound": "Sonido al completar descarga"
+        "download_complete_sound": "Sonido al completar descarga",
+        "catalog_mirror": "Espejo de catálogo y carátulas",
+        "catalog_mirror_auto": "Automático",
+        "catalog_mirror_github": "GitHub primero",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN (para China)",
+        "catalog_mirror_gitlab": "GitLab / GitVerse primero",
+        "prefer_mse": "Preferir cifrado (MSE)",
+        "prefer_mse_hint": "Usar cifrado de protocolo BitTorrent (MSE/PE) primero para evitar limitaciones del operador (útil en China); vuelve a texto plano automáticamente si el par lo rechaza."
     },
     "applet": {
         "title": "Modo Applet detectado",
@@ -1121,7 +1131,9 @@
         "hero_tico_hint": "El emulador se instala automáticamente",
         "not_cached_title": "Catálogo de consola aún no descargado",
         "not_cached_sub": "Abre el catálogo para descargar juegos y carátulas",
-        "download_and_open": "Descargar y abrir"
+        "download_and_open": "Descargar y abrir",
+        "vita_fw_sony_failed_msg": "¡Vita3K está instalado! No se pudo descargar el firmware desde los servidores de Sony; puedes descargarlo directamente dentro de Vita3K.",
+        "emu_not_found": "Paquete de emulador no encontrado"
     },
     "dashboard": {
         "catalog_title": "NOVEDADES DEL CATÁLOGO",
@@ -1378,7 +1390,24 @@
         "variant_all": "Todas las versiones",
         "variant_default": "Instalación estándar",
         "variant_folder": "Versión «{0}»",
-        "preview_data_note": "El port requiere archivos de datos del juego en la SD y sys-patch para accesos directos"
+        "preview_data_note": "El port requiere archivos de datos del juego en la SD y sys-patch para accesos directos",
+        "untracked_section": "Accesos directos y ports sin registrar ({0})",
+        "untracked_badge": "Sin registrar",
+        "release_changed_badge": "PAQUETE CAMBIADO",
+        "catalog_older_badge": "CATÁLOGO ANTERIOR",
+        "release_version": "Versión del catálogo: {0}",
+        "installed_release": "Versión instalada: {0}",
+        "release_changed_hint": "El catálogo contiene un paquete diferente. Esto no garantiza una versión más reciente del juego. Revisa la variante antes de reinstalar.",
+        "version_unavailable_hint": "No se pueden comparar las versiones con fiabilidad: puede faltar la versión o el identificador del paquete instalado.",
+        "catalog_older_hint": "La versión del catálogo es anterior a la instalada. Reinstalar puede reducir la versión del port.",
+        "review_update_btn": "Revisar actualización",
+        "release_changes": "Ports modificados: {0}",
+        "preview_variant": "Variante: {0}",
+        "variant_missing_hint": "No se encontró una coincidencia única para la variante instalada «{0}». Revisa la variante de reemplazo antes de instalar.",
+        "error_variant_unavailable": "La variante seleccionada ya no está disponible. Abre el paquete y vuelve a elegir una variante.",
+        "update_separately": "Abre cada port para revisar su variante y actualizarlo.",
+        "forwarder_only_warning": "¡Este lanzamiento es un port homebrew! Solo seleccionaste el acceso directo (.nsp) sin la carpeta de datos.\n\nAbrir solo el NSP sin los datos del port producirá un error. ¿Continuar de todos modos?",
+        "forwarder_only_continue": "Descargar igual"
     },
     "plural": {
         "games_one": "{0} juego",
@@ -1614,7 +1643,9 @@
         "sec_on_console": "EN CONSOLA",
         "sysmodule_reboot_chip": "Requiere reinicio",
         "sysmodules_note_fmt": "{0} — iniciar o detener ahora, {1} — inicio automático",
-        "sysmodules_note_reboot_fmt": "{0} — inicio automático. El control en vivo solo funciona en consola"
+        "sysmodules_note_reboot_fmt": "{0} — inicio automático. El control en vivo solo funciona en consola",
+        "btn_apply_store_release": "Instalar versión de la tienda",
+        "confirm_store_release": "¿Reemplazar los archivos actuales del programa con la versión de la tienda {} {}? También funciona si se desconoce la versión instalada. Se conservan los archivos antiguos no incluidos."
     },
     "modcd": {
         "dialog_title": "Mods en ModCD",
@@ -1681,7 +1712,20 @@
         "category_strategy_rts": "Estrategia en tiempo real",
         "category_action_fps": "Acción en primera persona",
         "category_action_tps": "Acción en tercera persona",
-        "category_erotic": "Juegos eróticos"
+        "category_erotic": "Juegos eróticos",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — Entorno PC (Wine-NX)",
+        "autorun_desc": "Paquete Wine-NX (qret/autorun) para ejecutar juegos de Windows en Nintendo Switch. Se instala en sdmc:/switch/wine/.",
+        "autorun_card_title": "Entorno para juegos de Windows (Wine-NX)",
+        "autorun_card_desc": "Descarga la última versión de qret/autorun y extrae wine-nx-runtime.nro en sdmc:/switch/wine/. Al desinstalar se conserva drive_c.",
+        "autorun_status_installed": "Instalado",
+        "autorun_status_update": "Actualizar",
+        "autorun_status_install": "Instalar",
+        "autorun_btn_install": "Instalar Autorun",
+        "autorun_btn_update": "Actualizar Autorun",
+        "autorun_btn_manage": "Gestionar Autorun",
+        "autorun_dialog_msg": "Autorun (Wine-NX) está instalado en sdmc:/switch/wine/. Al eliminar solo se borran los archivos del entorno; drive_c se mantiene intacto.",
+        "autorun_deleted_safe": "Autorun eliminado (drive_c conservado)"
     },
     "keyboard": {
         "space": "Espacio",

@@ -1,8 +1,10 @@
 #pragma once
 
-#include <string>
-#include <vector>
 #include <algorithm>
+#include <atomic>
+#include <string>
+#include <string_view>
+#include <vector>
 #include "../utils/log.h"
 
 namespace catalog {
@@ -10,32 +12,213 @@ namespace catalog {
 constexpr const char* kGitLabCatalogBaseUrl = "https://gitlab.com/i3sey/catalog-data/-/raw/main/";
 constexpr const char* kGitVerseCatalogBaseUrl = "https://gitverse.ru/api/repos/i3sey/catalog-data/raw/branch/main/";
 
+enum class MirrorPreference {
+    Auto = 0,
+    GitHub = 1,
+    JsDelivr = 2,
+    GitLabMirror = 3,
+};
+
 namespace detail {
 
-inline std::vector<std::string> buildMirrorUrls(const std::string& originalUrl, const char* mirrorSubdir) {
+enum class MirrorHostKind : int {
+    None = 0,
+    GitHub = 1,
+    JsDelivr = 2,
+    GitLab = 3,
+    GitVerse = 4,
+};
+
+inline std::atomic<int>& mirrorPreferenceStorage() {
+    static std::atomic<int> pref{static_cast<int>(MirrorPreference::Auto)};
+    return pref;
+}
+
+inline std::atomic<bool>& preferChinaMirrorsStorage() {
+    static std::atomic<bool> prefer{false};
+    return prefer;
+}
+
+inline std::atomic<int>& sessionWinnerStorage() {
+    static std::atomic<int> winner{static_cast<int>(MirrorHostKind::None)};
+    return winner;
+}
+
+inline MirrorHostKind classifyUrlHost(std::string_view url) {
+    if (url.rfind("https://raw.githubusercontent.com/", 0) == 0) return MirrorHostKind::GitHub;
+    if (url.rfind("https://fastly.jsdelivr.net/", 0) == 0 ||
+        url.rfind("https://cdn.jsdelivr.net/", 0) == 0) return MirrorHostKind::JsDelivr;
+    if (url.rfind("https://gitlab.com/", 0) == 0) return MirrorHostKind::GitLab;
+    if (url.rfind("https://gitverse.ru/", 0) == 0) return MirrorHostKind::GitVerse;
+    return MirrorHostKind::None;
+}
+
+inline void appendUnique(std::vector<std::string>& out, const std::string& url) {
+    if (url.empty()) return;
+    if (std::find(out.begin(), out.end(), url) == out.end()) {
+        out.push_back(url);
+    }
+}
+
+inline void appendUniqueAll(std::vector<std::string>& out, const std::vector<std::string>& urls) {
+    for (const auto& u : urls) appendUnique(out, u);
+}
+
+} // namespace detail
+
+inline MirrorPreference parseMirrorPreference(std::string_view raw) {
+    if (raw == "github") return MirrorPreference::GitHub;
+    if (raw == "jsdelivr") return MirrorPreference::JsDelivr;
+    if (raw == "gitlab") return MirrorPreference::GitLabMirror;
+    return MirrorPreference::Auto;
+}
+
+inline const char* mirrorPreferenceToString(MirrorPreference pref) {
+    switch (pref) {
+        case MirrorPreference::GitHub: return "github";
+        case MirrorPreference::JsDelivr: return "jsdelivr";
+        case MirrorPreference::GitLabMirror: return "gitlab";
+        case MirrorPreference::Auto: return "auto";
+    }
+    return "auto";
+}
+
+inline void setMirrorPreference(MirrorPreference pref) {
+    detail::mirrorPreferenceStorage().store(static_cast<int>(pref), std::memory_order_relaxed);
+}
+
+inline MirrorPreference getMirrorPreference() {
+    return static_cast<MirrorPreference>(detail::mirrorPreferenceStorage().load(std::memory_order_relaxed));
+}
+
+inline void setPreferChinaMirrors(bool prefer) {
+    detail::preferChinaMirrorsStorage().store(prefer, std::memory_order_relaxed);
+}
+
+inline bool getPreferChinaMirrors() {
+    return detail::preferChinaMirrorsStorage().load(std::memory_order_relaxed);
+}
+
+inline void recordMirrorSuccess(std::string_view url) {
+    const auto kind = detail::classifyUrlHost(url);
+    if (kind != detail::MirrorHostKind::None) {
+        detail::sessionWinnerStorage().store(static_cast<int>(kind), std::memory_order_relaxed);
+    }
+}
+
+inline void resetMirrorSessionState() {
+    detail::sessionWinnerStorage().store(static_cast<int>(detail::MirrorHostKind::None), std::memory_order_relaxed);
+}
+
+inline bool shouldPreferJsDelivr() {
+    const auto pref = getMirrorPreference();
+    if (pref == MirrorPreference::JsDelivr) return true;
+    if (pref != MirrorPreference::Auto) return false;
+    const auto winner = static_cast<detail::MirrorHostKind>(
+        detail::sessionWinnerStorage().load(std::memory_order_relaxed));
+    if (winner == detail::MirrorHostKind::JsDelivr) return true;
+    return winner == detail::MirrorHostKind::None && getPreferChinaMirrors();
+}
+
+inline std::vector<std::string> toJsDelivrUrls(const std::string& rawGithubUrl) {
+    constexpr std::string_view kPrefix = "https://raw.githubusercontent.com/";
+    if (rawGithubUrl.rfind(kPrefix, 0) != 0) return {};
+
+    std::string rest = rawGithubUrl.substr(kPrefix.size());
+    const size_t qpos = rest.find('?');
+    if (qpos != std::string::npos) rest = rest.substr(0, qpos);
+
+    const size_t s1 = rest.find('/');
+    if (s1 == std::string::npos || s1 == 0) return {};
+    const std::string owner = rest.substr(0, s1);
+
+    const size_t s2 = rest.find('/', s1 + 1);
+    if (s2 == std::string::npos || s2 == s1 + 1) return {};
+    const std::string repo = rest.substr(s1 + 1, s2 - (s1 + 1));
+
+    std::string branchAndPath = rest.substr(s2 + 1);
+    constexpr std::string_view kRefsHeads = "refs/heads/";
+    if (branchAndPath.rfind(kRefsHeads, 0) == 0) {
+        branchAndPath = branchAndPath.substr(kRefsHeads.size());
+    }
+    const size_t s3 = branchAndPath.find('/');
+    if (s3 == std::string::npos || s3 == 0 || s3 + 1 >= branchAndPath.size()) return {};
+
+    const std::string branch = branchAndPath.substr(0, s3);
+    const std::string filePath = branchAndPath.substr(s3 + 1);
+    const std::string ghSlug = owner + "/" + repo + "@" + branch + "/" + filePath;
+    return {
+        "https://fastly.jsdelivr.net/gh/" + ghSlug,
+        "https://cdn.jsdelivr.net/gh/" + ghSlug,
+    };
+}
+
+namespace detail {
+
+inline std::vector<std::string> buildMirrorUrls(const std::string& originalUrl,
+                                                const char* mirrorSubdir,
+                                                bool includeCatalogMirrors = true) {
     std::vector<std::string> urls;
     if (originalUrl.empty()) return urls;
 
-    urls.push_back(originalUrl);
+    const std::vector<std::string> jsDelivr = toJsDelivrUrls(originalUrl);
+    std::string gitlabUrl;
+    std::string gitverseUrl;
 
-    size_t lastSlash = originalUrl.find_last_of("/\\");
-    std::string filename = (lastSlash != std::string::npos) ? originalUrl.substr(lastSlash + 1) : originalUrl;
+    if (includeCatalogMirrors) {
+        const size_t lastSlash = originalUrl.find_last_of("/\\");
+        std::string filename = (lastSlash != std::string::npos) ? originalUrl.substr(lastSlash + 1) : originalUrl;
+        const size_t queryPos = filename.find('?');
+        if (queryPos != std::string::npos) filename = filename.substr(0, queryPos);
 
-    size_t queryPos = filename.find('?');
-    if (queryPos != std::string::npos) {
-        filename = filename.substr(0, queryPos);
+        if (!filename.empty() && filename.find(".json") != std::string::npos) {
+            const std::string rel = std::string(mirrorSubdir) + filename;
+            gitlabUrl = std::string(kGitLabCatalogBaseUrl) + rel;
+            gitverseUrl = std::string(kGitVerseCatalogBaseUrl) + rel;
+        }
     }
 
-    if (!filename.empty() && filename.find(".json") != std::string::npos) {
-        const std::string rel = std::string(mirrorSubdir) + filename;
-        std::string gitlabUrl = std::string(kGitLabCatalogBaseUrl) + rel;
-        if (std::find(urls.begin(), urls.end(), gitlabUrl) == urls.end()) {
-            urls.push_back(gitlabUrl);
-        }
+    const auto pref = getMirrorPreference();
+    const auto winner = static_cast<MirrorHostKind>(sessionWinnerStorage().load(std::memory_order_relaxed));
 
-        std::string gitverseUrl = std::string(kGitVerseCatalogBaseUrl) + rel;
-        if (std::find(urls.begin(), urls.end(), gitverseUrl) == urls.end()) {
-            urls.push_back(gitverseUrl);
+    if (pref == MirrorPreference::JsDelivr) {
+        appendUniqueAll(urls, jsDelivr);
+        appendUnique(urls, originalUrl);
+        appendUnique(urls, gitlabUrl);
+        appendUnique(urls, gitverseUrl);
+    } else if (pref == MirrorPreference::GitLabMirror) {
+        appendUnique(urls, gitlabUrl);
+        appendUnique(urls, gitverseUrl);
+        appendUnique(urls, originalUrl);
+        appendUniqueAll(urls, jsDelivr);
+    } else if (pref == MirrorPreference::GitHub) {
+        appendUnique(urls, originalUrl);
+        appendUniqueAll(urls, jsDelivr);
+        appendUnique(urls, gitlabUrl);
+        appendUnique(urls, gitverseUrl);
+    } else {
+        // MirrorPreference::Auto
+        if (winner == MirrorHostKind::JsDelivr ||
+            (winner == MirrorHostKind::None && getPreferChinaMirrors())) {
+            appendUniqueAll(urls, jsDelivr);
+            appendUnique(urls, originalUrl);
+            appendUnique(urls, gitlabUrl);
+            appendUnique(urls, gitverseUrl);
+        } else if (winner == MirrorHostKind::GitLab) {
+            appendUnique(urls, gitlabUrl);
+            appendUnique(urls, gitverseUrl);
+            appendUniqueAll(urls, jsDelivr);
+            appendUnique(urls, originalUrl);
+        } else if (winner == MirrorHostKind::GitVerse) {
+            appendUnique(urls, gitverseUrl);
+            appendUnique(urls, gitlabUrl);
+            appendUniqueAll(urls, jsDelivr);
+            appendUnique(urls, originalUrl);
+        } else {
+            appendUnique(urls, originalUrl);
+            appendUniqueAll(urls, jsDelivr);
+            appendUnique(urls, gitlabUrl);
+            appendUnique(urls, gitverseUrl);
         }
     }
 
@@ -44,18 +227,22 @@ inline std::vector<std::string> buildMirrorUrls(const std::string& originalUrl, 
 
 } // namespace detail
 
-// Returns ordered fallback URLs for a given catalog file / URL:
-// 1. Primary URL (GitHub / custom user URL)
-// 2. GitLab mirror (https://gitlab.com/i3sey/catalog-data/)
-// 3. GitVerse mirror (https://gitverse.ru/i3sey/catalog-data)
+// Returns ordered fallback URLs for a given catalog / collection file URL:
+// GitHub primary, jsDelivr CDN (fastly + cdn), GitLab mirror, GitVerse mirror.
 inline std::vector<std::string> getFallbackUrls(const std::string& originalUrl) {
-    return detail::buildMirrorUrls(originalUrl, "");
+    return detail::buildMirrorUrls(originalUrl, "", true);
 }
 
 // Same mirror order for files stored under retro/data/ on i3sey/catalog-data
 // (console_games_stats.json, emulators.json, and <console>_games.json).
 inline std::vector<std::string> getRetroDataFallbackUrls(const std::string& originalUrl) {
-    return detail::buildMirrorUrls(originalUrl, "retro/data/");
+    return detail::buildMirrorUrls(originalUrl, "retro/data/", true);
+}
+
+// Mirror list for GitHub-hosted files that are NOT mirrored on i3sey/catalog-data
+// (e.g. PC catalog JSONs, subforums.json, pc_games_stats.json).
+inline std::vector<std::string> getGithubMirrorFallbackUrls(const std::string& originalUrl) {
+    return detail::buildMirrorUrls(originalUrl, "", false);
 }
 
 } // namespace catalog

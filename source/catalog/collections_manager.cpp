@@ -149,6 +149,7 @@ bool CollectionsManager::loadCollection(const CollectionInfo& info,
             util::logLine("collections: fetching " + info.id + " from " + u);
             auto res = http.httpGet(u);
             if (res.status_code == 200 && !res.body.empty()) {
+                catalog::recordMirrorSuccess(u);
                 writeTextFile(cache_path, res.body);
                 body = res.body;
                 from_cache = false;

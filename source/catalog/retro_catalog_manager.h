@@ -87,7 +87,8 @@ public:
 
     bool refreshConsoleCatalog(const std::string& console_id,
                                std::vector<Game>& out_games,
-                               std::function<void(float progress, const std::string& status)> progress_cb = nullptr);
+                               std::function<void(float progress, const std::string& status)> progress_cb = nullptr,
+                               const std::atomic<bool>* cancel_flag = nullptr);
 
     bool updateAllConsoleCatalogs(bool only_cached,
                                   std::function<void(int current, int total, const std::string& console_name)> progress_cb = nullptr,

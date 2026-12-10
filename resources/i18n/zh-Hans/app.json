@@ -546,7 +546,8 @@
         "comp_total_size": "总大小：{0}",
         "comp_none": "未找到组件",
         "comp_confirm_delete_base": "删除基础游戏将从主机中彻底移除该游戏。\n是否继续？",
-        "comp_mods_label": "MOD"
+        "comp_mods_label": "MOD",
+        "badge_no_update_download": "暂无可下载更新"
     },
     "filter": {
         "sort_label": "排序方式",
@@ -593,7 +594,9 @@
         "sort_downloads_asc": "按下载量 (从少到多)",
         "sort_date_desc": "按添加日期 (从新到旧)",
         "sort_date_asc": "按添加日期 (从旧到新)",
-        "lang_ara": "包含阿拉伯语 (ARA)"
+        "lang_ara": "包含阿拉伯语 (ARA)",
+        "lang_chs": "简体中文 (CHS)",
+        "lang_cht": "繁体中文 (CHT)"
     },
     "settings": {
         "title": "设置",
@@ -841,7 +844,14 @@
         "use_builtin_keyboard_hint": "使用应用内置的屏幕键盘代替 Nintendo Switch 系统键盘（适用于调用系统键盘会导致主机重启的系统固件）。",
         "battery_auto_pause": "低电量自动暂停",
         "battery_auto_pause_off": "关闭",
-        "download_complete_sound": "下载完成提示音"
+        "download_complete_sound": "下载完成提示音",
+        "catalog_mirror": "目录与封面镜像源",
+        "catalog_mirror_auto": "自动（优先可用源）",
+        "catalog_mirror_github": "GitHub 优先",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN（国内推荐）",
+        "catalog_mirror_gitlab": "GitLab / GitVerse 优先",
+        "prefer_mse": "优先使用协议加密 (MSE)",
+        "prefer_mse_hint": "优先尝试 BitTorrent 协议加密 (MSE/PE) 连接，可缓解国内运营商限速；若对方不支持会自动回退为普通连接。"
     },
     "applet": {
         "title": "当前运行在 Applet 模式",
@@ -1121,7 +1131,9 @@
         "hero_tico_hint": "模拟器将自动安装",
         "not_cached_title": "尚未下载该主机目录",
         "not_cached_sub": "打开目录即可下载游戏列表与封面",
-        "download_and_open": "下载并打开"
+        "download_and_open": "下载并打开",
+        "vita_fw_sony_failed_msg": "Vita3K 已安装！无法从 Sony 服务器下载固件，您可以直接在 Vita3K 内部下载并安装固件。",
+        "emu_not_found": "未找到模拟器安装包"
     },
     "dashboard": {
         "catalog_title": "目录新品",
@@ -1378,7 +1390,24 @@
         "variant_all": "全部版本",
         "variant_default": "标准安装",
         "variant_folder": "版本“{0}”",
-        "preview_data_note": "移植版需要 SD 卡上的游戏原版数据文件以及用于快捷方式的 sys-patch"
+        "preview_data_note": "移植版需要 SD 卡上的游戏原版数据文件以及用于快捷方式的 sys-patch",
+        "untracked_section": "未登记的快捷方式与移植 ({0})",
+        "untracked_badge": "未登记",
+        "release_changed_badge": "发布内容已变更",
+        "catalog_older_badge": "目录版本较旧",
+        "release_version": "目录版本：{0}",
+        "installed_release": "已安装版本：{0}",
+        "release_changed_hint": "目录中的发布内容与已安装内容不同，但无法据此确定游戏版本更新。重新安装前请确认所选变体。",
+        "version_unavailable_hint": "无法可靠比较已安装内容与目录版本；安装记录可能缺少版本号或发布标识。",
+        "catalog_older_hint": "目录版本低于已安装版本，重新安装可能导致移植游戏降级。",
+        "review_update_btn": "查看更新",
+        "release_changes": "移植发布变更：{0}",
+        "preview_variant": "变体：{0}",
+        "variant_missing_hint": "无法在此发布中匹配已安装的变体“{0}”。安装前请确认替换的变体。",
+        "error_variant_unavailable": "所选变体已不可用，请打开发布页面并重新选择变体。",
+        "update_separately": "请逐个打开移植游戏，确认变体后更新。",
+        "forwarder_only_warning": "这是自制移植版游戏！您仅选择了桌面快捷方式 (.nsp)，未包含游戏数据文件夹。\n\n缺少数据文件时直接启动会报错退出。仍要下载吗？",
+        "forwarder_only_continue": "仍然下载"
     },
     "plural": {
         "games_one": "{0} 款游戏",
@@ -1614,7 +1643,9 @@
         "sec_on_console": "主机管理",
         "sysmodule_reboot_chip": "需重启生效",
         "sysmodules_note_fmt": "{0} 立即启停，{1} 切换开机自启",
-        "sysmodules_note_reboot_fmt": "{0} 切换开机自启。实时启停仅在主机上可用"
+        "sysmodules_note_reboot_fmt": "{0} 切换开机自启。实时启停仅在主机上可用",
+        "btn_apply_store_release": "安装商店版本",
+        "confirm_store_release": "将用商店提供的 {} {} 替换当前程序文件。即使当前版本不明也可继续，不会清理旧文件。确认安装？"
     },
     "modcd": {
         "dialog_title": "ModCD 中的模组",
@@ -1681,7 +1712,20 @@
         "category_strategy_rts": "即时战略",
         "category_action_fps": "第一人称动作游戏",
         "category_action_tps": "第三人称动作游戏",
-        "category_erotic": "成人游戏"
+        "category_erotic": "成人游戏",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — PC 游戏运行环境 (Wine-NX)",
+        "autorun_desc": "用于在 Nintendo Switch 上运行 Windows 游戏的 Wine-NX 环境 (qret/autorun)，将安装至 sdmc:/switch/wine/。",
+        "autorun_card_title": "Windows 游戏运行环境 (Wine-NX)",
+        "autorun_card_desc": "下载最新版 qret/autorun 并解压至 sdmc:/switch/wine/。卸载时会自动保留 drive_c 中的游戏。",
+        "autorun_status_installed": "已安装",
+        "autorun_status_update": "更新",
+        "autorun_status_install": "未安装",
+        "autorun_btn_install": "安装 Autorun",
+        "autorun_btn_update": "更新 Autorun",
+        "autorun_btn_manage": "管理 Autorun",
+        "autorun_dialog_msg": "Autorun (Wine-NX) 已安装到 sdmc:/switch/wine/。卸载仅删除运行库文件，drive_c 会保留。",
+        "autorun_deleted_safe": "已移除 Autorun 运行环境（已保留 drive_c）"
     },
     "keyboard": {
         "space": "空格",

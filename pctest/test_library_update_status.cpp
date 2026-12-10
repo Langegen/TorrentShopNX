@@ -26,4 +26,33 @@ int main() {
     assert(!isUnverifiedLibraryUpdate(GameUpdateStatus::UpToDate));
     assert(!isUnverifiedLibraryUpdate(GameUpdateStatus::UpdateIgnored));
     assert(!isUnverifiedLibraryUpdate(GameUpdateStatus::NotInstalled));
+
+    // Issue #82 regression: two magnetless/metadata-only higher releases ahead
+    // of a usable torrent release must not consume the probe slots.
+    struct MockTitle {
+        uint64_t app_id = 0;
+        std::string version;
+        uint32_t update_version = 0;
+        bool update_known = false;
+    };
+    struct MockRelease {
+        std::string version;
+        uint32_t update_version = 0;
+        std::string magnet;
+        std::vector<MockTitle> titles;
+    };
+    const uint64_t app = 0x0100000000010000ULL;
+    const std::string goodMagnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+    const std::string goodMagnet2 = "magnet:?xt=urn:btih:fedcba9876543210fedcba9876543210fedcba98";
+    std::vector<MockRelease> releases = {
+        {"3.0.0", 196608, "", {}},                                        // metadata-only (no magnet)
+        {"2.5.0", 131072, "https://example.invalid/update.nsp", {}},      // non-torrent URI
+        {"2.0.0", 131072, goodMagnet, {}},                                // 1st usable torrent!
+        {"1.0.0", 65536, goodMagnet2, {}},                                // same as installed (skipped)
+        {"2.1.0", 131072, goodMagnet2, {}},                               // 2nd usable torrent!
+    };
+    auto picks = ui::selectUpdateProbeCandidates(releases, app, "1.0.0", 65536, 2);
+    assert(picks.size() == 2);
+    assert(picks[0] == 2);
+    assert(picks[1] == 4);
 }

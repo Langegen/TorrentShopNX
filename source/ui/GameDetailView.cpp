@@ -26,6 +26,7 @@
 #include "../catalog/modcd_index.hpp"
 #include "../config/config.h"
 #include "../installer/PortInstallPlanner.hpp"
+#include "../installer/installed_ports.h"
 #include "../utils/file_ops.h"
 #include <yoga/Yoga.h>
 #include <algorithm>
@@ -230,8 +231,25 @@ void GameDetailView::onContentAvailable() {
             util::metadataDateFromTimestamp(statsData->registered_at), locale));
     }
     addMeta("app/detail_meta/version", catalog::versionLabel(game_.version, game_.update_version));
-    // Keep complete interface/text language and any catalog-provided notes visible.
-    addMeta("app/detail_meta/interface", game_.interface_lang, utf8Length(game_.interface_lang) > 40);
+    // Keep complete interface/text language and any catalog-provided notes visible,
+    // enriched with any extra languages discovered from TitleDB.
+    std::string ifaceDisplay = util::isPlaceholderValue(game_.interface_lang) ? std::string() : game_.interface_lang;
+    if (!util::isPlaceholderValue(game_.languages)) {
+        const std::string uiLow = util::toLowerUtf8(locale);
+        const bool chineseUi = uiLow.rfind("zh", 0) == 0;
+        const bool traditionalUi = (uiLow == "zh-hant" || uiLow == "zh-tw" || uiLow == "zh-hk" || uiLow == "zh-mo");
+        const auto ifaceMask = util::isPlaceholderValue(game_.interface_lang)
+                                   ? util::LanguageMask(0)
+                                   : util::metadataLanguageMask(util::toLowerUtf8(game_.interface_lang));
+        const auto langsMask = util::metadataLanguageMask(util::toLowerUtf8(game_.languages));
+        const auto extraMask = langsMask & ~ifaceMask & ~util::LangMulti;
+        const std::string extraText = util::formatLanguageMaskList(extraMask, chineseUi, traditionalUi);
+        if (!extraText.empty()) {
+            if (ifaceDisplay.empty()) ifaceDisplay = extraText;
+            else ifaceDisplay += " (+ " + extraText + ")";
+        }
+    }
+    addMeta("app/detail_meta/interface", ifaceDisplay, utf8Length(ifaceDisplay) > 40);
     // Last; only a still long value gets a row of its own
     const std::string format = compactImageFormat(game_.image_format);
     addMeta("app/detail_meta/format", format, utf8Length(format) > 40);
@@ -424,14 +442,10 @@ void GameDetailView::onContentAvailable() {
         }
     }
 
-    // Port installed by the auto-installer (has a manifest)
-    if ((isHomebrewGame(game_) || isHomebrewPort(game_)) && ui::isPortInstalled(game_)) {
-        btnDownload->setText("app/ports/installed_btn"_i18n);
-    }
-
     // Add language badge
-    // Same text and color as the catalog cards (RUS red, ENG blue, MULTI violet)
-    GameLangBadge langInfo = getGameLangBadge(game_.interface_lang, locale);
+    // Same text and color as the catalog cards
+    const std::string badgeLocale = getActiveBadgeLocale();
+    GameLangBadge langInfo = getGameLangBadge(game_, badgeLocale, locale);
     if (!langInfo.text.empty()) {
         brls::Box* langBadge = new brls::Box();
         langBadge->setPadding(5, 10, 5, 10);
@@ -446,7 +460,7 @@ void GameDetailView::onContentAvailable() {
         langLabel->setTextColor(nvgRGB(255, 255, 255));
         langBadge->addView(langLabel);
 
-        const auto langFilter = catalog::languageFilterForBadge(game_.interface_lang, locale);
+        const auto langFilter = catalog::languageFilterForBadge(game_, badgeLocale);
         if (langFilter != catalog::LanguageFilter::ALL) {
             catalog::FilterSortState st;
             st.lang = langFilter;
@@ -601,12 +615,16 @@ void GameDetailView::onContentAvailable() {
     
     // Buttons Actions
     const bool isPortRelease = retro_console_id_.empty() && (isHomebrewGame(game_) || isHomebrewPort(game_));
-    isPcRelease_ = isPcGame(game_);
+    isPcRelease_ = isPcGame(game_) && !isPortRelease;
     isSwitchRelease_ = retro_console_id_.empty() && !isPortRelease && !isPcRelease_ && catalog::releaseAppId(game_) != 0;
     if (isPortRelease || !retro_console_id_.empty() || isPcRelease_) {
         // Ports, retro games, and PC games: picking files by hand is on X
         btnDownload->registerAction("app/detail/select_files_btn"_i18n, brls::ControllerButton::BUTTON_X,
-                                    [this](brls::View*) {
+                                    [this, isPortRelease](brls::View*) {
+            if (isPortRelease && catalog::portReleaseHash(game_.magnet).empty()) {
+                brls::Application::notify("app/library/badge_no_update_download"_i18n);
+                return true;
+            }
             brls::Application::pushActivity(new FileSelectView(game_, retro_console_id_));
             return true;
         });
@@ -643,14 +661,42 @@ void GameDetailView::onContentAvailable() {
                 ui::startPortInstallFlow(game_);
                 return true;
             }
-            auto* dialog = new brls::Dialog(cleanTitle(game_.title));
+            std::string summary = cleanTitle(game_.title) + "\n\n" +
+                brls::getStr("app/ports/installed_release", portInstalledVersion_.empty() ? "—" : portInstalledVersion_) +
+                "\n" + brls::getStr("app/ports/release_version", game_.version.empty() ? "—" : game_.version);
+            if (!portInstalledVariant_.empty()) {
+                summary += "\n" + brls::getStr("app/ports/preview_variant", portInstalledVariant_);
+            }
+            if (portInstalledAt_ > 0) {
+                char date[32];
+                std::tm* time = std::localtime(&portInstalledAt_);
+                if (time && std::strftime(date, sizeof(date), "%d.%m.%Y", time) > 0)
+                    summary += "\n" + brls::getStr("app/ports/library_installed_on", date);
+            }
+            summary += "\n\n" + portUpdateStatusText(portUpdateStatus_);
+            const std::string hint = portUpdateStatusHint(portUpdateStatus_);
+            if (!hint.empty()) summary += "\n" + hint;
+            auto* content = new brls::Box(brls::Axis::COLUMN);
+            content->setWidth(720);
+            content->setPadding(30, 36, 24, 36);
+            auto* label = new brls::Label();
+            label->setSingleLine(false);
+            label->setIsWrapping(true);
+            label->setFontSize(18);
+            label->setText(summary);
+            content->addView(label);
+            auto* dialog = new brls::Dialog(content);
             dialog->setCancelable(true);
-            dialog->addButton("app/ports/update_btn"_i18n, [this]() { ui::startPortInstallFlow(game_); });
+            if (portUpdateNeedsReview(portUpdateStatus_)) {
+                const auto action = portUpdateStatus_ == catalog::PortUpdateStatus::ReleaseChanged
+                    ? "app/ports/review_update_btn"_i18n : "app/ports/update_btn"_i18n;
+                dialog->addButton(action, [game = game_]() { ui::startPortInstallFlow(game); });
+            }
             auto alive = alive_;
             dialog->addButton("app/ports/uninstall_btn"_i18n, [this, alive]() {
                 ui::confirmPortUninstall(game_, [this, alive](bool ok) {
                     if (ok && alive && *alive && btnDownload) {
-                        btnDownload->setText("app/detail/download_btn"_i18n);
+                        applyPortInstalledState(installer::InstalledPort{}, false);
                     }
                 });
             });
@@ -823,7 +869,23 @@ void GameDetailView::willAppear(bool resetState) {
 }
 
 void GameDetailView::checkInstalled() {
-    if (!isSwitchRelease_ || installCheckRunning_ || !alive_) return;
+    if (installCheckRunning_ || !alive_) return;
+    if (retro_console_id_.empty() && (isHomebrewGame(game_) || isHomebrewPort(game_))) {
+        installCheckRunning_ = true;
+        auto alive = alive_;
+        const std::string key = installer::InstalledPorts::keyFor(game_.topic_id, game_.title);
+        brls::async([this, alive, key]() {
+            installer::InstalledPort port;
+            const bool installed = installer::InstalledPorts::instance().load(key, port);
+            brls::sync([this, alive, port = std::move(port), installed]() {
+                if (!alive || !*alive) return;
+                installCheckRunning_ = false;
+                applyPortInstalledState(port, installed);
+            });
+        });
+        return;
+    }
+    if (!isSwitchRelease_) return;
     installCheckRunning_ = true;
     // Every game of the release: the first one installed decides the badge
     // (Coffee Talk / Episode 2 / Tokyo shows "installed" for any of them).
@@ -843,6 +905,51 @@ void GameDetailView::checkInstalled() {
             applyInstalledState(info, foundApp);
         });
     });
+}
+
+void GameDetailView::applyPortInstalledState(const installer::InstalledPort& port, bool installed) {
+    if (installedBadge_) {
+        badgesBox->removeView(installedBadge_);
+        installedBadge_ = nullptr;
+    }
+    portInstalledVersion_ = installed ? port.version : "";
+    portInstalledVariant_ = installed ? port.variant_title : "";
+    portInstalledAt_ = installed ? port.installed_at : 0;
+    portUpdateStatus_ = catalog::PortUpdateStatus::VersionUnavailable;
+    if (!installed) {
+        btnDownload->setText("app/detail/download_btn"_i18n);
+        btnDownload->setStyle(&brls::BUTTONSTYLE_PRIMARY);
+        return;
+    }
+    portUpdateStatus_ = port.topic_id.empty() ? catalog::PortUpdateStatus::VersionUnavailable
+                                             : catalog::compareInstallablePortRelease(port, game_);
+    const bool actionable = portUpdateNeedsReview(portUpdateStatus_);
+    const bool current = portUpdateStatus_ == catalog::PortUpdateStatus::UpToDate;
+    const NVGcolor color = actionable ? style::stateWarn() : (current ? style::stateOk() : style::textSecondary());
+    installedBadge_ = new brls::Box();
+    installedBadge_->setPadding(5, 10, 5, 10);
+    installedBadge_->setMarginRight(10);
+    installedBadge_->setMarginBottom(10);
+    installedBadge_->setCornerRadius(6);
+    installedBadge_->setBorderThickness(1.0f);
+    installedBadge_->setBorderColor(color);
+    auto* label = new brls::Label();
+    label->setFontSize(14);
+    label->setTextColor(color);
+    label->setText(brls::getStr("app/ports/installed_release", port.version.empty() ? "—" : port.version) +
+                   " • " + portUpdateStatusText(portUpdateStatus_));
+    installedBadge_->addView(label);
+    attachBadgeTap(installedBadge_, []() { brls::Application::pushActivity(new LibraryView()); });
+    badgesBox->addView(installedBadge_, 0);
+
+    if (portUpdateStatus_ == catalog::PortUpdateStatus::UpdateAvailable) {
+        btnDownload->setText(brls::getStr("app/detail/update_to_btn", game_.version));
+    } else if (portUpdateStatus_ == catalog::PortUpdateStatus::ReleaseChanged) {
+        btnDownload->setText("app/ports/review_update_btn"_i18n);
+    } else {
+        btnDownload->setText("app/ports/installed_btn"_i18n);
+    }
+    btnDownload->setStyle(actionable ? &brls::BUTTONSTYLE_PRIMARY : &BUTTONSTYLE_INSTALLED);
 }
 
 void GameDetailView::attachBadgeTap(brls::Box* badge, std::function<void()> onTap) {

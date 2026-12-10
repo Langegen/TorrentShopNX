@@ -24,6 +24,8 @@ struct ImageTask {
     std::string placeholder;
     bool bypassCache = false;
     std::string fallbackUrl;
+    std::vector<std::string> fallbackUrls;
+    std::string diskCacheKey; // original canonical URL for thumbnail disk cache
     int row = -1;
     int col = -1;
     int priorityOverride = 0;
@@ -31,6 +33,7 @@ struct ImageTask {
     // catalog card: keep the picture at its own size instead of the 160x245
     // thumbnail. Uses its own memory-cache key and disk-cache file.
     bool fullSize = false;
+    bool skipDiskCheck = false;
     int retryCount = 0;
     // When the image was first requested, for the [perf] load-latency metric.
     std::chrono::steady_clock::time_point enqueuedAt{};
@@ -76,6 +79,19 @@ public:
                  int priorityOverride = 0,
                  bool fullSize = false);
 
+    void enqueueWithFallbacks(brls::Image* img,
+                              const std::string& url,
+                              const std::string& cacheKey,
+                              const std::string& diskCacheKey,
+                              std::shared_ptr<bool> token = nullptr,
+                              const std::string& placeholder = "romfs:/img/cover_blank.png",
+                              bool bypassCache = false,
+                              std::vector<std::string> fallbackUrls = {},
+                              int row = -1,
+                              int col = -1,
+                              int priorityOverride = 0,
+                              bool fullSize = false);
+
 private:
     ImageDownloader() = default;
     ~ImageDownloader();
@@ -84,23 +100,15 @@ private:
     ImageDownloader& operator=(const ImageDownloader&) = delete;
 
     void workerLoop();
-    void processTask(const ImageTask& task, class HttpClient& http);
+    void diskWorkerLoop();
+    void processTask(ImageTask& task, class HttpClient& http);
+    bool tryAdvanceFallback(ImageTask& task);
     // Priority against one snapshot of the focused cell: the UI thread moves
     // the focus at any time, and a comparator that changes its mind mid-sort
     // makes std::stable_sort write outside the queue (heap corruption).
     int calculatePriority(const ImageTask& task, int focusRow, int focusCol) const;
     void reprioritizeQueueLocked();
-    void enqueueInternal(brls::Image* img,
-                         const std::string& url,
-                         const std::string& cacheKey,
-                         std::shared_ptr<bool> token,
-                         const std::string& placeholder,
-                         bool bypassCache,
-                         const std::string& fallbackUrl,
-                         int row,
-                         int col,
-                         int priorityOverride,
-                         bool fullSize);
+    void enqueueNetworkTask(ImageTask task);
 
     struct HostCooldownInfo {
         std::chrono::steady_clock::time_point until;
@@ -120,8 +128,16 @@ private:
     std::deque<ImageTask> tasks_;
     std::mutex queueMutex_;
     std::condition_variable cv_;
+
+    // Dedicated disk-cache reader thread so cached thumbnails never wait behind slow HTTP sockets.
+    std::thread diskWorker_;
+    std::deque<ImageTask> diskTasks_;
+    std::mutex diskMutex_;
+    std::condition_variable diskCv_;
+
     std::atomic<bool> running_{false};
     std::atomic<bool> paused_{false};
+    std::atomic<size_t> activeHttpFetches_{0};
     std::atomic<int> currentFocusedRow_{-1};
     std::atomic<int> currentFocusedCol_{-1};
     std::atomic<bool> needsSort_{false};
