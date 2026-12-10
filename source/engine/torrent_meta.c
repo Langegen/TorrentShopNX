@@ -123,6 +123,10 @@ static const char *DEFAULT_TRACKERS[] = {
     "udp://tracker.dler.org:6969/announce",
     "udp://open.demonii.com:1337/announce",
     "udp://exodus.desync.com:6969/announce",
+    /* Verified fast HTTP trackers (run concurrently on curl_multi; helps when UDP is throttled) */
+    "http://tracker.dler.org:6969/announce",
+    "http://tracker.mywaifu.best:6969/announce",
+    "http://tracker.renfei.net:8080/announce",
 };
 
 static void add_tracker(torrent_meta *t, const char *url, size_t len);

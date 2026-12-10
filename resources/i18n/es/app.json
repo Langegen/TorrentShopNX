@@ -594,7 +594,9 @@
         "sort_downloads_asc": "Por descargas (menos primero)",
         "sort_date_desc": "Por fecha (más recientes)",
         "sort_date_asc": "Por fecha (más antiguos)",
-        "lang_ara": "Árabe incluido (ARA)"
+        "lang_ara": "Árabe incluido (ARA)",
+        "lang_chs": "Chino simplificado (CHS)",
+        "lang_cht": "Chino tradicional (CHT)"
     },
     "settings": {
         "title": "Ajustes",
@@ -847,7 +849,9 @@
         "catalog_mirror_auto": "Automático",
         "catalog_mirror_github": "GitHub primero",
         "catalog_mirror_jsdelivr": "jsDelivr CDN (para China)",
-        "catalog_mirror_gitlab": "GitLab / GitVerse primero"
+        "catalog_mirror_gitlab": "GitLab / GitVerse primero",
+        "prefer_mse": "Preferir cifrado (MSE)",
+        "prefer_mse_hint": "Usar cifrado de protocolo BitTorrent (MSE/PE) primero para evitar limitaciones del operador (útil en China); vuelve a texto plano automáticamente si el par lo rechaza."
     },
     "applet": {
         "title": "Modo Applet detectado",

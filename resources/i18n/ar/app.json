@@ -594,7 +594,9 @@
         "sort_downloads_asc": "بالتنزيلات (الأقل أولاً)",
         "sort_date_desc": "بالتاريخ (الأحدث أولاً)",
         "sort_date_asc": "بالتاريخ (الأقدم أولاً)",
-        "lang_ara": "يتضمن العربية (ARA)"
+        "lang_ara": "يتضمن العربية (ARA)",
+        "lang_chs": "الصينية المبسطة (CHS)",
+        "lang_cht": "الصينية التقليدية (CHT)"
     },
     "genres": {
         "action": "أكشن",
@@ -872,7 +874,9 @@
         "catalog_mirror_auto": "تلقائي (اختيار ذكي)",
         "catalog_mirror_github": "GitHub أولاً",
         "catalog_mirror_jsdelivr": "jsDelivr CDN (أفضل للصين)",
-        "catalog_mirror_gitlab": "GitLab / GitVerse أولاً"
+        "catalog_mirror_gitlab": "GitLab / GitVerse أولاً",
+        "prefer_mse": "تفضيل التشفير (MSE)",
+        "prefer_mse_hint": "استخدام تشفير بروتوكول BitTorrent (MSE/PE) أولاً لتجاوز تقييد السرعة من المزود (مثل الشبكات في الصين)، مع الرجوع التلقائي للوضع غير المشفر إذا رفض النظير التشفير."
     },
     "applet": {
         "title": "وضع التطبيق المصغر غير مدعوم",

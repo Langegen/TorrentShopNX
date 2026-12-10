@@ -822,7 +822,7 @@ public:
             coverBox->addView(metaLbl);
         }
 
-        GameLangBadge langBadge = getGameLangBadge(game_.interface_lang, brls::Application::getLocale());
+        GameLangBadge langBadge = getGameLangBadge(game_, getActiveBadgeLocale(), brls::Application::getLocale());
         if (!langBadge.text.empty()) {
             brls::Label* langLbl = new brls::Label();
             langLbl->setFontSize(13.0f);

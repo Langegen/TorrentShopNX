@@ -497,7 +497,7 @@ brls::RecyclerCell* CollectionGamesView::GamesDataSource::cellForRow(
                 brls::Label* langLabel = cards[i].lang;
                 if (langLabel) {
                     if (hasMatch) {
-                        GameLangBadge badge = getGameLangBadge(parent_->matchedGames_[idx].interface_lang, brls::Application::getLocale());
+                        GameLangBadge badge = getGameLangBadge(parent_->matchedGames_[idx], getActiveBadgeLocale(), brls::Application::getLocale());
                         if (!badge.text.empty()) {
                             langLabel->setVisibility(brls::Visibility::VISIBLE);
                             langLabel->setText("  " + badge.text + "  ");

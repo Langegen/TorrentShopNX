@@ -390,6 +390,17 @@ void ConfigManager::load() {
                 download_complete_sound_ = (low == "1" || low == "true" || low == "yes" || low == "on");
             }
         }
+        {
+            std::string raw;
+            readRawKey(body, "prefer_mse", raw);
+            if (!raw.empty()) {
+                std::string low = raw;
+                std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                });
+                prefer_mse_ = (low == "1" || low == "true" || low == "yes" || low == "on");
+            }
+        }
         if (data_mode_ != "torrserver" && data_mode_ != "local_client") data_mode_ = "local_client";
         if (install_location_ != "sd" && install_location_ != "nand" && install_location_ != "usb") install_location_ = "auto";
         if (!isValidLanguage(language_)) language_ = "auto";
@@ -481,6 +492,7 @@ void ConfigManager::save() {
         out << "download_complete_sound=" << (download_complete_sound_ ? "true" : "false") << "\n";
         out << "cache_cover_thumbnails=" << (cache_cover_thumbnails_ ? "true" : "false") << "\n";
         out << "listen_port=" << listen_port_ << "\n";
+        out << "prefer_mse=" << (prefer_mse_ ? "true" : "false") << "\n";
         out << "slow_skip_hours=" << slow_skip_hours_ << "\n";
         out << "last_catalog_update_date=" << last_catalog_update_date_ << "\n";
         out << "last_catalog_diff_time=" << last_catalog_diff_time_ << "\n";
@@ -711,6 +723,17 @@ void ConfigManager::setListenPort(int port) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (port <= 0 || port >= 65536) return;
     listen_port_ = port;
+    save();
+}
+
+bool ConfigManager::getPreferMse() const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return prefer_mse_;
+}
+
+void ConfigManager::setPreferMse(bool enabled) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    prefer_mse_ = enabled;
     save();
 }
 

@@ -594,7 +594,9 @@
         "sort_downloads_asc": "By downloads (lowest first)",
         "sort_date_desc": "By date (newest first)",
         "sort_date_asc": "By date (oldest first)",
-        "lang_ara": "Arabic included (ARA)"
+        "lang_ara": "Arabic included (ARA)",
+        "lang_chs": "Simplified Chinese (CHS)",
+        "lang_cht": "Traditional Chinese (CHT)"
     },
     "genres": {
         "action": "Action",
@@ -872,7 +874,9 @@
         "catalog_mirror_auto": "Auto",
         "catalog_mirror_github": "GitHub first",
         "catalog_mirror_jsdelivr": "jsDelivr CDN (CN friendly)",
-        "catalog_mirror_gitlab": "GitLab / GitVerse first"
+        "catalog_mirror_gitlab": "GitLab / GitVerse first",
+        "prefer_mse": "Prefer encryption (MSE)",
+        "prefer_mse_hint": "Try BitTorrent protocol encryption (MSE/PE) first to bypass ISP throttling (helpful in China); falls back to plaintext automatically if a peer refuses."
     },
     "applet": {
         "title": "Applet Mode Not Supported",

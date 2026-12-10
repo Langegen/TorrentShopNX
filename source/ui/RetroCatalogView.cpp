@@ -808,7 +808,7 @@ brls::RecyclerCell* RetroCatalogView::RetroDataSource::cellForRow(brls::Recycler
                               (hasGenre ? game.genre : parent_->consoleInfo_.name);
         cell->meta->setText(metaStr);
 
-        GameLangBadge badge = getGameLangBadge(game.interface_lang, brls::Application::getLocale());
+        GameLangBadge badge = getGameLangBadge(game, getActiveBadgeLocale(), brls::Application::getLocale());
         if (!badge.text.empty()) {
             cell->lang->setVisibility(brls::Visibility::VISIBLE);
             cell->lang->setText(badge.text);
@@ -972,7 +972,7 @@ brls::RecyclerCell* RetroCatalogView::RetroDataSource::cellForRow(brls::Recycler
                 titleLabel->setAnimated(false);
             });
 
-            GameLangBadge badge = getGameLangBadge(game.interface_lang, brls::Application::getLocale());
+            GameLangBadge badge = getGameLangBadge(game, getActiveBadgeLocale(), brls::Application::getLocale());
             if (!badge.text.empty()) {
                 cards[i].lang->setVisibility(brls::Visibility::VISIBLE);
                 cards[i].lang->setText("  " + badge.text + "  ");

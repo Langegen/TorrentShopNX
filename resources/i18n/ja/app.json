@@ -594,7 +594,9 @@
         "sort_downloads_asc": "ダウンロード数昇順 (少ない順)",
         "sort_date_desc": "追加日降順 (新しい順)",
         "sort_date_asc": "追加日昇順 (古い順)",
-        "lang_ara": "アラビア語を含む (ARA)"
+        "lang_ara": "アラビア語を含む (ARA)",
+        "lang_chs": "簡体字中国語 (CHS)",
+        "lang_cht": "繁体字中国語 (CHT)"
     },
     "settings": {
         "title": "設定",
@@ -847,7 +849,9 @@
         "catalog_mirror_auto": "自動",
         "catalog_mirror_github": "GitHub 優先",
         "catalog_mirror_jsdelivr": "jsDelivr CDN（中国向け）",
-        "catalog_mirror_gitlab": "GitLab / GitVerse 優先"
+        "catalog_mirror_gitlab": "GitLab / GitVerse 優先",
+        "prefer_mse": "暗号化を優先 (MSE)",
+        "prefer_mse_hint": "ISPの帯域制限を回避するためBitTorrent暗号化(MSE/PE)を優先して使用します（相手が非対応の場合は自動で平文接続にフォールバックします）。"
     },
     "applet": {
         "title": "アプレットモードを検出しました",

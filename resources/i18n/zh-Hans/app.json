@@ -594,7 +594,9 @@
         "sort_downloads_asc": "按下载量 (从少到多)",
         "sort_date_desc": "按添加日期 (从新到旧)",
         "sort_date_asc": "按添加日期 (从旧到新)",
-        "lang_ara": "包含阿拉伯语 (ARA)"
+        "lang_ara": "包含阿拉伯语 (ARA)",
+        "lang_chs": "简体中文 (CHS)",
+        "lang_cht": "繁体中文 (CHT)"
     },
     "settings": {
         "title": "设置",
@@ -847,7 +849,9 @@
         "catalog_mirror_auto": "自动（优先可用源）",
         "catalog_mirror_github": "GitHub 优先",
         "catalog_mirror_jsdelivr": "jsDelivr CDN（国内推荐）",
-        "catalog_mirror_gitlab": "GitLab / GitVerse 优先"
+        "catalog_mirror_gitlab": "GitLab / GitVerse 优先",
+        "prefer_mse": "优先使用协议加密 (MSE)",
+        "prefer_mse_hint": "优先尝试 BitTorrent 协议加密 (MSE/PE) 连接，可缓解国内运营商限速；若对方不支持会自动回退为普通连接。"
     },
     "applet": {
         "title": "当前运行在 Applet 模式",

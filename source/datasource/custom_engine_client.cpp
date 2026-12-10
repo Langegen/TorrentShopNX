@@ -29,6 +29,7 @@ bool CustomEngineClient::ensureEngine() {
         last_error_ = "failed to start custom engine";
         return false;
     }
+    tsnx_engine_set_prefer_mse(engine_, config::ConfigManager::instance().getPreferMse() ? 1 : 0);
     return true;
 }
 

@@ -93,7 +93,7 @@ HubGamePreviewCard::HubGamePreviewCard(const Game& game,
         coverBox->addView(sdLbl);
     }
 
-    GameLangBadge langBadge = getGameLangBadge(game_.interface_lang, brls::Application::getLocale());
+    GameLangBadge langBadge = getGameLangBadge(game_, getActiveBadgeLocale(), brls::Application::getLocale());
     if (!langBadge.text.empty()) {
         auto* langLbl = new brls::Label();
         langLbl->setFontSize(13.0f);

@@ -264,7 +264,7 @@ public:
         }
 
         // Interface language, pinned to the bottom of the column
-        GameLangBadge badge = getGameLangBadge(game.interface_lang, brls::Application::getLocale());
+        GameLangBadge badge = getGameLangBadge(game, getActiveBadgeLocale(), brls::Application::getLocale());
         if (!badge.text.empty()) {
             brls::Box* spacer = new brls::Box();
             spacer->setGrow(1.0f);

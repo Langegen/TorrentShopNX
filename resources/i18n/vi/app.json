@@ -594,7 +594,9 @@
         "sort_downloads_asc": "Theo lượt tải (thấp nhất trước)",
         "sort_date_desc": "Theo ngày thêm (mới nhất trước)",
         "sort_date_asc": "Theo ngày thêm (cũ nhất trước)",
-        "lang_ara": "Có tiếng Ả Rập (ARA)"
+        "lang_ara": "Có tiếng Ả Rập (ARA)",
+        "lang_chs": "Tiếng Trung giản thể (CHS)",
+        "lang_cht": "Tiếng Trung phồn thể (CHT)"
     },
     "genres": {
         "action": "Hành động",
@@ -872,7 +874,9 @@
         "catalog_mirror_auto": "Tự động",
         "catalog_mirror_github": "Ưu tiên GitHub",
         "catalog_mirror_jsdelivr": "jsDelivr CDN (tối ưu cho TQ)",
-        "catalog_mirror_gitlab": "Ưu tiên GitLab / GitVerse"
+        "catalog_mirror_gitlab": "Ưu tiên GitLab / GitVerse",
+        "prefer_mse": "Ưu tiên mã hóa (MSE)",
+        "prefer_mse_hint": "Thử mã hóa giao thức BitTorrent (MSE/PE) trước để tránh bị nhà mạng bóp băng thông; tự động chuyển về kết nối thường nếu peer từ chối."
     },
     "applet": {
         "title": "Không hỗ trợ chế độ Applet",

@@ -89,7 +89,7 @@ public:
                     titleLabel->setAnimated(false);
                 });
 
-                GameLangBadge badge = getGameLangBadge(game.interface_lang, brls::Application::getLocale());
+                GameLangBadge badge = getGameLangBadge(game, getActiveBadgeLocale(), brls::Application::getLocale());
                 if (!badge.text.empty()) {
                     cards[i].lang->setVisibility(brls::Visibility::VISIBLE);
                     cards[i].lang->setText("  " + badge.text + "  ");

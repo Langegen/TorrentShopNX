@@ -594,7 +594,9 @@
         "sort_downloads_asc": "По загрузкам (сначала меньше)",
         "sort_date_desc": "По дате (сначала новые)",
         "sort_date_asc": "По дате (сначала старые)",
-        "lang_ara": "С арабским языком (ARA)"
+        "lang_ara": "С арабским языком (ARA)",
+        "lang_chs": "Упрощённый китайский (CHS)",
+        "lang_cht": "Традиционный китайский (CHT)"
     },
     "genres": {
         "action": "Экшен",
@@ -872,7 +874,9 @@
         "catalog_mirror_auto": "Авто",
         "catalog_mirror_github": "Сначала GitHub",
         "catalog_mirror_jsdelivr": "jsDelivr CDN (лучше для Китая)",
-        "catalog_mirror_gitlab": "Сначала GitLab / GitVerse"
+        "catalog_mirror_gitlab": "Сначала GitLab / GitVerse",
+        "prefer_mse": "Предпочитать шифрование (MSE)",
+        "prefer_mse_hint": "Использовать шифрование BitTorrent (MSE/PE) в первую очередь — помогает обходить ограничение скорости провайдером (например, в Китае); при отказе пира автоматически откатывается к обычному подключению."
     },
     "applet": {
         "title": "Режим апплета не поддерживается",

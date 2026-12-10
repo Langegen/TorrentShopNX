@@ -231,8 +231,25 @@ void GameDetailView::onContentAvailable() {
             util::metadataDateFromTimestamp(statsData->registered_at), locale));
     }
     addMeta("app/detail_meta/version", catalog::versionLabel(game_.version, game_.update_version));
-    // Keep complete interface/text language and any catalog-provided notes visible.
-    addMeta("app/detail_meta/interface", game_.interface_lang, utf8Length(game_.interface_lang) > 40);
+    // Keep complete interface/text language and any catalog-provided notes visible,
+    // enriched with any extra languages discovered from TitleDB.
+    std::string ifaceDisplay = util::isPlaceholderValue(game_.interface_lang) ? std::string() : game_.interface_lang;
+    if (!util::isPlaceholderValue(game_.languages)) {
+        const std::string uiLow = util::toLowerUtf8(locale);
+        const bool chineseUi = uiLow.rfind("zh", 0) == 0;
+        const bool traditionalUi = (uiLow == "zh-hant" || uiLow == "zh-tw" || uiLow == "zh-hk" || uiLow == "zh-mo");
+        const auto ifaceMask = util::isPlaceholderValue(game_.interface_lang)
+                                   ? util::LanguageMask(0)
+                                   : util::metadataLanguageMask(util::toLowerUtf8(game_.interface_lang));
+        const auto langsMask = util::metadataLanguageMask(util::toLowerUtf8(game_.languages));
+        const auto extraMask = langsMask & ~ifaceMask & ~util::LangMulti;
+        const std::string extraText = util::formatLanguageMaskList(extraMask, chineseUi, traditionalUi);
+        if (!extraText.empty()) {
+            if (ifaceDisplay.empty()) ifaceDisplay = extraText;
+            else ifaceDisplay += " (+ " + extraText + ")";
+        }
+    }
+    addMeta("app/detail_meta/interface", ifaceDisplay, utf8Length(ifaceDisplay) > 40);
     // Last; only a still long value gets a row of its own
     const std::string format = compactImageFormat(game_.image_format);
     addMeta("app/detail_meta/format", format, utf8Length(format) > 40);
@@ -426,8 +443,9 @@ void GameDetailView::onContentAvailable() {
     }
 
     // Add language badge
-    // Same text and color as the catalog cards (RUS red, ENG blue, MULTI violet)
-    GameLangBadge langInfo = getGameLangBadge(game_.interface_lang, locale);
+    // Same text and color as the catalog cards
+    const std::string badgeLocale = getActiveBadgeLocale();
+    GameLangBadge langInfo = getGameLangBadge(game_, badgeLocale, locale);
     if (!langInfo.text.empty()) {
         brls::Box* langBadge = new brls::Box();
         langBadge->setPadding(5, 10, 5, 10);
@@ -442,7 +460,7 @@ void GameDetailView::onContentAvailable() {
         langLabel->setTextColor(nvgRGB(255, 255, 255));
         langBadge->addView(langLabel);
 
-        const auto langFilter = catalog::languageFilterForBadge(game_.interface_lang, locale);
+        const auto langFilter = catalog::languageFilterForBadge(game_, badgeLocale);
         if (langFilter != catalog::LanguageFilter::ALL) {
             catalog::FilterSortState st;
             st.lang = langFilter;

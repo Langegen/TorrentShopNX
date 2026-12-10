@@ -594,7 +594,9 @@
         "sort_downloads_asc": "Letöltések száma szerint (növekvő)",
         "sort_date_desc": "Dátum szerint (legújabb első)",
         "sort_date_asc": "Dátum szerint (a legrégebbivel kezdve)",
-        "lang_ara": "Arab nyelvet is tartalmaz (ARA)"
+        "lang_ara": "Arab nyelvet is tartalmaz (ARA)",
+        "lang_chs": "Egyszerűsített kínai (CHS)",
+        "lang_cht": "Hagyományos kínai (CHT)"
     },
     "genres": {
         "action": "Akció",
@@ -872,7 +874,9 @@
         "catalog_mirror_auto": "Automatikus",
         "catalog_mirror_github": "GitHub először",
         "catalog_mirror_jsdelivr": "jsDelivr CDN (CN-barát)",
-        "catalog_mirror_gitlab": "GitLab / GitVerse először"
+        "catalog_mirror_gitlab": "GitLab / GitVerse először",
+        "prefer_mse": "Titkosítás előnyben részesítése (MSE)",
+        "prefer_mse_hint": "A BitTorrent protokoll-titkosítás (MSE/PE) használata először a szolgáltatói lassítás megkerüléséhez; automatikusan visszalép titkosítatlan módba, ha a partner elutasítja."
     },
     "applet": {
         "title": "Az Applet mód nem támogatott",
