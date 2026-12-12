@@ -5,7 +5,7 @@
         "invalid_selection": "Sélectionnez une mise à jour avec le bon ID de jeu et une version précise.",
         "no_request": "Ce transfert n’est plus en attente.",
         "no_space": "Espace insuffisant sur la carte SD pour préparer cette mise à jour.",
-        "manual": "Mise à jour enregistrée dans {0}. Ouvrez hacBrewPackLZ manuellement pour la vérifier."
+        "manual": "Mise à jour préparée dans {0}. Ouvrez une version compatible de hacBrewPackLZ pour la vérifier."
     },
     "menu": {
         "catalog": "Catalogue",

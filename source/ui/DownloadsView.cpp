@@ -81,6 +81,8 @@ void openDownloadsFolderForItem(const download::DownloadItem& item) {
             return;
         }
 #ifdef __SWITCH__
+        const bool compatible = envHasNextLoad() && util::isValidNroFile(download::hbp::receiver) &&
+            download::hbp::receiverSupportsHandoff(download::hbp::receiver);
         auto& manager = ui::DownloadManager::instance().getImpl();
         {
             std::lock_guard<std::recursive_mutex> lock(manager.queueMutex());
@@ -90,7 +92,7 @@ void openDownloadsFolderForItem(const download::DownloadItem& item) {
                     return queued.state == download::DownloadState::Queued ||
                            queued.state == download::DownloadState::Paused;
                 });
-            if (!pending && envHasNextLoad() && util::isValidNroFile(download::hbp::receiver) &&
+            if (!pending && compatible &&
                 !g_relaunchAfterUpdate.load()) {
                 g_hbpNextLoadToken = item.hbp_ready_token;
                 brls::sync([] { brls::Application::quit(); });

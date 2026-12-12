@@ -5,7 +5,7 @@
         "invalid_selection": "请选择一个游戏 ID 匹配且版本明确的更新包。",
         "no_request": "该任务已不在待处理队列。",
         "no_space": "SD 卡空间不足，无法保存此补丁。",
-        "manual": "补丁已保存至 {0}。请手动打开压缩工具查看并确认。"
+        "manual": "补丁已保存至 {0}。请用支持补丁交接的 hacBrewPackLZ 版本打开并确认。"
     },
     "menu": {
         "catalog": "游戏目录",

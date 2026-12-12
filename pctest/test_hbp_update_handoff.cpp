@@ -6,10 +6,20 @@
 #include <iterator>
 
 int main(int argc, char** argv) {
-    assert(argc == 2); // caller supplies a disposable, unique test directory
+    assert(argc == 2 || argc == 3); // caller supplies a disposable, unique test directory
     namespace hbp = download::hbp;
     namespace fs = std::filesystem;
     using hbp::candidate;
+    const auto receiver = fs::path(argv[1]) / "receiver.nro";
+    assert(!hbp::receiverSupportsHandoff(receiver));
+    std::ofstream(receiver, std::ios::binary) << "HBP-UPDATE-1";
+    assert(!hbp::receiverSupportsHandoff(receiver));
+    std::ofstream(receiver, std::ios::binary) << "--hbp-update";
+    assert(!hbp::receiverSupportsHandoff(receiver));
+    std::ofstream(receiver, std::ios::binary)
+        << std::string(8188, 'x') << "--hbp-update" << std::string(8200, 'x') << "HBP-UPDATE-1";
+    assert(hbp::receiverSupportsHandoff(receiver)); // marker straddles chunk boundary
+    if (argc == 3) assert(!hbp::receiverSupportsHandoff(argv[2])); // real standalone release
     constexpr auto app = "010059c002ac2000";
     constexpr auto path = "nested/Test [010059C002AC2800] [v65536].NSP";
     const auto patch = candidate(app, path, 3);

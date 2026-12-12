@@ -856,7 +856,8 @@ int main(int argc, char** argv) {
     if (checkAndApplyPendingUpdate(/*relaunch=*/wantRelaunch)) {
         util::logLine("main: pending update applied during shutdown");
     } else if (cleanShutdown && download::hbp::lowerHex(g_hbpNextLoadToken, 32) &&
-               envHasNextLoad() && util::isValidNroFile(download::hbp::receiver)) {
+               envHasNextLoad() && util::isValidNroFile(download::hbp::receiver) &&
+               download::hbp::receiverSupportsHandoff(download::hbp::receiver)) {
         const std::string args = std::string(download::hbp::receiver) + " --hbp-update " + g_hbpNextLoadToken;
         if (R_SUCCEEDED(envSetNextLoad(download::hbp::receiver, args.c_str())))
             __nx_applet_exit_mode = 0;

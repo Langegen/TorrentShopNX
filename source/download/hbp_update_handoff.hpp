@@ -21,6 +21,35 @@ inline bool lowerHex(std::string_view s, size_t size) {
     return true;
 }
 
+// This is a compatibility probe, not an authenticity or trust check.
+inline bool receiverSupportsHandoff(const std::filesystem::path& file) {
+    std::error_code ec;
+    constexpr uintmax_t limit = 16 * 1024 * 1024;
+    const auto size = std::filesystem::file_size(file, ec);
+    if (ec || size > limit) return false;
+    std::ifstream in(file, std::ios::binary);
+    std::string window;
+    std::vector<char> buffer(8192);
+    constexpr std::string_view arg = "--hbp-update";
+    constexpr std::string_view protocol = "HBP-UPDATE-1";
+    bool hasArg = false, hasProtocol = false;
+    uintmax_t remaining = size;
+    while (in && remaining) {
+        const auto want = static_cast<std::streamsize>(remaining > buffer.size() ? buffer.size() : remaining);
+        in.read(buffer.data(), want);
+        const auto got = static_cast<size_t>(in.gcount());
+        if (!got) break;
+        remaining -= got;
+        window.append(buffer.data(), got);
+        hasArg = hasArg || window.find(arg) != std::string::npos;
+        hasProtocol = hasProtocol || window.find(protocol) != std::string::npos;
+        if (hasArg && hasProtocol) return true;
+        constexpr size_t overlap = 16;
+        if (window.size() > overlap) window.erase(0, window.size() - overlap);
+    }
+    return false;
+}
+
 inline std::string asciiLower(std::string_view s) {
     std::string out(s);
     for (char& c : out)
