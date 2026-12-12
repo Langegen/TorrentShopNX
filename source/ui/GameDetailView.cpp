@@ -191,8 +191,8 @@ private:
     brls::Button* btnModKit_;
 };
 
-GameDetailView::GameDetailView(const Game& game, const std::string& retro_console_id)
-    : game_(game), retro_console_id_(retro_console_id) {
+GameDetailView::GameDetailView(const Game& game, const std::string& retro_console_id, uint64_t handoff_context)
+    : game_(game), handoffContext_(handoff_context), retro_console_id_(retro_console_id) {
 }
 
 GameDetailView::~GameDetailView() {
@@ -617,6 +617,18 @@ void GameDetailView::onContentAvailable() {
     const bool isPortRelease = retro_console_id_.empty() && (isHomebrewGame(game_) || isHomebrewPort(game_));
     isPcRelease_ = isPcGame(game_) && !isPortRelease;
     isSwitchRelease_ = retro_console_id_.empty() && !isPortRelease && !isPcRelease_ && catalog::releaseAppId(game_) != 0;
+#ifdef __SWITCH__
+    // Add a discoverable entry without changing the existing Download action.
+    const bool handoffAvailable = retro_console_id_.empty() && !isPortRelease && !isPcRelease_ &&
+        !catalog::releaseAppIds(game_).empty();
+    if (btnHbpDetail && !game_.magnet.empty() && handoffAvailable) {
+        btnHbpDetail->setVisibility(brls::Visibility::VISIBLE);
+        btnHbpDetail->registerClickAction([this](brls::View*) {
+            brls::Application::pushActivity(new FileSelectView(game_, "", true, true, handoffContext_));
+            return true;
+        });
+    }
+#endif
     if (isPortRelease || !retro_console_id_.empty() || isPcRelease_) {
         // Ports, retro games, and PC games: picking files by hand is on X
         btnDownload->registerAction("app/detail/select_files_btn"_i18n, brls::ControllerButton::BUTTON_X,
@@ -632,7 +644,7 @@ void GameDetailView::onContentAvailable() {
         // Switch games: X is "Download without installing" (saves raw NSPs/NSZs to SD card)
         btnDownload->registerAction("app/detail/download_no_install_btn"_i18n, brls::ControllerButton::BUTTON_X,
                                     [this](brls::View*) {
-            brls::Application::pushActivity(new FileSelectView(game_, "", true /* no_install */));
+            brls::Application::pushActivity(new FileSelectView(game_, "", true /* no_install */, false, handoffContext_));
             return true;
         });
     }
@@ -728,7 +740,7 @@ void GameDetailView::onContentAvailable() {
             return true;
         }
 
-        brls::Application::pushActivity(new FileSelectView(game_));
+        brls::Application::pushActivity(new FileSelectView(game_, "", false, false, handoffContext_));
         return true;
     });
     
@@ -1088,11 +1100,19 @@ void GameDetailView::confirmRetroRemoval() {
 void GameDetailView::updateNavigationRoutes() {
     brls::View* rightTarget = static_cast<brls::View*>(scroll);
 
-    btnDownload->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnFavorite);
-    btnFavorite->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
+    const bool showHandoff = btnHbpDetail && btnHbpDetail->getVisibility() == brls::Visibility::VISIBLE;
+    brls::View* aboveSecondary = showHandoff ? static_cast<brls::View*>(btnHbpDetail)
+                                              : static_cast<brls::View*>(btnDownload);
+    btnDownload->setCustomNavigationRoute(brls::FocusDirection::DOWN, showHandoff ? btnHbpDetail : btnFavorite);
+    if (showHandoff) {
+        btnHbpDetail->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
+        btnHbpDetail->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnFavorite);
+        btnHbpDetail->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightTarget);
+    }
+    btnFavorite->setCustomNavigationRoute(brls::FocusDirection::UP, aboveSecondary);
     btnFavorite->setCustomNavigationRoute(brls::FocusDirection::RIGHT, btnQr);
     btnQr->setCustomNavigationRoute(brls::FocusDirection::LEFT, btnFavorite);
-    btnQr->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
+    btnQr->setCustomNavigationRoute(brls::FocusDirection::UP, aboveSecondary);
     btnDownload->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightTarget);
     btnQr->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightTarget);
 

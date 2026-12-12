@@ -10,6 +10,7 @@
 #include "../utils/screen_sleep_manager.h"
 #include "../utils/app_paths.h"
 #include "../utils/file_ops.h"
+#include "../utils/update_journal.h"
 #include <engine/engine.h>
 #include <algorithm>
 #include <iomanip>
@@ -17,6 +18,9 @@
 #include <cmath>
 #include <filesystem>
 #include <map>
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
 #include "../utils/string_utils.h"
 #include "../utils/i18n_plural.h"
 
@@ -69,6 +73,36 @@ std::string getDownloadFileName(const download::DownloadItem& item) {
 }
 
 void openDownloadsFolderForItem(const download::DownloadItem& item) {
+    if (download::hbp::lowerHex(item.hbp_ready_token, 32)) {
+        const auto job = std::filesystem::path(download::hbp::inbox) / item.hbp_ready_token;
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(job / "request.txt", ec) || ec) {
+            brls::Application::notify("app/hbp_handoff/no_request"_i18n);
+            return;
+        }
+#ifdef __SWITCH__
+        const bool compatible = envHasNextLoad() && util::isValidNroFile(download::hbp::receiver) &&
+            download::hbp::receiverSupportsHandoff(download::hbp::receiver);
+        auto& manager = ui::DownloadManager::instance().getImpl();
+        {
+            std::lock_guard<std::recursive_mutex> lock(manager.queueMutex());
+            const auto& queue = manager.queue();
+            const bool pending = manager.hasActiveTransfers() ||
+                std::any_of(queue.begin(), queue.end(), [](const auto& queued) {
+                    return queued.state == download::DownloadState::Queued ||
+                           queued.state == download::DownloadState::Paused;
+                });
+            if (!pending && compatible &&
+                !g_relaunchAfterUpdate.load()) {
+                g_hbpNextLoadToken = item.hbp_ready_token;
+                brls::sync([] { brls::Application::quit(); });
+                return;
+            }
+        }
+#endif
+        brls::Application::notify(brls::getStr("app/hbp_handoff/manual", job.generic_string()));
+        return;
+    }
     std::string targetDir = TSNX_DOWNLOADS_DIR;
     std::string focusChild;
 
@@ -1961,7 +1995,7 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
                 });
 
                 if (isFileDownloadItem(itm)) {
-                    rowBox->registerAction("app/downloads/action_open_folder"_i18n, brls::ControllerButton::BUTTON_A, [itm](brls::View* view) {
+                    rowBox->registerAction(brls::getStr(itm.hbp_ready_token.empty() ? "app/downloads/action_open_folder" : "app/hbp_handoff/open"), brls::ControllerButton::BUTTON_A, [itm](brls::View* view) {
                         openDownloadsFolderForItem(itm);
                         return true;
                     }, false, false, brls::SOUND_CLICK);
@@ -2033,7 +2067,7 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
             } else if (!group.item_indices.empty()) {
                 size_t qidx = group.item_indices.front();
                 if (qidx < queue.size() && isFileDownloadItem(queue[qidx])) {
-                    cell->headerBox->registerAction("app/downloads/action_open_folder"_i18n, brls::ControllerButton::BUTTON_A, [item = queue[qidx]](brls::View* view) {
+                    cell->headerBox->registerAction(brls::getStr(queue[qidx].hbp_ready_token.empty() ? "app/downloads/action_open_folder" : "app/hbp_handoff/open"), brls::ControllerButton::BUTTON_A, [item = queue[qidx]](brls::View* view) {
                         openDownloadsFolderForItem(item);
                         return true;
                     }, false, false, brls::SOUND_CLICK);

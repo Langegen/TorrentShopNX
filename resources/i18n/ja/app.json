@@ -1,4 +1,12 @@
 {
+    "hbp_handoff": {
+        "stage": "hacBrewPackLZ 用に準備",
+        "open": "hacBrewPackLZ を開く",
+        "invalid_selection": "ゲーム ID が一致し、バージョンが明確な更新を 1 件選択してください。",
+        "no_request": "この更新はもう引き渡し待ちではありません。",
+        "no_space": "この更新を準備するための SD カードの空き容量が不足しています。",
+        "manual": "更新データを {0} に用意しました。対応する hacBrewPackLZ を開いて確認してください。"
+    },
     "menu": {
         "catalog": "カタログ",
         "remote_add": "追加",

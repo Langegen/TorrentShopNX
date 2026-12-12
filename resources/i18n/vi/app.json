@@ -1,4 +1,12 @@
 {
+    "hbp_handoff": {
+        "stage": "Chuẩn bị cho hacBrewPackLZ",
+        "open": "Mở hacBrewPackLZ",
+        "invalid_selection": "Chọn một bản cập nhật có ID trò chơi khớp và phiên bản chính xác.",
+        "no_request": "Yêu cầu chuyển này không còn chờ xử lý.",
+        "no_space": "Không đủ dung lượng trống trên thẻ SD để chuẩn bị bản cập nhật này.",
+        "manual": "Bản cập nhật đã được lưu tại {0}. Hãy mở phiên bản hacBrewPackLZ tương thích để kiểm tra."
+    },
     "menu": {
         "catalog": "Danh mục",
         "remote_add": "Thêm từ xa",
