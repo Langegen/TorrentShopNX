@@ -34,6 +34,7 @@
 #include "../datasource/concat_data_source.h"
 #include "../utils/archive_peek.h"
 #include "../installer/installed_ports.h"
+#include "../installer/shared_settings_ownership.hpp"
 #include "../installer/PortInstallPlanner.hpp"
 #include "../installer/nexus_usb_client.h"
 #include "../GameData.hpp"
@@ -2287,6 +2288,10 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
                 std::string full = resolved_extract_dir;
                 if (!full.empty() && full.back() != '/') full += '/';
                 full += target;
+                if (!isDir && installer::homebrewOwnsOunceSettings(full, TSNX_SD_ROOT)) {
+                    util::logLine("port_installer: preserving independently installed Settings " + full);
+                    return std::string{};
+                }
                 if (isDir) {
                     resume->journal.createDirectories(full);
                 } else {
@@ -2399,6 +2404,13 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
                 continue;
             }
             const std::string resolved = resolvePlatformPath(dit->second);
+            if (installer::homebrewOwnsOunceSettings(resolved, TSNX_SD_ROOT)) {
+                if (const auto* lf = findFile(idx)) {
+                    overall_dl_written += static_cast<uint64_t>(lf->size);
+                }
+                util::logLine("port_installer: preserving independently installed Settings " + resolved);
+                continue;
+            }
             if (resume->done_files.count(idx)) {
                 std::error_code ec;
                 const auto* lf = findFile(idx);
