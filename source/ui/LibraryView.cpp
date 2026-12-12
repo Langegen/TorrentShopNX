@@ -1097,8 +1097,35 @@ void LibraryView::willAppear(bool resetState) {
     }
 }
 
-void LibraryView::willDisappear(bool resetState) {
-    brls::Activity::willDisappear(resetState);
+namespace {
+std::string libraryRowKey(const LibraryItem& item) {
+    if (!item.homebrewPackage.empty()) return "homebrew:" + item.homebrewPackage;
+    if (!item.portKey.empty()) return "port:" + item.portKey;
+    if (item.titleId) return "title:" + std::to_string(item.titleId);
+    if (!item.game.topic_id.empty()) return "topic:" + item.game.topic_id;
+    return {};
+}
+} // namespace
+
+std::optional<LibraryView::ListPosition> LibraryView::currentListPosition() {
+    if (!recycler || !recycler->getContentBox()) return std::nullopt;
+    for (auto* view = brls::Application::getCurrentFocus(); view && view != recycler; view = view->getParent()) {
+        auto* cell = dynamic_cast<LibraryRowCell*>(view);
+        if (!cell || cell->getParent() != recycler->getContentBox()) continue;
+        const auto path = cell->getIndexPath();
+        if (path.section < sections_.size() && path.row >= 0 &&
+                static_cast<size_t>(path.row) < sections_[path.section].items.size()) {
+            return ListPosition{path, libraryRowKey(sections_[path.section].items[path.row]),
+                                cell->getY() - recycler->getY()};
+        }
+        break;
+    }
+    return std::nullopt;
+}
+
+void LibraryView::onPause() {
+    brls::Activity::onPause();
+    returnPosition_ = currentListPosition();
     needsRefreshOnReturn_ = true;
 }
 
@@ -1125,7 +1152,8 @@ void LibraryView::refreshAfterReturn(unsigned attempts) {
             return;
         }
         if (!getContentView()) return;
-        if (!rawItems_.empty()) rebuildSections();
+        if (!rawItems_.empty() || !sections_.empty()) rebuildSections();
+        returnPosition_.reset();
         util::logLine("library: refreshed after returning from details; homebrew updates=" +
                       std::to_string(homebrew::Catalog::instance().libraryUpdatesAvailable()));
         scanForUpdates();
@@ -1133,6 +1161,9 @@ void LibraryView::refreshAfterReturn(unsigned attempts) {
 }
 
 void LibraryView::rebuildSections(int targetSection, int targetRow) {
+    const bool explicitTarget = targetSection >= 0 && targetRow >= 0;
+    const auto position = explicitTarget ? std::nullopt :
+                          (returnPosition_ ? returnPosition_ : currentListPosition());
     sections_.clear();
 
     // A completed install may overtake a scan already in flight. Use the
@@ -1286,7 +1317,24 @@ void LibraryView::rebuildSections(int targetSection, int targetRow) {
 
     if (recycler) {
         brls::IndexPath focusPath(0, 0);
-        if (targetSection >= 0 && targetRow >= 0 && !sections_.empty()) {
+        bool sameRow = false;
+        if (position && !sections_.empty()) {
+            const size_t section = std::min(position->path.section, sections_.size() - 1);
+            const size_t row = std::min(static_cast<size_t>(position->path.row), sections_[section].items.size() - 1);
+            focusPath = brls::IndexPath(section, row);
+            // Sections may change when an update finishes; find the actual title
+            // rather than focusing whatever now occupies the old row.
+            for (size_t sec = 0; !position->key.empty() && sec < sections_.size() && !sameRow; ++sec) {
+                const auto& items = sections_[sec].items;
+                const auto it = std::find_if(items.begin(), items.end(), [&](const LibraryItem& item) {
+                    return libraryRowKey(item) == position->key;
+                });
+                if (it != items.end()) {
+                    focusPath = brls::IndexPath(sec, static_cast<size_t>(it - items.begin()));
+                    sameRow = true;
+                }
+            }
+        } else if (explicitTarget && !sections_.empty()) {
             size_t sec = static_cast<size_t>(targetSection);
             if (sec >= sections_.size()) sec = sections_.size() - 1;
             int maxRow = static_cast<int>(sections_[sec].items.size()) - 1;
@@ -1301,6 +1349,18 @@ void LibraryView::rebuildSections(int targetSection, int targetRow) {
             recycler->setDefaultCellFocus(focusPath);
             recycler->selectRowAt(focusPath, false);
             brls::Application::giveFocus(recycler);
+            if (sameRow && position->viewportY < recycler->getHeight()) {
+                for (auto* child : recycler->getContentBox()->getChildren()) {
+                    auto* cell = dynamic_cast<LibraryRowCell*>(child);
+                    if (!cell) continue;
+                    const auto path = cell->getIndexPath();
+                    if (path.section != focusPath.section || path.row != focusPath.row) continue;
+                    if (position->viewportY + cell->getHeight() <= 0.0f) break;
+                    const float rowY = recycler->getContentOffsetY() + cell->getY() - recycler->getY();
+                    recycler->setContentOffsetY(rowY - position->viewportY, false);
+                    break;
+                }
+            }
         }
     }
     updateStatsAndSpace();
@@ -2107,11 +2167,11 @@ void LibraryView::scanForUpdates() {
             if (!this->getContentView()) return;
             
             rawItems_ = std::move(items);
-            rebuildSections();
-            
-            if (!sections_.empty() && recycler) {
-                brls::Application::giveFocus(recycler);
-            }
+            // A dropdown or details activity still holds the list cell on
+            // Borealis' focus stack. Leave that cell alive until we resume.
+            const auto stack = brls::Application::getActivitiesStack();
+            if (!stack.empty() && stack.back() == this)
+                rebuildSections();
         });
         phase1Done = true;
 
