@@ -271,6 +271,10 @@ bool tsnx_engine_get_nat_stats(tsnx_engine *eng, const char *hash, tsnx_nat_stat
 // NAT traversal through ut_holepunch relays (BEP 55), engine-wide; on by default.
 void tsnx_engine_set_nat_traversal(tsnx_engine *eng, int on);
 
+// Prefer MSE/PE encrypted handshakes first on outbound dials (with automatic
+// plaintext fallback if a peer refuses encryption). Engine-wide; off by default.
+void tsnx_engine_set_prefer_mse(tsnx_engine *eng, int on);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,4 +1,5 @@
 #include "pc_catalog_manager.h"
+#include "catalog_fallback.hpp"
 #include "game_stats_manager.h"
 #include "../GameData.hpp"
 #include "../net/http_client.h"
@@ -341,11 +342,15 @@ bool PcCatalogManager::loadSubforums(bool allow_download) {
     if (allow_download) {
         net::HttpClient client;
         client.setTimeout(15);
-        auto res = client.httpGet(kSubforumsUrl);
-        if (res.status_code == 200 && !res.body.empty()) {
-            writeTextFile(TSNX_PC_SUBFORUMS_JSON, res.body);
-            std::lock_guard<std::mutex> lock(mutex_);
-            return parseSubforumsJson(res.body);
+        for (const auto& u : catalog::getGithubMirrorFallbackUrls(kSubforumsUrl)) {
+            if (g_appExiting.load()) return false;
+            auto res = client.httpGet(u);
+            if (res.status_code == 200 && !res.body.empty()) {
+                catalog::recordMirrorSuccess(u);
+                writeTextFile(TSNX_PC_SUBFORUMS_JSON, res.body);
+                std::lock_guard<std::mutex> lock(mutex_);
+                return parseSubforumsJson(res.body);
+            }
         }
     }
     return false;
@@ -458,17 +463,21 @@ bool PcCatalogManager::downloadCatalog(ProgressCallback progress_cb) {
     client.setTimeout(120);
 
     // 1. Subforums
-    util::logLine("PcCatalogManager: downloading subforums from " + std::string(kSubforumsUrl));
-    auto sfRes = client.httpGet(kSubforumsUrl);
-    if (sfRes.status_code == 200 && !sfRes.body.empty()) {
-        writeTextFile(TSNX_PC_SUBFORUMS_JSON, sfRes.body);
-        std::lock_guard<std::mutex> lock(mutex_);
-        parseSubforumsJson(sfRes.body);
+    for (const auto& u : catalog::getGithubMirrorFallbackUrls(kSubforumsUrl)) {
+        if (g_appExiting.load()) break;
+        util::logLine("PcCatalogManager: downloading subforums from " + u);
+        auto sfRes = client.httpGet(u);
+        if (sfRes.status_code == 200 && !sfRes.body.empty()) {
+            catalog::recordMirrorSuccess(u);
+            writeTextFile(TSNX_PC_SUBFORUMS_JSON, sfRes.body);
+            std::lock_guard<std::mutex> lock(mutex_);
+            parseSubforumsJson(sfRes.body);
+            break;
+        }
     }
 
     // 2. PC Games JSON
     std::string tmpJson = std::string(TSNX_PC_GAMES_JSON) + ".tmp";
-    util::logLine("PcCatalogManager: downloading PC games catalog from " + std::string(kPcGamesUrl));
 
     if (progress_cb) {
         client.setProgressCallback([progress_cb](int64_t total, int64_t now) {
@@ -478,7 +487,17 @@ bool PcCatalogManager::downloadCatalog(ProgressCallback progress_cb) {
         });
     }
 
-    bool dlOk = client.downloadToFile(kPcGamesUrl, tmpJson, &g_appExiting, 180);
+    bool dlOk = false;
+    for (const auto& u : catalog::getGithubMirrorFallbackUrls(kPcGamesUrl)) {
+        if (g_appExiting.load()) break;
+        util::logLine("PcCatalogManager: downloading PC games catalog from " + u);
+        if (client.downloadToFile(u, tmpJson, &g_appExiting, 180)) {
+            catalog::recordMirrorSuccess(u);
+            dlOk = true;
+            break;
+        }
+        std::filesystem::remove(tmpJson, ec);
+    }
     if (!dlOk || g_appExiting.load()) {
         util::logLine("PcCatalogManager: download failed or canceled");
         std::filesystem::remove(tmpJson, ec);

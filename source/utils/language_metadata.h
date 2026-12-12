@@ -12,6 +12,7 @@ enum MetadataLanguage : LanguageMask {
     LangJpn = 1u << 6, LangChi = 1u << 7, LangChs = 1u << 8,
     LangCht = 1u << 9, LangPor = 1u << 10, LangAra = 1u << 11,
     LangKor = 1u << 12, LangHun = 1u << 13, LangMulti = 1u << 14,
+    LangUkr = 1u << 15,
     LangChinese = LangChi | LangChs | LangCht
 };
 
@@ -33,14 +34,15 @@ inline LanguageMask languageToken(std::string_view token) {
         {"fra", LangFra}, {"fre", LangFra}, {"fr", LangFra}, {"french", LangFra}, {"français", LangFra}, {"французский", LangFra}, {"фран", LangFra}, {"法语", LangFra}, {"francés", LangFra}, {"französisch", LangFra},
         {"ger", LangGer}, {"deu", LangGer}, {"de", LangGer}, {"german", LangGer}, {"deutsch", LangGer}, {"немецкий", LangGer}, {"нем", LangGer}, {"德语", LangGer}, {"alemán", LangGer}, {"allemand", LangGer},
         {"ita", LangIta}, {"it", LangIta}, {"italian", LangIta}, {"italiano", LangIta}, {"итальянский", LangIta}, {"ита", LangIta}, {"意大利语", LangIta},
-        {"jpn", LangJpn}, {"jap", LangJpn}, {"ja", LangJpn}, {"japanese", LangJpn}, {"японский", LangJpn}, {"яп", LangJpn}, {"日语", LangJpn}, {"日文", LangJpn}, {"日本語", LangJpn}, {"japonés", LangJpn}, {"japonais", LangJpn},
+        {"jpn", LangJpn}, {"jap", LangJpn}, {"ja", LangJpn}, {"jp", LangJpn}, {"japanese", LangJpn}, {"японский", LangJpn}, {"яп", LangJpn}, {"日语", LangJpn}, {"日文", LangJpn}, {"日本語", LangJpn}, {"japonés", LangJpn}, {"japonais", LangJpn},
         {"chi", LangChi}, {"zho", LangChi}, {"zh", LangChi}, {"chinese", LangChi}, {"китайский", LangChi}, {"китайская", LangChi}, {"中文", LangChi}, {"汉语", LangChi}, {"中国語", LangChi}, {"chino", LangChi}, {"chinois", LangChi}, {"chinesisch", LangChi},
-        {"chs", LangChs}, {"zh-cn", LangChs}, {"zh-hans", LangChs}, {"simplified chinese", LangChs}, {"chinese (simplified)", LangChs}, {"упрощенный китайский", LangChs}, {"упрощённый китайский", LangChs}, {"简体中文", LangChs}, {"简中", LangChs}, {"简体", LangChs},
-        {"cht", LangCht}, {"zh-tw", LangCht}, {"zh-hk", LangCht}, {"zh-hant", LangCht}, {"traditional chinese", LangCht}, {"chinese (traditional)", LangCht}, {"традиционный китайский", LangCht}, {"繁体中文", LangCht}, {"繁體中文", LangCht}, {"繁中", LangCht}, {"繁体", LangCht}, {"繁體", LangCht},
+        {"chs", LangChs}, {"zh-cn", LangChs}, {"zh_cn", LangChs}, {"zh-hans", LangChs}, {"zh_hans", LangChs}, {"simplified chinese", LangChs}, {"chinese (simplified)", LangChs}, {"упрощенный китайский", LangChs}, {"упрощённый китайский", LangChs}, {"简体中文", LangChs}, {"简中", LangChs}, {"简体", LangChs},
+        {"cht", LangCht}, {"zh-tw", LangCht}, {"zh_tw", LangCht}, {"zh-hk", LangCht}, {"zh_hk", LangCht}, {"zh-hant", LangCht}, {"zh_hant", LangCht}, {"traditional chinese", LangCht}, {"chinese (traditional)", LangCht}, {"традиционный китайский", LangCht}, {"繁体中文", LangCht}, {"繁體中文", LangCht}, {"繁中", LangCht}, {"繁体", LangCht}, {"繁體", LangCht},
         {"por", LangPor}, {"pt", LangPor}, {"pt-br", LangPor}, {"pt_br", LangPor}, {"por-br", LangPor}, {"portuguese", LangPor}, {"brazilian portuguese", LangPor}, {"português", LangPor}, {"португальский", LangPor}, {"бразильский португальский", LangPor}, {"葡萄牙语", LangPor}, {"巴西葡萄牙语", LangPor},
         {"ara", LangAra}, {"arb", LangAra}, {"ar", LangAra}, {"arabic", LangAra}, {"арабский", LangAra}, {"阿拉伯语", LangAra}, {"العربية", LangAra},
         {"kor", LangKor}, {"ko", LangKor}, {"korean", LangKor}, {"корейский", LangKor}, {"韩语", LangKor}, {"한국어", LangKor},
         {"hun", LangHun}, {"hu", LangHun}, {"hungarian", LangHun}, {"венгерский", LangHun}, {"匈牙利语", LangHun}, {"magyar", LangHun},
+        {"ukr", LangUkr}, {"uk", LangUkr}, {"ua", LangUkr}, {"ukrainian", LangUkr}, {"українська", LangUkr}, {"украинский", LangUkr}, {"укр", LangUkr},
         {"multi", LangMulti}, {"multilingual", LangMulti}, {"multilanguage", LangMulti}, {"мульти", LangMulti}, {"多语言", LangMulti}, {"多国语言", LangMulti}, {"多语", LangMulti}
     };
     for (const auto& alias : aliases) if (token == alias.text) return alias.language;
@@ -124,5 +126,58 @@ inline std::string chineseLanguageLabel(LanguageMask mask, bool chineseUi, bool 
     if ((mask & LangChs) && !(mask & LangCht)) return chineseUi ? (traditionalUi ? "簡中" : "简中") : "CHS";
     if ((mask & LangCht) && !(mask & LangChs)) return chineseUi ? "繁中" : "CHT";
     return chineseUi ? "中文" : "CHI";
+}
+
+inline LanguageMask localeToPreferredLanguageMask(std::string_view locale) {
+    locale = trimLanguageToken(locale);
+    if (locale.size() < 2) return 0;
+    auto asciiLower = [](char c) -> char {
+        return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
+    };
+    const char c0 = asciiLower(locale[0]);
+    const char c1 = asciiLower(locale[1]);
+    if (locale.size() > 2 && locale[2] != '-' && locale[2] != '_') return 0;
+
+    if (c0 == 'r' && c1 == 'u') return LangRus;
+    if (c0 == 'e' && c1 == 'n') return LangEng;
+    if (c0 == 'e' && c1 == 's') return LangSpa;
+    if (c0 == 'f' && c1 == 'r') return LangFra;
+    if (c0 == 'd' && c1 == 'e') return LangGer;
+    if (c0 == 'i' && c1 == 't') return LangIta;
+    if (c0 == 'p' && c1 == 't') return LangPor;
+    if (c0 == 'z' && c1 == 'h') return LangChinese;
+    if (c0 == 'j' && (c1 == 'a' || c1 == 'p')) return LangJpn;
+    if (c0 == 'a' && c1 == 'r') return LangAra;
+    if (c0 == 'h' && c1 == 'u') return LangHun;
+    if (c0 == 'u' && (c1 == 'a' || c1 == 'k')) return LangUkr;
+    if (c0 == 'k' && c1 == 'o') return LangKor;
+    return 0;
+}
+
+inline std::string formatLanguageMaskList(LanguageMask mask, bool chineseUi, bool traditionalUi = false) {
+    std::string out;
+    auto append = [&out](std::string_view item) {
+        if (item.empty()) return;
+        if (!out.empty()) out += ", ";
+        out.append(item.data(), item.size());
+    };
+    if (mask & LangChinese) {
+        if ((mask & LangChs) && (mask & LangCht)) {
+            append(chineseUi ? (traditionalUi ? "簡中" : "简中") : "CHS");
+            append(chineseUi ? "繁中" : "CHT");
+        } else {
+            append(chineseLanguageLabel(mask, chineseUi, traditionalUi));
+        }
+    }
+    struct BitLabel { LanguageMask bit; const char* label; };
+    static constexpr BitLabel kOrder[] = {
+        {LangEng, "ENG"}, {LangRus, "RUS"}, {LangJpn, "JPN"}, {LangKor, "KOR"},
+        {LangSpa, "SPA"}, {LangFra, "FRA"}, {LangGer, "GER"}, {LangIta, "ITA"},
+        {LangPor, "POR"}, {LangAra, "ARA"}, {LangHun, "HUN"}, {LangUkr, "UKR"},
+    };
+    for (const auto& entry : kOrder) {
+        if (mask & entry.bit) append(entry.label);
+    }
+    return out;
 }
 } // namespace util

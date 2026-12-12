@@ -808,6 +808,16 @@ static void test_swarm_eviction_and_ban_policies() {
     cout << "  [+] PASSED: Scarce swarm & ban policy invariants verified!\n" << endl;
 }
 
+static void test_prefer_mse_toggle() {
+    cout << "[TEST 10] Verifying Prefer-MSE Engine Toggle..." << endl;
+    assert(torrentfs_prefer_mse() == 0);
+    tsnx_engine_set_prefer_mse(nullptr, 1);
+    assert(torrentfs_prefer_mse() == 1);
+    tsnx_engine_set_prefer_mse(nullptr, 0);
+    assert(torrentfs_prefer_mse() == 0);
+    cout << "  [+] PASSED: Prefer-MSE toggle verified!\n" << endl;
+}
+
 int main() {
 #ifdef _WIN32
     WSADATA wsa;
@@ -827,9 +837,10 @@ int main() {
     test_pause_idempotency_and_cached_magnet();
     test_select_file_resets_no_file_pieces();
     test_swarm_eviction_and_ban_policies();
+    test_prefer_mse_toggle();
 
     cout << "==========================================================" << endl;
-    cout << "           ALL OPTIMIZATION TESTS PASSED! (9/9)           " << endl;
+    cout << "           ALL OPTIMIZATION TESTS PASSED! (10/10)         " << endl;
     cout << "==========================================================" << endl;
 
 #ifdef _WIN32

@@ -4,6 +4,7 @@
 #include <array>
 #include <functional>
 #include <string>
+#include <vector>
 #include "../utils/keyboard_layouts.h"
 
 namespace ui {
@@ -29,9 +30,8 @@ public:
     brls::View* getDefaultFocus() override;
 
 private:
-    static constexpr int kActionCount = 7;
-
     bool isShifted() const { return shiftMode_ != util::kbd::ShiftMode::OFF; }
+    bool hasSecondLanguage() const { return primaryLayout_ != util::kbd::Layout::EN; }
     void setupUi();
     void setupNavigationRoutes();
     void setupShortcuts();
@@ -59,10 +59,12 @@ private:
     int kbdDisableBitmask_ = 0;
     std::string text_;
 
+    util::kbd::Layout primaryLayout_ = util::kbd::Layout::EN;
     util::kbd::Layout layout_ = util::kbd::Layout::EN;
     util::kbd::ShiftMode shiftMode_ = util::kbd::ShiftMode::OFF;
     bool dismissed_ = false;
 
+    static util::kbd::Layout s_lastPrimaryLayout;
     static util::kbd::Layout s_lastAlphaLayout;
 
     brls::Box* panel_ = nullptr;
@@ -74,8 +76,21 @@ private:
     std::array<std::array<brls::Box*, util::kbd::kCols>, util::kbd::kRows> charKeys_{};
     std::array<std::array<brls::Label*, util::kbd::kCols>, util::kbd::kRows> charLabels_{};
 
-    std::array<brls::Box*, kActionCount> actionKeys_{};
-    std::array<brls::Label*, kActionCount> actionLabels_{};
+    brls::Box* shiftKey_ = nullptr;
+    brls::Label* shiftLabel_ = nullptr;
+    brls::Box* langKey_ = nullptr;
+    brls::Label* langLabel_ = nullptr;
+    brls::Box* symbolsKey_ = nullptr;
+    brls::Label* symbolsLabel_ = nullptr;
+    brls::Box* spaceKey_ = nullptr;
+    brls::Label* spaceLabel_ = nullptr;
+    brls::Box* clearKey_ = nullptr;
+    brls::Label* clearLabel_ = nullptr;
+    brls::Box* backspaceKey_ = nullptr;
+    brls::Label* backspaceLabel_ = nullptr;
+    brls::Box* doneKey_ = nullptr;
+    brls::Label* doneLabel_ = nullptr;
+    std::vector<brls::Box*> visibleActionKeys_;
 };
 
 // Unified text input entry point: routes to the built-in keyboard when enabled

@@ -126,14 +126,17 @@ ImageDownloader::~ImageDownloader() {
 }
 
 void ImageDownloader::init(size_t maxConcurrent) {
-    std::lock_guard<std::mutex> lock(queueMutex_);
-    if (running_.load()) return;
+    {
+        std::lock_guard<std::mutex> lock(queueMutex_);
+        if (running_.load()) return;
 
-    running_.store(true);
-    for (size_t i = 0; i < maxConcurrent; ++i) {
-        workers_.emplace_back(&ImageDownloader::workerLoop, this);
+        running_.store(true);
+        diskWorker_ = std::thread(&ImageDownloader::diskWorkerLoop, this);
+        for (size_t i = 0; i < maxConcurrent; ++i) {
+            workers_.emplace_back(&ImageDownloader::workerLoop, this);
+        }
     }
-    util::logLine("ImageDownloader: initialized with " + std::to_string(maxConcurrent) + " workers");
+    util::logLine("ImageDownloader: initialized with " + std::to_string(maxConcurrent) + " HTTP workers + 1 disk worker");
 }
 
 void ImageDownloader::stop() {
@@ -144,8 +147,16 @@ void ImageDownloader::stop() {
         paused_.store(false);
         tasks_.clear();
     }
+    {
+        std::lock_guard<std::mutex> dlock(diskMutex_);
+        diskTasks_.clear();
+    }
+    diskCv_.notify_all();
     cv_.notify_all();
 
+    if (diskWorker_.joinable()) {
+        diskWorker_.join();
+    }
     for (auto& worker : workers_) {
         if (worker.joinable()) {
             worker.join();
@@ -210,12 +221,12 @@ bool ImageDownloader::isHostInCooldown(const std::string& host, bool& isHardCool
     if (it == failedHosts_.end()) return false;
     auto now = std::chrono::steady_clock::now();
     if (now < it->second.until) {
-        isHardCooldown = (it->second.consecutiveFails >= 3);
+        isHardCooldown = (!it->second.rateLimited && it->second.consecutiveFails >= 3);
         until = it->second.until;
         return true;
     }
     // Cooldown expired
-    if (it->second.consecutiveFails < 3) {
+    if (it->second.rateLimited || it->second.consecutiveFails < 3) {
         failedHosts_.erase(it);
     }
     return false;
@@ -231,6 +242,7 @@ void ImageDownloader::markHostFailed(const std::string& host) {
     if (host.empty()) return;
     std::lock_guard<std::mutex> lock(failedHostsMutex_);
     auto& entry = failedHosts_[host];
+    entry.rateLimited = false;
     entry.consecutiveFails++;
     // Transient failure: short cooldown 2s (or 3s on 2nd fail).
     // Hard failure (3+ consecutive fails): host is confirmed dead/blocked (e.g. 90DNS), cooldown 1 hour.
@@ -243,6 +255,18 @@ void ImageDownloader::markHostFailed(const std::string& host) {
     entry.until = std::chrono::steady_clock::now() + std::chrono::seconds(cooldownSec);
     util::logLine("ImageDownloader: marked host " + host + " in cooldown for " +
                   std::to_string(cooldownSec) + "s (consecutive fails=" + std::to_string(entry.consecutiveFails) + ")");
+}
+
+void ImageDownloader::markHostRateLimited(const std::string& host, int retryAfterSec) {
+    if (host.empty()) return;
+    std::lock_guard<std::mutex> lock(failedHostsMutex_);
+    auto& entry = failedHosts_[host];
+    entry.rateLimited = true;
+    entry.rateLimitFails++;
+    int cooldownSec = computeRateLimitCooldownSec(entry.rateLimitFails, retryAfterSec);
+    entry.until = std::chrono::steady_clock::now() + std::chrono::seconds(cooldownSec);
+    util::logLine("ImageDownloader: rate-limited host " + host + " for " +
+                  std::to_string(cooldownSec) + "s (count=" + std::to_string(entry.rateLimitFails) + ")");
 }
 
 void ImageDownloader::markHostSuccess(const std::string& host) {
@@ -310,6 +334,24 @@ void ImageDownloader::enqueue(brls::Image* img,
                                int col,
                                int priorityOverride,
                                bool fullSize) {
+    std::vector<std::string> fallbacks;
+    if (!fallbackUrl.empty()) fallbacks.push_back(fallbackUrl);
+    enqueueWithFallbacks(img, url, cacheKey, url, std::move(token), placeholder, bypassCache,
+                         std::move(fallbacks), row, col, priorityOverride, fullSize);
+}
+
+void ImageDownloader::enqueueWithFallbacks(brls::Image* img,
+                                           const std::string& url,
+                                           const std::string& cacheKey,
+                                           const std::string& diskCacheKey,
+                                           std::shared_ptr<bool> token,
+                                           const std::string& placeholder,
+                                           bool bypassCache,
+                                           std::vector<std::string> fallbackUrls,
+                                           int row,
+                                           int col,
+                                           int priorityOverride,
+                                           bool fullSize) {
     if (!img || !token || !*token) return;
 
     if (url.empty()) {
@@ -333,23 +375,77 @@ void ImageDownloader::enqueue(brls::Image* img,
         img->setImageFromFile(placeholder);
     }
 
-    enqueueInternal(img, url, cacheKey, token, placeholder, bypassCache, fallbackUrl, row, col, priorityOverride, fullSize);
+    std::string effectiveUrl = url;
+    std::vector<std::string> remainingFallbacks;
+    remainingFallbacks.reserve(fallbackUrls.size());
+    for (const auto& fb : fallbackUrls) {
+        if (!fb.empty() && fb != effectiveUrl &&
+            std::find(remainingFallbacks.begin(), remainingFallbacks.end(), fb) == remainingFallbacks.end()) {
+            remainingFallbacks.push_back(fb);
+        }
+    }
+    if (!bypassCache && notFoundCache_.contains(effectiveUrl)) {
+        bool foundAlt = false;
+        while (!remainingFallbacks.empty()) {
+            std::string next = std::move(remainingFallbacks.front());
+            remainingFallbacks.erase(remainingFallbacks.begin());
+            if (!notFoundCache_.contains(next)) {
+                effectiveUrl = std::move(next);
+                foundAlt = true;
+                break;
+            }
+        }
+        if (!foundAlt) return;
+    }
+
+    if (!running_.load()) {
+        init(4);
+    }
+
+    ImageTask task;
+    task.img = img;
+    task.url = std::move(effectiveUrl);
+    task.cacheKey = cacheKey;
+    task.diskCacheKey = diskCacheKey.empty() ? url : diskCacheKey;
+    task.token = std::move(token);
+    task.placeholder = placeholder;
+    task.bypassCache = bypassCache;
+    task.fallbackUrls = std::move(remainingFallbacks);
+    if (!task.fallbackUrls.empty()) task.fallbackUrl = task.fallbackUrls.front();
+    task.row = row;
+    task.col = col;
+    task.priorityOverride = priorityOverride;
+    task.fullSize = fullSize;
+    task.enqueuedAt = std::chrono::steady_clock::now();
+
+    if (!bypassCache && config::ConfigManager::instance().getCacheCoverThumbnails() && !task.diskCacheKey.empty()) {
+        {
+            std::lock_guard<std::mutex> dlock(diskMutex_);
+            if (diskTasks_.size() > 40) {
+                for (auto it = diskTasks_.begin(); it != diskTasks_.end(); ) {
+                    if (!it->token || !*it->token) it = diskTasks_.erase(it);
+                    else ++it;
+                }
+            }
+            const int focusRow = currentFocusedRow_.load(std::memory_order_relaxed);
+            const int focusCol = currentFocusedCol_.load(std::memory_order_relaxed);
+            const int newPriority = calculatePriority(task, focusRow, focusCol);
+            auto insertPos = std::lower_bound(diskTasks_.begin(), diskTasks_.end(), newPriority,
+                                              [this, focusRow, focusCol](const ImageTask& t, int targetPriority) {
+                return calculatePriority(t, focusRow, focusCol) > targetPriority;
+            });
+            diskTasks_.insert(insertPos, std::move(task));
+        }
+        diskCv_.notify_one();
+        return;
+    }
+
+    enqueueNetworkTask(std::move(task));
 }
 
-void ImageDownloader::enqueueInternal(brls::Image* img,
-                                       const std::string& url,
-                                       const std::string& cacheKey,
-                                       std::shared_ptr<bool> token,
-                                       const std::string& placeholder,
-                                       bool bypassCache,
-                                       const std::string& fallbackUrl,
-                                       int row,
-                                       int col,
-                                       int priorityOverride,
-                                       bool fullSize) {
-    // Lazy init if workers were not explicitly started
+void ImageDownloader::enqueueNetworkTask(ImageTask newTask) {
     if (!running_.load()) {
-        init(2);
+        init(4);
     }
 
     {
@@ -364,9 +460,6 @@ void ImageDownloader::enqueueInternal(brls::Image* img,
                 }
             }
         }
-        ImageTask newTask{img, url, cacheKey, token, placeholder, bypassCache, fallbackUrl, row, col, priorityOverride};
-        newTask.fullSize = fullSize;
-        newTask.enqueuedAt = std::chrono::steady_clock::now();
         const int focusRow = currentFocusedRow_.load(std::memory_order_relaxed);
         const int focusCol = currentFocusedCol_.load(std::memory_order_relaxed);
         int newPriority = calculatePriority(newTask, focusRow, focusCol);
@@ -377,6 +470,192 @@ void ImageDownloader::enqueueInternal(brls::Image* img,
         tasks_.insert(insertPos, std::move(newTask));
     }
     cv_.notify_one();
+}
+
+namespace {
+
+void uploadRgbaToImage(const ImageTask& task, stbi_uc* rgba, int dw, int dh) {
+    brls::sync([img = task.img, cacheKey = task.cacheKey, rgba, dw, dh,
+                token = task.token, bypassCache = task.bypassCache,
+                url = task.url, row = task.row, col = task.col]() {
+        if (g_appExiting.load()) {
+            if (rgba) stbi_image_free(rgba);
+            return;
+        }
+
+        if (bypassCache) {
+            if (!token || !*token) {
+                if (rgba) stbi_image_free(rgba);
+                util::logLine("ImageDownloader: set skipped (token invalidated) row=" + std::to_string(row) +
+                              " col=" + std::to_string(col) + " url=" + url);
+                return;
+            }
+            int tex = 0;
+            if (rgba) {
+                tex = nvgCreateImageRGBA(
+                    brls::Application::getNVGContext(),
+                    dw, dh,
+                    NVG_IMAGE_GENERATE_MIPMAPS,
+                    rgba
+                );
+                stbi_image_free(rgba);
+            }
+            if (tex > 0) {
+                if (!token || !*token) {
+                    nvgDeleteImage(brls::Application::getNVGContext(), tex);
+                    return;
+                }
+                if (img) {
+                    const int prevTex = img->getTexture();
+                    if (prevTex > 0 && !img->getFreeTexture()) {
+                        brls::TextureCache::instance().removeCache(prevTex);
+                    }
+                    img->innerSetImage(tex);
+                    img->setFreeTexture(true); // Own dynamically created non-cached texture
+                }
+            } else {
+                util::logLine("ImageDownloader: nvgCreateImageRGBA failed for " + url);
+            }
+        } else {
+            if (!token || !*token) {
+                if (rgba) stbi_image_free(rgba);
+                return;
+            }
+            int tex = brls::TextureCache::instance().getCache(cacheKey);
+            if (tex == 0) {
+                if (rgba) {
+                    tex = nvgCreateImageRGBA(
+                        brls::Application::getNVGContext(),
+                        dw, dh,
+                        NVG_IMAGE_GENERATE_MIPMAPS,
+                        rgba
+                    );
+                }
+                if (tex > 0) {
+                    brls::TextureCache::instance().addCache(cacheKey, tex);
+                } else {
+                    util::logLine("ImageDownloader: nvgCreateImageRGBA failed for " + url);
+                }
+            }
+            if (rgba) {
+                stbi_image_free(rgba);
+            }
+            if (!token || !*token) {
+                util::logLine("ImageDownloader: set skipped (token invalidated) row=" + std::to_string(row) +
+                              " col=" + std::to_string(col) + " url=" + url);
+                if (tex > 0) brls::TextureCache::instance().removeCache(tex);
+                return;
+            }
+            if (tex > 0 && img) {
+                const int prevTex = img->getTexture();
+                if (prevTex > 0 && !img->getFreeTexture()) {
+                    brls::TextureCache::instance().removeCache(prevTex);
+                }
+                img->innerSetImage(tex);
+                img->setFreeTexture(false); // Texture is owned by TextureCache
+            }
+        }
+    });
+}
+
+void setPlaceholderOnUi(const ImageTask& task) {
+    if (task.placeholder.empty() || !task.img) return;
+    brls::sync([img = task.img, token = task.token, placeholder = task.placeholder]() {
+        if (g_appExiting.load() || !token || !*token) return;
+        if (img) {
+            img->setImageFromFile(placeholder);
+            img->setFreeTexture(false);
+        }
+    });
+}
+
+bool tryLoadDiskThumbnail(const ImageTask& task) {
+    const std::string& diskKey = task.diskCacheKey.empty() ? task.url : task.diskCacheKey;
+    if (diskKey.empty()) return false;
+    const std::string thumbPath = getThumbnailCachePath(diskKey, task.fullSize);
+    std::string cachedBody;
+    if (!readWholeFileLocal(thumbPath, cachedBody) || cachedBody.empty()) {
+        return false;
+    }
+    int dw = 0, dh = 0, dcomp = 0;
+    stbi_uc* rgba = stbi_load_from_memory(
+        reinterpret_cast<const stbi_uc*>(cachedBody.data()),
+        static_cast<int>(cachedBody.size()),
+        &dw, &dh, &dcomp, 4
+    );
+    if (!rgba) {
+        // Corrupt cache file: delete and fall back to network fetch.
+        std::remove(thumbPath.c_str());
+        return false;
+    }
+    perf::imageLoaded(msSince(task.enqueuedAt), true);
+    uploadRgbaToImage(task, rgba, dw, dh);
+    return true;
+}
+
+} // namespace
+
+bool ImageDownloader::tryAdvanceFallback(ImageTask& task) {
+    const std::string currentHost = extractHost(task.url);
+    while (!task.fallbackUrls.empty()) {
+        std::string nextUrl = std::move(task.fallbackUrls.front());
+        task.fallbackUrls.erase(task.fallbackUrls.begin());
+        if (nextUrl.empty() || nextUrl == task.url) continue;
+        if (notFoundCache_.contains(nextUrl)) continue;
+        const std::string fbHost = extractHost(nextUrl);
+        if (!fbHost.empty() && fbHost != currentHost && isHostInCooldown(fbHost)) continue;
+        task.url = std::move(nextUrl);
+        task.fallbackUrl = task.fallbackUrls.empty() ? std::string() : task.fallbackUrls.front();
+        task.retryCount = 0;
+        task.skipDiskCheck = true;
+        return true;
+    }
+    if (!task.fallbackUrl.empty() && task.fallbackUrl != task.url && !notFoundCache_.contains(task.fallbackUrl)) {
+        const std::string fbHost = extractHost(task.fallbackUrl);
+        if (fbHost.empty() || !isHostInCooldown(fbHost)) {
+            task.url = std::move(task.fallbackUrl);
+            task.fallbackUrl.clear();
+            task.retryCount = 0;
+            task.skipDiskCheck = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+void ImageDownloader::diskWorkerLoop() {
+    tsnx_thread_pin_self(TSNX_CORE_WORK, TSNX_PRIO_IMAGE);
+    while (running_.load() && !g_appExiting.load()) {
+        ImageTask task;
+        {
+            std::unique_lock<std::mutex> dlock(diskMutex_);
+            diskCv_.wait(dlock, [this]() {
+                return !running_.load() || g_appExiting.load() || !diskTasks_.empty();
+            });
+            if (!running_.load() || g_appExiting.load()) break;
+            if (diskTasks_.empty()) continue;
+
+            // Pick the first still-valid task (inserted in priority order).
+            bool got = false;
+            while (!diskTasks_.empty()) {
+                task = std::move(diskTasks_.front());
+                diskTasks_.pop_front();
+                if (task.token && *task.token) {
+                    got = true;
+                    break;
+                }
+            }
+            if (!got) continue;
+        }
+
+        if (config::ConfigManager::instance().getCacheCoverThumbnails() &&
+            !task.bypassCache && tryLoadDiskThumbnail(task)) {
+            continue;
+        }
+
+        task.skipDiskCheck = true;
+        enqueueNetworkTask(std::move(task));
+    }
 }
 
 void ImageDownloader::workerLoop() {
@@ -400,6 +679,12 @@ void ImageDownloader::workerLoop() {
                     if (paused_.load() || tasks_.empty()) continue;
                 }
 
+                // Limit concurrent HTTP cover fetches to 2 while a game download is active.
+                if (isDownloadActive() && activeHttpFetches_.load(std::memory_order_relaxed) >= 2) {
+                    cv_.wait_for(lock, std::chrono::milliseconds(100));
+                    continue;
+                }
+
                 if (needsSort_.exchange(false, std::memory_order_acq_rel)) {
                     reprioritizeQueueLocked();
                 }
@@ -417,26 +702,25 @@ void ImageDownloader::workerLoop() {
                     bool isHard = false;
                     std::chrono::steady_clock::time_point until;
                     if (!host.empty() && isHostInCooldown(host, isHard, until)) {
+                        ImageTask cand = *it;
+                        if (tryAdvanceFallback(cand)) {
+                            task = std::move(cand);
+                            tasks_.erase(it);
+                            foundExecutableTask = true;
+                            break;
+                        }
+
                         if (isHard) {
                             // Host is confirmed dead/blocked (3+ consecutive fails, e.g. 90DNS).
                             // Discard with placeholder immediately so we don't stall the queue.
                             util::logLine("ImageDownloader: host " + host + " in hard cooldown, discarding " + it->url);
                             ImageTask deadTask = std::move(*it);
                             it = tasks_.erase(it);
-                            if (!deadTask.placeholder.empty() && deadTask.img) {
-                                brls::sync([img = deadTask.img, token = deadTask.token, placeholder = deadTask.placeholder]() {
-                                    if (g_appExiting.load()) return;
-                                    if (!token || !*token) return;
-                                    if (img) {
-                                        img->setImageFromFile(placeholder);
-                                        img->setFreeTexture(false);
-                                    }
-                                });
-                            }
+                            setPlaceholderOnUi(deadTask);
                             continue;
                         }
 
-                        // Soft cooldown (transient backoff, 2-3s).
+                        // Soft cooldown (transient backoff, 2-3s, or rate limit).
                         // Keep this task in the queue and record when to wake up!
                         if (until < earliestCooldown) {
                             earliestCooldown = until;
@@ -475,100 +759,49 @@ void ImageDownloader::workerLoop() {
             continue; // Skip invalidated task (card scrolled offscreen)
         }
 
+        struct ActiveFetchGuard {
+            std::atomic<size_t>& counter;
+            std::condition_variable& cv;
+            explicit ActiveFetchGuard(std::atomic<size_t>& c, std::condition_variable& v)
+                : counter(c), cv(v) {
+                counter.fetch_add(1, std::memory_order_relaxed);
+            }
+            ~ActiveFetchGuard() {
+                counter.fetch_sub(1, std::memory_order_relaxed);
+                cv.notify_one();
+            }
+        } fetchGuard(activeHttpFetches_, cv_);
+
         processTask(task, http);
     }
 }
 
-void ImageDownloader::processTask(const ImageTask& task, net::HttpClient& http) {
+void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
     if (g_appExiting.load()) return;
     if (!task.token || !*task.token) return;
 
-    bool cacheEnabled = config::ConfigManager::instance().getCacheCoverThumbnails() && !task.bypassCache;
-    std::string thumbPath = task.url.empty() ? "" : getThumbnailCachePath(task.url, task.fullSize);
-    if (cacheEnabled && !thumbPath.empty()) {
-        std::string cachedBody;
-        if (readWholeFileLocal(thumbPath, cachedBody) && !cachedBody.empty()) {
-            perf::imageLoaded(msSince(task.enqueuedAt), true);
-            // Pre-decode RGBA in worker thread to prevent main UI thread frame drops
-            int dw = 0, dh = 0, dcomp = 0;
-            stbi_uc* rgba = stbi_load_from_memory(
-                reinterpret_cast<const stbi_uc*>(cachedBody.data()),
-                static_cast<int>(cachedBody.size()),
-                &dw, &dh, &dcomp, 4
-            );
-            brls::sync([img = task.img, cacheKey = task.cacheKey, rgba, dw, dh, token = task.token, bypassCache = task.bypassCache, url = task.url, row = task.row, col = task.col]() {
-                if (g_appExiting.load()) {
-                    if (rgba) stbi_image_free(rgba);
-                    return;
-                }
-
-                if (!token || !*token) {
-                    if (rgba) stbi_image_free(rgba);
-                    return;
-                }
-
-                int tex = brls::TextureCache::instance().getCache(cacheKey);
-                if (tex == 0) {
-                    if (rgba) {
-                        tex = nvgCreateImageRGBA(
-                            brls::Application::getNVGContext(),
-                            dw, dh,
-                            NVG_IMAGE_GENERATE_MIPMAPS,
-                            rgba
-                        );
-                    }
-                    if (tex > 0) {
-                        brls::TextureCache::instance().addCache(cacheKey, tex);
-                    } else {
-                        util::logLine("ImageDownloader: nvgCreateImageRGBA failed for disk cached " + url);
-                    }
-                }
-                if (rgba) {
-                    stbi_image_free(rgba);
-                }
-                if (!token || !*token) {
-                    // The cell scrolled away: release the reference taken by
-                    // addCache/getCache above so the texture can be evicted.
-                    if (tex > 0) brls::TextureCache::instance().removeCache(tex);
-                    return;
-                }
-                if (tex > 0 && img) {
-                    img->innerSetImage(tex);
-                }
-            });
-            return;
-        }
+    const bool cacheEnabled = config::ConfigManager::instance().getCacheCoverThumbnails() && !task.bypassCache;
+    const std::string& diskKey = task.diskCacheKey.empty() ? task.url : task.diskCacheKey;
+    const std::string thumbPath = diskKey.empty() ? "" : getThumbnailCachePath(diskKey, task.fullSize);
+    if (!task.skipDiskCheck && cacheEnabled && !thumbPath.empty() && tryLoadDiskThumbnail(task)) {
+        return;
     }
 
     std::string host = extractHost(task.url);
     bool isHard = false;
     std::chrono::steady_clock::time_point until;
     if (!host.empty() && isHostInCooldown(host, isHard, until)) {
+        if (tryAdvanceFallback(task)) {
+            enqueueNetworkTask(std::move(task));
+            return;
+        }
         if (!isHard) {
             // Soft cooldown active: re-queue task so it is preserved and retried when cooldown passes!
-            {
-                std::lock_guard<std::mutex> lock(queueMutex_);
-                tasks_.push_back(task);
-                needsSort_.store(true, std::memory_order_release);
-            }
-            cv_.notify_one();
+            enqueueNetworkTask(std::move(task));
             return;
         }
         util::logLine("ImageDownloader: host " + host + " in hard cooldown, skipping network fetch for " + task.url);
-        std::string fbHost = extractHost(task.fallbackUrl);
-        if (!task.fallbackUrl.empty() && fbHost != host && !isHostInCooldown(fbHost)) {
-            if (!task.token || !*task.token) return;
-            enqueueInternal(task.img, task.fallbackUrl, task.cacheKey, task.token, task.placeholder, task.bypassCache, "", task.row, task.col, task.priorityOverride, task.fullSize);
-        } else if (!task.placeholder.empty()) {
-            brls::sync([img = task.img, token = task.token, placeholder = task.placeholder]() {
-                if (g_appExiting.load()) return;
-                if (!token || !*token) return;
-                if (img) {
-                    img->setImageFromFile(placeholder);
-                    img->setFreeTexture(false);
-                }
-            });
-        }
+        setPlaceholderOnUi(task);
         return;
     }
 
@@ -584,13 +817,15 @@ void ImageDownloader::processTask(const ImageTask& task, net::HttpClient& http) 
         if (!host.empty()) {
             markHostSuccess(host);
         }
-        
+
         std::string bodyToDisplay = std::move(res.body);
 
         int dw = 0, dh = 0, dcomp = 0;
         stbi_uc* rgba = nullptr;
 
-        if (cacheEnabled && !thumbPath.empty()) {
+        // Always downscale catalog thumbnails (160x245) and crop 3D boxart to save GPU TextureCache
+        // memory even when disk thumbnail caching is turned off.
+        if (!task.fullSize || cacheEnabled) {
             int srcW = 0, srcH = 0, comp = 0;
             stbi_uc* decoded = stbi_load_from_memory(
                 reinterpret_cast<const stbi_uc*>(bodyToDisplay.data()),
@@ -622,8 +857,7 @@ void ImageDownloader::processTask(const ImageTask& task, net::HttpClient& http) 
                 }
 
                 // Catalog cards draw covers at about 160x245. Detail views keep
-                // the picture as is, capped only so a huge upload can't eat
-                // the GPU memory.
+                // the picture capped only so a huge upload can't eat GPU memory.
                 const int maxW = task.fullSize ? 1280 : 160;
                 const int maxH = task.fullSize ? 1280 : 245;
                 float scale = std::min(static_cast<float>(maxW) / static_cast<float>(activeW),
@@ -641,19 +875,30 @@ void ImageDownloader::processTask(const ImageTask& task, net::HttpClient& http) 
                     pixelData = sourcePixels;
                 }
 
-                std::vector<uint8_t> thumbJpeg;
-                stbi_write_jpg_to_func(stbiWriteToVector, &thumbJpeg, dstW, dstH, 3, pixelData, task.fullSize ? 90 : 80);
+                if (cacheEnabled && !thumbPath.empty()) {
+                    std::vector<uint8_t> thumbJpeg;
+                    stbi_write_jpg_to_func(stbiWriteToVector, &thumbJpeg, dstW, dstH, 3, pixelData, task.fullSize ? 90 : 80);
 
-                if (!thumbJpeg.empty()) {
-                    ensureParentDirectory(thumbPath);
-                    std::ofstream out(thumbPath, std::ios::binary);
-                    if (out.is_open()) {
-                        out.write(reinterpret_cast<const char*>(thumbJpeg.data()), thumbJpeg.size());
-                        out.close();
+                    if (!thumbJpeg.empty()) {
+                        ensureParentDirectory(thumbPath);
+                        const std::string tmpThumb = thumbPath + ".part";
+                        std::ofstream out(tmpThumb, std::ios::binary | std::ios::trunc);
+                        if (out.is_open()) {
+                            out.write(reinterpret_cast<const char*>(thumbJpeg.data()), thumbJpeg.size());
+                            out.close();
+                            if (out) {
+                                std::error_code ec;
+                                std::filesystem::remove(thumbPath, ec);
+                                std::filesystem::rename(tmpThumb, thumbPath, ec);
+                                if (ec) std::filesystem::remove(tmpThumb, ec);
+                            } else {
+                                std::remove(tmpThumb.c_str());
+                            }
+                        }
                     }
                 }
 
-                // Directly convert RGB pixelData to RGBA without redundant JPEG decompression!
+                // Directly convert RGB pixelData to RGBA without redundant JPEG decompression.
                 dw = dstW;
                 dh = dstH;
                 rgba = static_cast<stbi_uc*>(malloc(dw * dh * 4));
@@ -678,135 +923,49 @@ void ImageDownloader::processTask(const ImageTask& task, net::HttpClient& http) 
             );
         }
 
-        brls::sync([img = task.img, cacheKey = task.cacheKey, rgba, dw, dh, token = task.token, bypassCache = task.bypassCache, url = task.url, row = task.row, col = task.col]() {
-            if (g_appExiting.load()) {
-                if (rgba) stbi_image_free(rgba);
-                return;
-            }
-
-            if (bypassCache) {
-                if (!token || !*token) {
-                    if (rgba) stbi_image_free(rgba);
-                    util::logLine("ImageDownloader: set skipped (token invalidated) row=" + std::to_string(row) +
-                                  " col=" + std::to_string(col) + " url=" + url);
-                    return;
-                }
-                int tex = 0;
-                if (rgba) {
-                    tex = nvgCreateImageRGBA(
-                        brls::Application::getNVGContext(),
-                        dw, dh,
-                        NVG_IMAGE_GENERATE_MIPMAPS,
-                        rgba
-                    );
-                    stbi_image_free(rgba);
-                }
-                if (tex > 0) {
-                    if (!token || !*token) {
-                        nvgDeleteImage(brls::Application::getNVGContext(), tex);
-                        return;
-                    }
-                    if (img) {
-                        img->innerSetImage(tex);
-                        img->setFreeTexture(true); // Own dynamically created non-cached texture
-                    }
-                } else {
-                    util::logLine("ImageDownloader: nvgCreateImageRGBA failed for " + url);
-                }
-            } else {
-                if (!token || !*token) {
-                    if (rgba) stbi_image_free(rgba);
-                    return;
-                }
-                int tex = brls::TextureCache::instance().getCache(cacheKey);
-                if (tex == 0) {
-                    if (rgba) {
-                        tex = nvgCreateImageRGBA(
-                            brls::Application::getNVGContext(),
-                            dw, dh,
-                            NVG_IMAGE_GENERATE_MIPMAPS,
-                            rgba
-                        );
-                    }
-                    if (tex > 0) {
-                        brls::TextureCache::instance().addCache(cacheKey, tex);
-                    } else {
-                        util::logLine("ImageDownloader: nvgCreateImageRGBA failed for " + url);
-                    }
-                }
-                if (rgba) {
-                    stbi_image_free(rgba);
-                }
-                if (!token || !*token) {
-                    util::logLine("ImageDownloader: set skipped (token invalidated) row=" + std::to_string(row) +
-                                  " col=" + std::to_string(col) + " url=" + url);
-                    if (tex > 0) brls::TextureCache::instance().removeCache(tex);
-                    return;
-                }
-                if (tex > 0 && img) {
-                    img->innerSetImage(tex);
-                }
-            }
-        });
+        uploadRgbaToImage(task, rgba, dw, dh);
     } else {
         const std::string bodySummary = util::summarizeHttpErrorBody(res.body);
         util::logLine("ImageDownloader: HTTP fetch failed, code=" + std::to_string(res.status_code) +
                       (bodySummary.empty() ? std::string() : (" (" + bodySummary + ")")) +
                       " url=" + task.url);
-        if (res.status_code == 0 && !host.empty()) {
+        if (res.status_code == 404 || res.status_code == 410) {
+            notFoundCache_.insert(task.url);
+        } else if (res.status_code == 429 || res.status_code == 503) {
+            if (!host.empty()) {
+                markHostRateLimited(host, parseRetryAfterSeconds(res.headers));
+            }
+        } else if (res.status_code == 0 && !host.empty()) {
             markHostFailed(host);
         }
 
-        // A network error with a fallback on ANOTHER host (e.g. wsrv.nl ->
-        // DuckDuckGo's image proxy): switch right away. Retrying the failing
-        // host twice, with cooldowns, only delayed the picture by seconds.
-        {
-            std::string fbHost0 = extractHost(task.fallbackUrl);
-            if (res.status_code == 0 && !task.fallbackUrl.empty() && !fbHost0.empty() &&
-                fbHost0 != host && !isHostInCooldown(fbHost0)) {
-                if (!task.token || !*task.token) return;
-                util::logLine("ImageDownloader: switching to fallback host " + fbHost0 + " for " + task.url);
-                enqueueInternal(task.img, task.fallbackUrl, task.cacheKey, task.token, task.placeholder,
-                                task.bypassCache, "", task.row, task.col, task.priorityOverride, task.fullSize);
-                return;
-            }
-        }
-
-        // If it was a network timeout / connection error (code == 0) and we haven't exhausted retries,
-        // retry the task instead of giving up immediately and setting a placeholder (skip retrying known blocked hosts)
-        if (res.status_code == 0 && !isKnownBlockedHost(host) && task.retryCount < 2) {
-            ImageTask retryTask = task;
-            retryTask.retryCount++;
-            util::logLine("ImageDownloader: transient error for " + task.url + ", will retry (attempt " +
-                          std::to_string(retryTask.retryCount) + "/2)");
-            {
-                std::lock_guard<std::mutex> lock(queueMutex_);
-                tasks_.push_back(retryTask);
-                needsSort_.store(true, std::memory_order_release);
-            }
-            cv_.notify_one();
+        // Switch right away when another mirror/fallback host is available.
+        if ((res.status_code == 0 || res.status_code == 429 || res.status_code == 503 ||
+             res.status_code == 404 || res.status_code == 410) &&
+            tryAdvanceFallback(task)) {
+            if (!task.token || !*task.token) return;
+            util::logLine("ImageDownloader: switching to fallback " + task.url);
+            enqueueNetworkTask(std::move(task));
             return;
         }
 
-        std::string fbHost = extractHost(task.fallbackUrl);
-        bool canTryFallback = !task.fallbackUrl.empty() &&
-                              (res.status_code != 0 || fbHost != host) &&
-                              !isHostInCooldown(fbHost);
-        if (canTryFallback) {
+        // If it was a network timeout / connection error (code == 0) and we haven't exhausted retries,
+        // retry the task instead of giving up immediately (skip retrying known blocked hosts).
+        if (res.status_code == 0 && !isKnownBlockedHost(host) && task.retryCount < 2) {
+            task.retryCount++;
+            util::logLine("ImageDownloader: transient error for " + task.url + ", will retry (attempt " +
+                          std::to_string(task.retryCount) + "/2)");
+            enqueueNetworkTask(std::move(task));
+            return;
+        }
+
+        if (tryAdvanceFallback(task)) {
             if (!task.token || !*task.token) return;
-            enqueueInternal(task.img, task.fallbackUrl, task.cacheKey, task.token, task.placeholder, task.bypassCache, "", task.row, task.col, task.priorityOverride, task.fullSize);
-        } else if (!task.placeholder.empty()) {
-            brls::sync([img = task.img, token = task.token, placeholder = task.placeholder]() {
-                if (g_appExiting.load()) return;
-                if (!token || !*token) return;
-                if (img) {
-                    img->setImageFromFile(placeholder);
-                    img->setFreeTexture(false);
-                }
-            });
+            enqueueNetworkTask(std::move(task));
+        } else {
+            setPlaceholderOnUi(task);
         }
     }
-
 }
 
 } // namespace net

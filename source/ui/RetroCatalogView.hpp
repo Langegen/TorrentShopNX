@@ -128,6 +128,7 @@ public:
     void resetFilters();
     void toggleViewMode();
     void refreshCatalog();
+    void jumpToNextLetter(bool forward);
 
     BRLS_BIND(brls::Label, titleLabel, "titleLabel");
     BRLS_BIND(brls::Box, emuBadge, "emuBadge");
@@ -136,10 +137,13 @@ public:
     BRLS_BIND(brls::Box, loadingBox, "loadingBox");
     BRLS_BIND(brls::Label, loadingLabel, "loadingLabel");
     BRLS_BIND(brls::ProgressSpinner, progressSpinner, "progressSpinner");
+    BRLS_BIND(brls::Box, emptyHolder, "emptyHolder");
+    class EmptyState* emptyState_ = nullptr;
     BRLS_BIND(brls::RecyclerFrame, recycler, "recycler");
 
 private:
     void updateHeaderTitle();
+    void updateHeaderStats();
     void updateEmulatorBadge();
     void triggerEmulatorAction();
     catalog::RetroConsoleInfo consoleInfo_;
@@ -161,6 +165,8 @@ private:
     bool isListView_ = false;
     size_t focusedSection_ = 0;
     size_t focusedGameIndex_ = 0;
+    int focusedRow_ = 0;
+    int focusedCol_ = 0;
 
     class RetroDataSource : public brls::RecyclerDataSource {
     public:

@@ -18,6 +18,7 @@ public:
     bool isAvailable() const override;
     ReadFailureKind lastReadFailure() const override;
     bool shouldFallbackOnReadFailure() const override;
+    void setCancelFlag(const std::atomic<bool>* flag) override;
     BackendType type() const override { return BackendType::ExternalTorrServer; }
     void close() override;
 

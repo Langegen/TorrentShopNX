@@ -1,11 +1,13 @@
 #include "CollectionsView.hpp"
 
+#include "BannerArtCache.hpp"
 #include "CatalogView.hpp"
 #include "CollectionGamesView.hpp"
 #include "EmptyState.hpp"
 #include "FavoritesManager.hpp"
 #include "FavoritesView.hpp"
 #include "GameDetailView.hpp"
+#include "HubComponents.hpp"
 #include "ThemeManager.hpp"
 #include "VirtualKeyboard.hpp"
 #include "style/UiTokens.hpp"
@@ -29,7 +31,7 @@ namespace ui {
 namespace {
 
 constexpr size_t kPreviewMaxGames = 5;
-constexpr int kDebounceMs = 130;
+constexpr int kDebounceMs = 70;
 constexpr float kPi = 3.14159265f;
 
 NVGcolor withAlpha(NVGcolor c, unsigned char alpha) {
@@ -63,14 +65,8 @@ NVGcolor sidebarIconColor(const std::string& id, NVGcolor base) {
     return base;
 }
 
-struct BannerPalette {
-    NVGcolor startCol;
-    NVGcolor midCol;
-    NVGcolor endCol;
-};
-
-BannerPalette bannerPaletteFor(const std::string& id, NVGcolor genreColor) {
-    auto make = [](int r0, int g0, int b0, int r1, int g1, int b1, int r2, int g2, int b2) -> BannerPalette {
+HubBannerPalette bannerPaletteFor(const std::string& id, NVGcolor genreColor) {
+    auto make = [](int r0, int g0, int b0, int r1, int g1, int b1, int r2, int g2, int b2) -> HubBannerPalette {
         return {nvgRGB(r0, g0, b0), nvgRGB(r1, g1, b1), nvgRGB(r2, g2, b2)};
     };
 
@@ -339,21 +335,6 @@ void drawSectionGlyph(NVGcontext* vg, const std::string& id, float cx, float cy,
     nvgRestore(vg);
 }
 
-std::string flattenSpaces(std::string text) {
-    for (char& c : text) {
-        if (c == '\n' || c == '\r' || c == '\t') c = ' ';
-    }
-    std::string out;
-    out.reserve(text.size());
-    for (char c : text) {
-        if (c == ' ' && !out.empty() && out.back() == ' ') continue;
-        out.push_back(c);
-    }
-    while (!out.empty() && out.front() == ' ') out.erase(out.begin());
-    while (!out.empty() && out.back() == ' ') out.pop_back();
-    return out;
-}
-
 std::string trimCopy(const std::string& s) {
     size_t b = s.find_first_not_of(" \t\r\n");
     if (b == std::string::npos) return "";
@@ -490,20 +471,8 @@ int cachedCollectionCount(const catalog::CollectionInfo& info) {
     return -1;
 }
 
-size_t countOfficialGames(const std::shared_ptr<const std::vector<Game>>& snap) {
-    if (!snap) return 0;
-    size_t count = 0;
-    for (const auto& g : *snap) {
-        if (!isHomebrewGame(g)) ++count;
-    }
-    return count;
-}
-
-CollectionPreviewData buildFavoritesPreviewData(const std::shared_ptr<const std::vector<Game>>& snap) {
+CollectionPreviewData buildFavoritesPreviewData(const std::shared_ptr<const std::vector<Game>>& /*snap*/) {
     auto& fm = catalog::FavoritesManager::instance();
-    if (snap && !snap->empty()) {
-        fm.syncLegacyFavorites(*snap);
-    }
     std::vector<Game> favs = fm.getFavorites();
 
     CollectionPreviewData data;
@@ -587,6 +556,7 @@ public:
                          std::function<void(const std::string&)> onTouchSelect)
         : id_(id),
           genreColor_(sidebarIconColor(id, genreColor)),
+          lastCountText_(countText),
           onFocus_(std::move(onFocus)),
           onActivate_(std::move(onActivate)),
           onTouchSelect_(std::move(onTouchSelect)) {
@@ -652,7 +622,22 @@ public:
     }
 
     void setCountText(const std::string& text) {
+        if (text == lastCountText_) return;
+        lastCountText_ = text;
         if (countLabel_) countLabel_->setText(text);
+    }
+
+    void setRightNavigationHandler(std::function<brls::View*()> handler) {
+        onNavigateRight_ = std::move(handler);
+    }
+
+    brls::View* getNextFocus(brls::FocusDirection direction, brls::View* currentView) override {
+        if (direction == brls::FocusDirection::RIGHT && onNavigateRight_) {
+            if (brls::View* target = onNavigateRight_()) {
+                return target;
+            }
+        }
+        return Box::getNextFocus(direction, currentView);
     }
 
     void onFocusGained() override {
@@ -748,7 +733,6 @@ public:
             drawSectionGlyph(vg, id_, iconX + 15.0f, iconY + 15.0f, 0.42f, this->a(genreColor_));
         }
 
-        updateTextColors();
         Box::draw(vg, x, y, width, height, style, ctx);
     }
 
@@ -766,360 +750,13 @@ private:
     std::string id_;
     NVGcolor genreColor_;
     bool selected_ = false;
+    std::string lastCountText_;
     brls::Label* titleLabel_ = nullptr;
     brls::Label* countLabel_ = nullptr;
     std::function<void(const std::string&)> onFocus_;
     std::function<void(const std::string&)> onActivate_;
     std::function<void(const std::string&)> onTouchSelect_;
-};
-
-// ============================================================
-// HeroOpenButton (crisp high-contrast pill inside Hero Banner)
-// ============================================================
-class HeroOpenButton : public brls::Box {
-public:
-    HeroOpenButton(NVGcolor focusTextColor,
-                   std::function<void()> onOpenAll,
-                   std::function<void()> onBackToSidebar)
-        : focusTextColor_(focusTextColor) {
-        this->setFocusable(true);
-        this->setHideHighlight(true);
-        this->setHeight(48.0f);
-        this->setPadding(0.0f, 22.0f, 0.0f, 22.0f);
-        this->setCornerRadius(12.0f);
-        this->setShrink(0.0f);
-        this->setAxis(brls::Axis::ROW);
-        this->setAlignItems(brls::AlignItems::CENTER);
-        this->setJustifyContent(brls::JustifyContent::CENTER);
-
-        label_ = new brls::Label();
-        label_->setFontSize(style::kFontBody);
-        label_->setSingleLine(true);
-        label_->setIsWrapping(false);
-        label_->setMaxLines(1);
-        label_->setAutoAnimate(false);
-        label_->setTextColor(nvgRGB(22, 28, 40));
-        label_->setText("app/collections/open_all"_i18n + "  \u2192");
-        this->addView(label_);
-
-        this->registerClickAction([onOpenAll](brls::View*) {
-            if (onOpenAll) onOpenAll();
-            return true;
-        });
-
-        this->registerAction("hints/back"_i18n, brls::ControllerButton::BUTTON_B, [onBackToSidebar](brls::View*) {
-            if (onBackToSidebar) onBackToSidebar();
-            return true;
-        });
-    }
-
-    void draw(NVGcontext* vg, float x, float y, float width, float height,
-              brls::Style style, brls::FrameContext* ctx) override {
-        float targetScale = isFocused() ? 1.05f : 1.0f;
-        scale_ += (targetScale - scale_) * 0.25f;
-        float targetGlow = isFocused() ? 1.0f : 0.0f;
-        glow_ += (targetGlow - glow_) * 0.25f;
-
-        float cx = x + width * 0.5f;
-        float cy = y + height * 0.5f;
-
-        nvgSave(vg);
-        nvgTranslate(vg, cx, cy);
-        nvgScale(vg, scale_, scale_);
-        nvgTranslate(vg, -cx, -cy);
-
-        // Ambient shadow
-        NVGpaint shadow = nvgBoxGradient(
-            vg, x, y + 3.0f, width, height, 12.0f, 10.0f,
-            this->a(nvgRGBA(0, 0, 0, isFocused() ? 95 : 55)),
-            this->a(nvgRGBA(0, 0, 0, 0)));
-        nvgBeginPath(vg);
-        nvgRect(vg, x - 12.0f, y - 6.0f, width + 24.0f, height + 24.0f);
-        nvgFillPaint(vg, shadow);
-        nvgFill(vg);
-
-        if (glow_ > 0.01f) {
-            NVGcolor glowCol = style::isLight() ? nvgRGB(255, 255, 255) : ThemeManager::instance().getAccentColor();
-            NVGpaint focusGlow = nvgBoxGradient(
-                vg, x - 2.0f, y - 2.0f, width + 4.0f, height + 4.0f, 12.0f, 8.0f,
-                this->a(withAlpha(glowCol, static_cast<unsigned char>(130.0f * glow_))),
-                this->a(withAlpha(glowCol, 0)));
-            nvgBeginPath(vg);
-            nvgRect(vg, x - 12.0f, y - 12.0f, width + 24.0f, height + 24.0f);
-            nvgFillPaint(vg, focusGlow);
-            nvgFill(vg);
-        }
-
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, x, y, width, height, 12.0f);
-        nvgFillColor(vg, this->a(isFocused() ? nvgRGB(255, 255, 255) : nvgRGBA(255, 255, 255, 238)));
-        nvgFill(vg);
-
-        if (glow_ > 0.01f) {
-            NVGcolor ringCol = style::isLight() ? nvgRGB(255, 255, 255) : ThemeManager::instance().getAccentColor();
-            nvgBeginPath(vg);
-            nvgRoundedRect(vg, x, y, width, height, 12.0f);
-            nvgStrokeColor(vg, this->a(withAlpha(ringCol, static_cast<unsigned char>(255.0f * glow_))));
-            nvgStrokeWidth(vg, 2.8f);
-            nvgStroke(vg);
-        }
-
-        if (label_) {
-            NVGcolor textCol = isFocused()
-                ? (style::isLight() ? focusTextColor_ : nvgRGB(15, 22, 32))
-                : nvgRGB(22, 28, 40);
-            label_->setTextColor(textCol);
-        }
-
-        Box::draw(vg, x, y, width, height, style, ctx);
-        nvgRestore(vg);
-    }
-
-private:
-    NVGcolor focusTextColor_;
-    brls::Label* label_ = nullptr;
-    float scale_ = 1.0f;
-    float glow_ = 0.0f;
-};
-
-// ============================================================
-// BannerScrimOverlay (gradient blend + watermark + top gloss)
-// ============================================================
-class BannerScrimOverlay : public brls::View {
-public:
-    BannerScrimOverlay(const std::string& id, BannerPalette pal, bool hasHeroArt)
-        : id_(id), pal_(pal), hasHeroArt_(hasHeroArt) {
-        this->setFocusable(false);
-    }
-
-    void draw(NVGcontext* vg, float x, float y, float width, float height,
-              brls::Style style, brls::FrameContext* ctx) override {
-        if (hasHeroArt_) {
-            // Smooth horizontal blend from 100% opaque banner color across the artwork's left edge
-            float fadeStart = std::max(width * 0.39f, width - 468.0f);
-            float fadeEnd = width * 0.78f;
-            nvgBeginPath(vg);
-            nvgRoundedRect(vg, x, y, width, height, 18.0f);
-            nvgFillPaint(vg, this->a(nvgLinearGradient(
-                vg, x + fadeStart, y, x + fadeEnd, y,
-                withAlpha(pal_.startCol, 255),
-                withAlpha(pal_.endCol, 24))));
-            nvgFill(vg);
-
-            // Subtle dark bottom vignette for crisp readability
-            nvgBeginPath(vg);
-            nvgRoundedRect(vg, x, y, width, height, 18.0f);
-            nvgFillPaint(vg, this->a(nvgLinearGradient(
-                vg, x, y + height * 0.45f, x, y + height,
-                nvgRGBA(0, 0, 0, 0), nvgRGBA(0, 0, 0, 48))));
-            nvgFill(vg);
-        } else {
-            // Atmospheric radial spotlight + decorative glyph watermark when no static artwork is present
-            nvgBeginPath(vg);
-            nvgRoundedRect(vg, x, y, width, height, 18.0f);
-            nvgFillPaint(vg, this->a(nvgRadialGradient(
-                vg, x + width * 0.68f, y + height * 0.45f, 20.0f, width * 0.55f,
-                nvgRGBA(255, 255, 255, 38), nvgRGBA(255, 255, 255, 0))));
-            nvgFill(vg);
-
-            nvgSave(vg);
-            nvgIntersectScissor(vg, x, y, width, height);
-            drawSectionGlyph(vg, id_, x + width * 0.63f, y + height * 0.52f, 2.5f,
-                             this->a(nvgRGBA(255, 255, 255, 28)));
-            nvgRestore(vg);
-        }
-
-        // Top glass sheen
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, x + 1.0f, y + 1.0f, width - 2.0f, height * 0.42f, 17.0f);
-        nvgFillPaint(vg, this->a(nvgLinearGradient(
-            vg, x, y, x, y + height * 0.42f,
-            nvgRGBA(255, 255, 255, hasHeroArt_ ? 30 : 40), nvgRGBA(255, 255, 255, 0))));
-        nvgFill(vg);
-
-        // Subtle inner light rim
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, x + 0.5f, y + 0.5f, width - 1.0f, height - 1.0f, 18.0f);
-        nvgStrokeColor(vg, this->a(nvgRGBA(255, 255, 255, 62)));
-        nvgStrokeWidth(vg, 1.2f);
-        nvgStroke(vg);
-    }
-
-private:
-    std::string id_;
-    BannerPalette pal_;
-    bool hasHeroArt_ = false;
-};
-
-// ============================================================
-// CollectionPreviewBanner (Rich 178 px Storefront Hero Banner)
-// ============================================================
-class CollectionPreviewBanner : public brls::Box {
-public:
-    CollectionPreviewBanner(const std::string& id,
-                            const std::string& title,
-                            const std::string& desc,
-                            const std::string& countText,
-                            int maxMetacritic,
-                            NVGcolor genreColor,
-                            std::function<void()> onOpenAll,
-                            std::function<void()> onBackToSidebar)
-        : pal_(bannerPaletteFor(id, genreColor)) {
-        this->setFocusable(false);
-        this->setWidthPercentage(100.0f);
-        this->setHeight(178.0f);
-        this->setCornerRadius(18.0f);
-        this->setAxis(brls::Axis::COLUMN);
-        this->setMarginBottom(16.0f);
-
-        const bool hasHeroArt = hasStaticBannerArt(id);
-        if (hasHeroArt) {
-            brls::Image* heroImg = new brls::Image();
-            heroImg->setPositionType(brls::PositionType::ABSOLUTE);
-            heroImg->setPositionTop(0.0f);
-            heroImg->setPositionRight(0.0f);
-            heroImg->setWidth(470.0f);
-            heroImg->setHeight(178.0f);
-            heroImg->setCornerRadius(18.0f);
-            heroImg->setScalingType(brls::ImageScalingType::FILL);
-            heroImg->setImageFromRes("img/collections/" + id + ".jpg");
-            this->addView(heroImg);
-        }
-
-        auto* scrim = new BannerScrimOverlay(id, pal_, hasHeroArt);
-        scrim->setPositionType(brls::PositionType::ABSOLUTE);
-        scrim->setPositionTop(0.0f);
-        scrim->setPositionLeft(0.0f);
-        scrim->setWidthPercentage(100.0f);
-        scrim->setHeightPercentage(100.0f);
-        this->addView(scrim);
-
-        // Foreground content row (explicit 178 px height so Yoga does not resolve 100% against rightPanel)
-        brls::Box* fgRow = new brls::Box();
-        fgRow->setFocusable(false);
-        fgRow->setWidthPercentage(100.0f);
-        fgRow->setHeight(178.0f);
-        fgRow->setPadding(22.0f, 26.0f, 22.0f, 26.0f);
-        fgRow->setAxis(brls::Axis::ROW);
-        fgRow->setAlignItems(brls::AlignItems::CENTER);
-        fgRow->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
-
-        brls::Box* infoCol = new brls::Box();
-        infoCol->setAxis(brls::Axis::COLUMN);
-        infoCol->setJustifyContent(brls::JustifyContent::CENTER);
-        infoCol->setGrow(1.0f);
-        infoCol->setShrink(1.0f);
-        infoCol->setMarginRight(24.0f);
-
-        // Top badges row
-        brls::Box* pillsRow = new brls::Box();
-        pillsRow->setAxis(brls::Axis::ROW);
-        pillsRow->setAlignItems(brls::AlignItems::CENTER);
-
-        if (!countText.empty()) {
-            brls::Box* chip = new brls::Box();
-            chip->setCornerRadius(7.0f);
-            chip->setPadding(3.0f, 11.0f, 3.0f, 11.0f);
-            chip->setBackgroundColor(nvgRGBA(255, 255, 255, 48));
-            chip->setBorderThickness(1.0f);
-            chip->setBorderColor(nvgRGBA(255, 255, 255, 72));
-
-            brls::Label* chipLbl = new brls::Label();
-            chipLbl->setFontSize(style::kFontCaption);
-            chipLbl->setSingleLine(true);
-            chipLbl->setIsWrapping(false);
-            chipLbl->setMaxLines(1);
-            chipLbl->setAutoAnimate(false);
-            chipLbl->setTextColor(nvgRGB(255, 255, 255));
-            chipLbl->setText(countText);
-            chip->addView(chipLbl);
-            pillsRow->addView(chip);
-        }
-
-        if (maxMetacritic > 0) {
-            brls::Box* metaChip = new brls::Box();
-            metaChip->setCornerRadius(7.0f);
-            metaChip->setPadding(3.0f, 11.0f, 3.0f, 11.0f);
-            metaChip->setMarginLeft(8.0f);
-            metaChip->setBackgroundColor(nvgRGBA(255, 210, 60, 68));
-            metaChip->setBorderThickness(1.0f);
-            metaChip->setBorderColor(nvgRGBA(255, 224, 110, 120));
-
-            brls::Label* metaLbl = new brls::Label();
-            metaLbl->setFontSize(style::kFontCaption);
-            metaLbl->setSingleLine(true);
-            metaLbl->setIsWrapping(false);
-            metaLbl->setMaxLines(1);
-            metaLbl->setAutoAnimate(false);
-            metaLbl->setTextColor(nvgRGB(255, 246, 204));
-            metaLbl->setText("\u2605 Metacritic " + std::to_string(maxMetacritic));
-            metaChip->addView(metaLbl);
-            pillsRow->addView(metaChip);
-        }
-
-        if (!pillsRow->getChildren().empty()) {
-            infoCol->addView(pillsRow);
-        }
-
-        brls::Label* titleLbl = new brls::Label();
-        titleLbl->setFontSize(30.0f);
-        titleLbl->setSingleLine(true);
-        titleLbl->setIsWrapping(false);
-        titleLbl->setMaxLines(1);
-        titleLbl->setAutoAnimate(false);
-        titleLbl->setTextColor(nvgRGB(255, 255, 255));
-        titleLbl->setMarginTop(10.0f);
-        titleLbl->setText(title);
-        infoCol->addView(titleLbl);
-
-        std::string cleanDesc = flattenSpaces(desc);
-        if (!cleanDesc.empty()) {
-            brls::Label* descLbl = new brls::Label();
-            descLbl->setFontSize(style::kFontBody);
-            descLbl->setMaxLines(2);
-            descLbl->setLineHeight(1.25f);
-            descLbl->setAutoAnimate(false);
-            descLbl->setTextColor(nvgRGBA(255, 255, 255, 225));
-            descLbl->setMarginTop(5.0f);
-            descLbl->setText(cleanDesc);
-            infoCol->addView(descLbl);
-        }
-
-        fgRow->addView(infoCol);
-
-        openBtn_ = new HeroOpenButton(pal_.startCol, std::move(onOpenAll), std::move(onBackToSidebar));
-        fgRow->addView(openBtn_);
-
-        this->addView(fgRow);
-    }
-
-    brls::Box* button() const { return openBtn_; }
-
-    void draw(NVGcontext* vg, float x, float y, float width, float height,
-              brls::Style style, brls::FrameContext* ctx) override {
-        // Soft ambient drop shadow
-        NVGpaint shadow = nvgBoxGradient(
-            vg, x + 2.0f, y + 6.0f, width - 4.0f, height, 18.0f, 18.0f,
-            this->a(nvgRGBA(12, 18, 32, style::isLight() ? 48 : 110)),
-            this->a(nvgRGBA(12, 18, 32, 0)));
-        nvgBeginPath(vg);
-        nvgRect(vg, x - 18.0f, y - 6.0f, width + 36.0f, height + 36.0f);
-        nvgFillPaint(vg, shadow);
-        nvgFill(vg);
-
-        // Rich base gradient
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, x, y, width, height, 18.0f);
-        nvgFillPaint(vg, this->a(nvgLinearGradient(
-            vg, x, y, x + width, y + height, pal_.startCol, pal_.endCol)));
-        nvgFill(vg);
-
-        Box::draw(vg, x, y, width, height, style, ctx);
-    }
-
-private:
-    BannerPalette pal_;
-    HeroOpenButton* openBtn_ = nullptr;
+    std::function<brls::View*()> onNavigateRight_;
 };
 
 // ============================================================
@@ -1185,7 +822,7 @@ public:
             coverBox->addView(metaLbl);
         }
 
-        GameLangBadge langBadge = getGameLangBadge(game_.interface_lang, brls::Application::getLocale());
+        GameLangBadge langBadge = getGameLangBadge(game_, getActiveBadgeLocale(), brls::Application::getLocale());
         if (!langBadge.text.empty()) {
             brls::Label* langLbl = new brls::Label();
             langLbl->setFontSize(13.0f);
@@ -1365,6 +1002,10 @@ CollectionsView::CollectionsView()
 
 CollectionsView::~CollectionsView() {
     *alive_flag_ = false;
+    if (debounceDelayId_ != 0) {
+        brls::cancelDelay(debounceDelayId_);
+        debounceDelayId_ = 0;
+    }
     if (previewImageToken_) {
         *previewImageToken_ = false;
     }
@@ -1376,26 +1017,31 @@ void CollectionsView::onContentAvailable() {
         sidebarScroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
     }
 
+    if (rightPanel && !banner_) {
+        rightPanel->clearViews();
+        banner_ = new HubHeroBanner();
+        rightPanel->addView(banner_);
+
+        previewContentHost_ = new brls::Box();
+        previewContentHost_->setAxis(brls::Axis::COLUMN);
+        previewContentHost_->setWidthPercentage(100.0f);
+        previewContentHost_->setGrow(1.0f);
+        previewContentHost_->setShrink(1.0f);
+        rightPanel->addView(previewContentHost_);
+    }
+
     buildEntriesList();
 
-    // Seed favorites & known cache counts right away to avoid initial flicker
+    // Seed favorites synchronously (small list); avoid scanning the full catalog or
+    // reading/parsing 17 cached collection JSON files on the UI thread —
+    // startBackgroundPreload() fills all counts and previews off the UI thread.
     auto snap = getCatalogSnapshot();
     previewCache_["favorites"] = buildFavoritesPreviewData(snap);
-    {
+    if (cachedOfficialValid_ && snap && cachedOfficialSnap_ == snap) {
         CollectionPreviewData allSeed;
         allSeed.loaded = false;
-        allSeed.totalCount = static_cast<int>(countOfficialGames(snap));
+        allSeed.totalCount = static_cast<int>(cachedOfficialCount_);
         previewCache_["all_catalog"] = std::move(allSeed);
-    }
-    for (const auto& entry : entries_) {
-        if (!entry.isCollection) continue;
-        int cached = cachedCollectionCount(entry.collectionInfo);
-        if (cached >= 0) {
-            CollectionPreviewData seed;
-            seed.loaded = false;
-            seed.totalCount = cached;
-            previewCache_[entry.id] = std::move(seed);
-        }
     }
 
     this->registerAction("app/actions/search"_i18n, brls::ControllerButton::BUTTON_X, [this](brls::View*) {
@@ -1412,9 +1058,24 @@ void CollectionsView::onContentAvailable() {
     applyPanelTheme();
     updateHeaderStats();
     rebuildSidebar();
-    if (!previewRoot_) {
-        rebuildPreviewPanel(false);
+    updateBanner(false);
+    rebuildPreviewCards(false);
+
+    // Pre-decode all 20 collection hero artworks asynchronously (1 GPU upload/frame)
+    {
+        std::vector<std::string> prewarmPaths;
+        prewarmPaths.reserve(entries_.size());
+        if (hasStaticBannerArt(selectedId_)) {
+            prewarmPaths.push_back("img/collections/" + selectedId_ + ".jpg");
+        }
+        for (const auto& e : entries_) {
+            if (e.id != selectedId_ && hasStaticBannerArt(e.id)) {
+                prewarmPaths.push_back("img/collections/" + e.id + ".jpg");
+            }
+        }
+        BannerArtCache::instance().prewarm(prewarmPaths);
     }
+
     startBackgroundPreload();
 
     themeSub_ = ThemeManager::instance().subscribe([this, flag = alive_flag_]() {
@@ -1422,7 +1083,8 @@ void CollectionsView::onContentAvailable() {
         applyPanelTheme();
         updateHeaderStats();
         rebuildSidebar();
-        rebuildPreviewPanel(false);
+        updateBanner(false);
+        rebuildPreviewCards(false);
     });
 }
 
@@ -1433,13 +1095,15 @@ void CollectionsView::willAppear(bool resetState) {
     updateHeaderStats();
 
     auto snap = getCatalogSnapshot();
-    int official = static_cast<int>(countOfficialGames(snap));
-    auto itAll = previewCache_.find("all_catalog");
-    if (itAll != previewCache_.end() && itAll->second.totalCount != official) {
-        itAll->second.totalCount = official;
-        auto itRow = sidebarRows_.find("all_catalog");
-        if (itRow != sidebarRows_.end() && itRow->second) {
-            itRow->second->setCountText(std::to_string(official));
+    if (cachedOfficialValid_ && snap && cachedOfficialSnap_ == snap) {
+        int official = static_cast<int>(cachedOfficialCount_);
+        auto itAll = previewCache_.find("all_catalog");
+        if (itAll != previewCache_.end() && itAll->second.totalCount != official) {
+            itAll->second.totalCount = official;
+            auto itRow = sidebarRows_.find("all_catalog");
+            if (itRow != sidebarRows_.end() && itRow->second) {
+                itRow->second->setCountText(std::to_string(official));
+            }
         }
     }
 
@@ -1459,17 +1123,24 @@ void CollectionsView::applyPanelTheme() {
 void CollectionsView::updateHeaderStats() {
     if (!statsHint) return;
     auto snap = getCatalogSnapshot();
-    size_t officialCount = countOfficialGames(snap);
-    statsHint->setText(util::pluralize("app/plural/games", static_cast<long long>(officialCount)));
+    size_t displayCount = 0;
+    if (cachedOfficialValid_ && snap && cachedOfficialSnap_ == snap) {
+        displayCount = cachedOfficialCount_;
+    } else if (snap) {
+        displayCount = snap->size();
+    }
+    statsHint->setText(util::pluralize("app/plural/games", static_cast<long long>(displayCount)));
 }
 
 void CollectionsView::buildEntriesList() {
     entries_.clear();
     const auto& collections = catalog::CollectionsManager::instance().collections();
 
+    catalog::CollectionInfo portsInfo{"ports_homebrew", "app/collections/item_ports_homebrew_name"_i18n, "app/collections/item_ports_homebrew_desc"_i18n};
     catalog::CollectionInfo newReleaseInfo{"new_release", "app/collections/item_new_release_name"_i18n, "app/collections/item_new_release_desc"_i18n};
     catalog::CollectionInfo top100Info{"top_100", "app/collections/item_top_100_name"_i18n, "app/collections/item_top_100_desc"_i18n};
     for (const auto& c : collections) {
+        if (c.id == "ports_homebrew") portsInfo = c;
         if (c.id == "new_release") newReleaseInfo = c;
         if (c.id == "top_100") top100Info = c;
     }
@@ -1480,6 +1151,15 @@ void CollectionsView::buildEntriesList() {
     allEntry.description = "app/collections/all_catalog_desc"_i18n;
     allEntry.isMain = true;
     entries_.push_back(std::move(allEntry));
+
+    SidebarEntryMeta portsEntry;
+    portsEntry.id = "ports_homebrew";
+    portsEntry.title = portsInfo.getName();
+    portsEntry.description = portsInfo.getDescription();
+    portsEntry.isMain = true;
+    portsEntry.isCollection = true;
+    portsEntry.collectionInfo = portsInfo;
+    entries_.push_back(std::move(portsEntry));
 
     SidebarEntryMeta favEntry;
     favEntry.id = "favorites";
@@ -1507,7 +1187,7 @@ void CollectionsView::buildEntriesList() {
     entries_.push_back(std::move(topEntry));
 
     for (const auto& c : collections) {
-        if (c.id == "new_release" || c.id == "top_100") continue;
+        if (c.id == "new_release" || c.id == "top_100" || c.id == "ports_homebrew") continue;
         SidebarEntryMeta gEntry;
         gEntry.id = c.id;
         gEntry.title = c.getName();
@@ -1580,12 +1260,26 @@ void CollectionsView::rebuildSidebar() {
         if (entry.id == selectedId_) {
             row->setSelected(true);
         }
+        row->setRightNavigationHandler([this]() -> brls::View* {
+            flushPreviewCards(false);
+            if (!previewCards_.empty()) return previewCards_[0];
+            return banner_ ? banner_->button() : nullptr;
+        });
         sidebarRows_[entry.id] = row;
         sidebarRowOrder_.push_back(row);
         sidebarList->addView(row);
     }
 
-    updateNavigationRoutes();
+    for (size_t i = 0; i < sidebarRowOrder_.size(); ++i) {
+        CollectionSidebarRow* row = sidebarRowOrder_[i];
+        if (!row) continue;
+        row->setCustomNavigationRoute(brls::FocusDirection::UP,
+            (i > 0) ? static_cast<brls::View*>(sidebarRowOrder_[i - 1]) : nullptr);
+        row->setCustomNavigationRoute(brls::FocusDirection::DOWN,
+            (i + 1 < sidebarRowOrder_.size()) ? static_cast<brls::View*>(sidebarRowOrder_[i + 1]) : nullptr);
+        row->setCustomNavigationRoute(brls::FocusDirection::LEFT, nullptr);
+    }
+    updateRightNavigationRoutes();
 
     if (hadFocusInSidebar || brls::Application::getCurrentFocus() == nullptr) {
         auto it = sidebarRows_.find(selectedId_);
@@ -1599,7 +1293,7 @@ void CollectionsView::rebuildSidebar() {
 
 void CollectionsView::selectItem(const std::string& id, bool immediate) {
     const bool changed = (selectedId_ != id);
-    if (!changed && !immediate && previewRoot_ != nullptr) {
+    if (!changed && !immediate && !previewCardsPending_) {
         return;
     }
 
@@ -1620,22 +1314,41 @@ void CollectionsView::selectItem(const std::string& id, bool immediate) {
         priorityCollectionId_ = id;
     }
 
-    const auto now = std::chrono::steady_clock::now();
-    if (immediate || (now - lastPreviewRebuild_) >= std::chrono::milliseconds(kDebounceMs)) {
+    updateBanner(changed);
+
+    if (debounceDelayId_ != 0) {
+        brls::cancelDelay(debounceDelayId_);
+        debounceDelayId_ = 0;
+    }
+
+    if (immediate) {
+        previewCardsPending_ = false;
         ++previewDebounceGen_;
-        lastPreviewRebuild_ = now;
-        rebuildPreviewPanel(true);
+        rebuildPreviewCards(false);
         return;
     }
 
-    uint64_t gen = ++previewDebounceGen_;
+    previewCardsPending_ = true;
+    const uint64_t gen = ++previewDebounceGen_;
     auto flag = alive_flag_;
-    brls::delay(kDebounceMs, [this, flag, gen, id]() {
+    debounceDelayId_ = brls::delay(kDebounceMs, [this, flag, gen, id]() {
         if (!flag->load()) return;
+        debounceDelayId_ = 0;
         if (gen != previewDebounceGen_ || selectedId_ != id) return;
-        lastPreviewRebuild_ = std::chrono::steady_clock::now();
-        rebuildPreviewPanel(true);
+        previewCardsPending_ = false;
+        rebuildPreviewCards(true);
     });
+}
+
+void CollectionsView::flushPreviewCards(bool animateFade) {
+    if (!previewCardsPending_) return;
+    if (debounceDelayId_ != 0) {
+        brls::cancelDelay(debounceDelayId_);
+        debounceDelayId_ = 0;
+    }
+    previewCardsPending_ = false;
+    ++previewDebounceGen_;
+    rebuildPreviewCards(animateFade);
 }
 
 void CollectionsView::returnFocusToSidebar() {
@@ -1647,38 +1360,10 @@ void CollectionsView::returnFocusToSidebar() {
     }
 }
 
-void CollectionsView::rebuildPreviewPanel(bool animateFade) {
-    if (!rightPanel) return;
-
+void CollectionsView::updateBanner(bool animateCrossfade) {
+    if (!banner_) return;
     const SidebarEntryMeta* meta = findEntry(selectedId_);
     if (!meta) return;
-
-    if (previewImageToken_) {
-        *previewImageToken_ = false;
-    }
-    previewImageToken_ = std::make_shared<bool>(true);
-
-    // Preserve focus safely before destroying rightPanel children
-    brls::View* curFocus = brls::Application::getCurrentFocus();
-    bool focusWasInRight = isDescendantOf(curFocus, rightPanel);
-    int focusedCardIdx = -1;
-    bool focusWasOnOpenBtn = (openAllBtn_ != nullptr && curFocus == openAllBtn_);
-    if (focusWasInRight && !focusWasOnOpenBtn) {
-        for (size_t i = 0; i < previewCards_.size(); ++i) {
-            if (curFocus == previewCards_[i]) {
-                focusedCardIdx = static_cast<int>(i);
-                break;
-            }
-        }
-    }
-    if (focusWasInRight) {
-        returnFocusToSidebar();
-    }
-
-    previewRoot_ = nullptr;
-    openAllBtn_ = nullptr;
-    previewCards_.clear();
-    rightPanel->clearViews();
 
     CollectionPreviewData data;
     auto itCache = previewCache_.find(meta->id);
@@ -1702,25 +1387,65 @@ void CollectionsView::rebuildPreviewPanel(bool animateFade) {
     }
 
     NVGcolor genreColor = ThemeManager::instance().getGenreColor(meta->id);
+
+    HubHeroBanner::Content content;
+    content.iconId = meta->id;
+    content.artResPath = hasStaticBannerArt(meta->id) ? ("img/collections/" + meta->id + ".jpg") : "";
+    content.title = meta->title;
+    content.desc = meta->description;
+    content.baseColor = genreColor;
+    content.paletteOverride = bannerPaletteFor(meta->id, genreColor);
+    if (!countText.empty()) {
+        content.chips.push_back({countText, ChipTone::OnBanner});
+    }
+    if (maxMeta > 0) {
+        content.chips.push_back({"\u2605 Metacritic " + std::to_string(maxMeta), ChipTone::OnBannerGold});
+    }
+    content.ctaText = "app/collections/open_all"_i18n + "  \u2192";
+    const std::string idCopy = meta->id;
+    content.onCta = [this, idCopy]() { openSection(idCopy); };
+    content.onBack = [this]() { returnFocusToSidebar(); };
+
+    banner_->setContent(content, animateCrossfade);
+    updateRightNavigationRoutes();
+}
+
+void CollectionsView::rebuildPreviewCards(bool animateFade) {
+    if (!previewContentHost_) return;
+
+    const SidebarEntryMeta* meta = findEntry(selectedId_);
+    if (!meta) return;
+
+    if (previewImageToken_) {
+        *previewImageToken_ = false;
+    }
+    previewImageToken_ = std::make_shared<bool>(true);
+
+    // Preserve focus safely only if focus was inside previewContentHost_
+    brls::View* curFocus = brls::Application::getCurrentFocus();
+    bool focusWasInCards = isDescendantOf(curFocus, previewContentHost_);
+    int focusedCardIdx = -1;
+    if (focusWasInCards) {
+        for (size_t i = 0; i < previewCards_.size(); ++i) {
+            if (curFocus == previewCards_[i]) {
+                focusedCardIdx = static_cast<int>(i);
+                break;
+            }
+        }
+        returnFocusToSidebar();
+    }
+
+    previewCards_.clear();
+    previewContentHost_->clearViews();
+
+    CollectionPreviewData data;
+    auto itCache = previewCache_.find(meta->id);
+    if (itCache != previewCache_.end()) {
+        data = itCache->second;
+    }
+
+    NVGcolor genreColor = ThemeManager::instance().getGenreColor(meta->id);
     NVGcolor accentColor = sidebarIconColor(meta->id, genreColor);
-
-    previewRoot_ = new brls::Box();
-    previewRoot_->setAxis(brls::Axis::COLUMN);
-    previewRoot_->setWidthPercentage(100.0f);
-    previewRoot_->setGrow(1.0f);
-
-    auto* banner = new CollectionPreviewBanner(
-        meta->id,
-        meta->title,
-        meta->description,
-        countText,
-        maxMeta,
-        genreColor,
-        [this, id = meta->id]() { openSection(id); },
-        [this]() { returnFocusToSidebar(); }
-    );
-    openAllBtn_ = banner->button();
-    previewRoot_->addView(banner);
 
     // Section heading above the preview row
     brls::Box* headingRow = new brls::Box();
@@ -1756,8 +1481,7 @@ void CollectionsView::rebuildPreviewPanel(bool animateFade) {
     headingLeft->addView(headingLbl);
 
     headingRow->addView(headingLeft);
-
-    previewRoot_->addView(headingRow);
+    previewContentHost_->addView(headingRow);
 
     if (!data.loaded && data.topGames.empty()) {
         brls::Box* loadingBox = new brls::Box();
@@ -1770,14 +1494,14 @@ void CollectionsView::rebuildPreviewPanel(bool animateFade) {
         loadingLbl->setTextColor(style::textSecondary());
         loadingLbl->setText("app/common/loading"_i18n);
         loadingBox->addView(loadingLbl);
-        previewRoot_->addView(loadingBox);
+        previewContentHost_->addView(loadingBox);
     } else if (data.failed && data.topGames.empty()) {
         auto* empty = new EmptyState();
         empty->setContent(DashboardIcon::Kind::CloudError,
                           "app/empty/load_failed_title"_i18n,
                           "app/empty/load_failed_sub"_i18n);
         empty->setFocusable(false);
-        previewRoot_->addView(empty);
+        previewContentHost_->addView(empty);
     } else if (data.topGames.empty()) {
         auto* empty = new EmptyState();
         if (meta->id == "favorites") {
@@ -1791,7 +1515,7 @@ void CollectionsView::rebuildPreviewPanel(bool animateFade) {
                               "app/empty/collection_sub"_i18n);
         }
         empty->setFocusable(false);
-        previewRoot_->addView(empty);
+        previewContentHost_->addView(empty);
     } else {
         brls::Box* row = new brls::Box();
         row->setAxis(brls::Axis::ROW);
@@ -1814,66 +1538,49 @@ void CollectionsView::rebuildPreviewPanel(bool animateFade) {
             previewCards_.push_back(card);
             row->addView(card);
         }
-        previewRoot_->addView(row);
+        previewContentHost_->addView(row);
     }
 
-    rightPanel->addView(previewRoot_);
-    updateNavigationRoutes();
+    updateRightNavigationRoutes();
 
-    if (focusWasInRight) {
-        if (focusWasOnOpenBtn && openAllBtn_) {
-            brls::Application::giveFocus(openAllBtn_);
-        } else if (!previewCards_.empty()) {
+    if (focusWasInCards) {
+        if (!previewCards_.empty()) {
             int idx = (focusedCardIdx >= 0)
                 ? std::min(focusedCardIdx, static_cast<int>(previewCards_.size()) - 1)
                 : 0;
             brls::Application::giveFocus(previewCards_[static_cast<size_t>(idx)]);
-        } else if (openAllBtn_) {
-            brls::Application::giveFocus(openAllBtn_);
+        } else if (banner_ && banner_->button()) {
+            brls::Application::giveFocus(banner_->button());
         }
     }
 
-    if (animateFade && previewRoot_) {
-        previewRoot_->alpha.stop();
-        previewRoot_->alpha.reset(0.0f);
-        previewRoot_->alpha.addStep(1.0f, 160, brls::EasingFunction::quadraticOut);
-        previewRoot_->alpha.start();
+    if (animateFade && previewContentHost_) {
+        previewContentHost_->alpha.stop();
+        previewContentHost_->alpha.reset(0.0f);
+        previewContentHost_->alpha.addStep(1.0f, 90, brls::EasingFunction::quadraticOut);
+        previewContentHost_->alpha.start();
     }
 }
 
-void CollectionsView::updateNavigationRoutes() {
+void CollectionsView::updateRightNavigationRoutes() {
     brls::View* activeRow = nullptr;
     auto itActive = sidebarRows_.find(selectedId_);
     if (itActive != sidebarRows_.end()) activeRow = itActive->second;
     if (!activeRow && !sidebarRowOrder_.empty()) activeRow = sidebarRowOrder_[0];
 
-    brls::View* rightTarget = !previewCards_.empty()
-        ? static_cast<brls::View*>(previewCards_[0])
-        : static_cast<brls::View*>(openAllBtn_);
-
-    for (size_t i = 0; i < sidebarRowOrder_.size(); ++i) {
-        CollectionSidebarRow* row = sidebarRowOrder_[i];
-        if (!row) continue;
-        row->setCustomNavigationRoute(brls::FocusDirection::UP,
-            (i > 0) ? static_cast<brls::View*>(sidebarRowOrder_[i - 1]) : nullptr);
-        row->setCustomNavigationRoute(brls::FocusDirection::DOWN,
-            (i + 1 < sidebarRowOrder_.size()) ? static_cast<brls::View*>(sidebarRowOrder_[i + 1]) : nullptr);
-        row->setCustomNavigationRoute(brls::FocusDirection::LEFT, nullptr);
-        row->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightTarget);
-    }
-
-    if (openAllBtn_) {
-        openAllBtn_->setCustomNavigationRoute(brls::FocusDirection::LEFT, activeRow);
-        openAllBtn_->setCustomNavigationRoute(brls::FocusDirection::DOWN,
+    brls::View* openAllBtn = banner_ ? banner_->button() : nullptr;
+    if (openAllBtn) {
+        openAllBtn->setCustomNavigationRoute(brls::FocusDirection::LEFT, activeRow);
+        openAllBtn->setCustomNavigationRoute(brls::FocusDirection::DOWN,
             !previewCards_.empty() ? static_cast<brls::View*>(previewCards_[0]) : nullptr);
-        openAllBtn_->setCustomNavigationRoute(brls::FocusDirection::UP, nullptr);
-        openAllBtn_->setCustomNavigationRoute(brls::FocusDirection::RIGHT, nullptr);
+        openAllBtn->setCustomNavigationRoute(brls::FocusDirection::UP, nullptr);
+        openAllBtn->setCustomNavigationRoute(brls::FocusDirection::RIGHT, nullptr);
     }
 
     for (size_t i = 0; i < previewCards_.size(); ++i) {
         brls::Box* card = previewCards_[i];
         if (!card) continue;
-        card->setCustomNavigationRoute(brls::FocusDirection::UP, openAllBtn_);
+        card->setCustomNavigationRoute(brls::FocusDirection::UP, openAllBtn);
         card->setCustomNavigationRoute(brls::FocusDirection::DOWN, nullptr);
         card->setCustomNavigationRoute(brls::FocusDirection::LEFT,
             (i > 0) ? static_cast<brls::View*>(previewCards_[i - 1]) : activeRow);
@@ -1906,7 +1613,8 @@ void CollectionsView::refreshFavoritesPreview(bool rebuildIfSelected) {
         itRow->second->setCountText(std::to_string(favData.totalCount));
     }
     if (rebuildIfSelected) {
-        rebuildPreviewPanel(false);
+        updateBanner(false);
+        rebuildPreviewCards(false);
     }
 }
 
@@ -1933,8 +1641,11 @@ void CollectionsView::startBackgroundPreload() {
         if (g_appExiting.load() || !flag->load()) return;
         auto catalogSnap = getCatalogSnapshot();
 
-        // 1. Compute "all_catalog" and "ports_homebrew" immediately (in-memory, zero network)
+        // 1. Compute "all_catalog" and "ports_homebrew" in background (zero UI-thread scan)
         if (catalogSnap) {
+            if (!catalogSnap->empty()) {
+                catalog::FavoritesManager::instance().syncLegacyFavorites(*catalogSnap);
+            }
             std::vector<PopularCandidate> officialCands;
             std::vector<PopularCandidate> homebrewCands;
             officialCands.reserve(catalogSnap->size());
@@ -1973,8 +1684,13 @@ void CollectionsView::startBackgroundPreload() {
             hbData.totalCount = homebrewTotal;
             hbData.topGames = pickTopPopular(homebrewCands);
 
-            brls::sync([this, flag, allData = std::move(allData), hbData = std::move(hbData)]() mutable {
+            brls::sync([this, flag, catalogSnap, officialTotal, allData = std::move(allData), hbData = std::move(hbData)]() mutable {
                 if (!flag->load()) return;
+                cachedOfficialSnap_ = catalogSnap;
+                cachedOfficialCount_ = static_cast<size_t>(officialTotal);
+                cachedOfficialValid_ = true;
+                updateHeaderStats();
+
                 auto publish = [&](const std::string& id, CollectionPreviewData&& d) {
                     int cnt = d.totalCount;
                     previewCache_[id] = std::move(d);
@@ -1983,12 +1699,43 @@ void CollectionsView::startBackgroundPreload() {
                         itRow->second->setCountText(std::to_string(cnt));
                     }
                     if (selectedId_ == id) {
-                        rebuildPreviewPanel(true);
+                        updateBanner(false);
+                        rebuildPreviewCards(true);
                     }
                 };
                 publish("all_catalog", std::move(allData));
                 publish("ports_homebrew", std::move(hbData));
             });
+        }
+
+        if (g_appExiting.load() || !flag->load()) return;
+
+        // 1b. Seed sidebar counts from cached collection JSON files off the UI thread
+        {
+            std::vector<std::pair<std::string, int>> cachedCounts;
+            cachedCounts.reserve(collectionsCopy.size());
+            for (const auto& info : collectionsCopy) {
+                if (g_appExiting.load() || !flag->load()) return;
+                if (info.id == "ports_homebrew") continue;
+                int c = cachedCollectionCount(info);
+                if (c >= 0) cachedCounts.emplace_back(info.id, c);
+            }
+            if (!cachedCounts.empty() && !g_appExiting.load() && flag->load()) {
+                brls::sync([this, flag, cachedCounts = std::move(cachedCounts)]() {
+                    if (!flag->load()) return;
+                    for (const auto& [id, cnt] : cachedCounts) {
+                        auto itP = previewCache_.find(id);
+                        if (itP == previewCache_.end() || itP->second.totalCount < 0) {
+                            CollectionPreviewData& d = previewCache_[id];
+                            d.totalCount = cnt;
+                            auto itRow = sidebarRows_.find(id);
+                            if (itRow != sidebarRows_.end() && itRow->second) {
+                                itRow->second->setCountText(std::to_string(cnt));
+                            }
+                        }
+                    }
+                });
+            }
         }
 
         if (g_appExiting.load() || !flag->load()) return;
@@ -2015,6 +1762,13 @@ void CollectionsView::startBackgroundPreload() {
         pending.reserve(cachedList.size() + networkList.size());
         pending.insert(pending.end(), cachedList.begin(), cachedList.end());
         pending.insert(pending.end(), networkList.begin(), networkList.end());
+
+        struct PendingPublish {
+            std::string id;
+            CollectionPreviewData preview;
+        };
+        std::vector<PendingPublish> batch;
+        batch.reserve(4);
 
         while (!pending.empty()) {
             if (g_appExiting.load() || !flag->load()) return;
@@ -2089,19 +1843,33 @@ void CollectionsView::startBackgroundPreload() {
             }
 
             std::string cid = info.id;
-            brls::sync([this, flag, cid, preview = std::move(preview)]() mutable {
-                if (!flag->load()) return;
-                int cnt = preview.totalCount;
-                previewCache_[cid] = std::move(preview);
+            batch.push_back({cid, std::move(preview)});
 
-                auto itRow = sidebarRows_.find(cid);
-                if (itRow != sidebarRows_.end() && itRow->second && cnt >= 0) {
-                    itRow->second->setCountText(std::to_string(cnt));
-                }
-                if (selectedId_ == cid) {
-                    rebuildPreviewPanel(true);
-                }
-            });
+            std::string curPrio;
+            {
+                std::lock_guard<std::mutex> lock(priorityMutex_);
+                curPrio = priorityCollectionId_;
+            }
+            if (cid == curPrio || batch.size() >= 4 || pending.empty()) {
+                auto toFlush = std::move(batch);
+                batch.clear();
+                brls::sync([this, flag, toFlush = std::move(toFlush)]() mutable {
+                    if (!flag->load()) return;
+                    for (auto& item : toFlush) {
+                        int cnt = item.preview.totalCount;
+                        previewCache_[item.id] = std::move(item.preview);
+
+                        auto itRow = sidebarRows_.find(item.id);
+                        if (itRow != sidebarRows_.end() && itRow->second && cnt >= 0) {
+                            itRow->second->setCountText(std::to_string(cnt));
+                        }
+                        if (selectedId_ == item.id) {
+                            updateBanner(false);
+                            rebuildPreviewCards(true);
+                        }
+                    }
+                });
+            }
         }
     });
 }

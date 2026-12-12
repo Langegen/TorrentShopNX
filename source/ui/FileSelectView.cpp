@@ -5,6 +5,7 @@
 #include "../utils/file_ops.h"
 #include "../utils/i18n_plural.h"
 #include "DownloadUiManager.hpp"
+#include "../download/game_stage_utils.h"
 #include "MainMenu.hpp"
 #include "DownloadsView.hpp"
 #include "ThemeManager.hpp"
@@ -596,7 +597,8 @@ uint64_t torrentFileTitleId(const std::string& filename, const std::string& game
     return resolveFileTitleId(filename, gameTitleId);
 }
 
-void queueSwitchPackage(const Game& game, const torrent::TorrentFileInfo& file, bool no_install) {
+void queueSwitchPackage(const Game& game, const torrent::TorrentFileInfo& file,
+                        bool no_install, bool resume_enabled) {
     std::vector<int> singleSelected = { file.index };
     Game singleGame = game;
     singleGame.title = cleanTitle(game.title);
@@ -606,7 +608,8 @@ void queueSwitchPackage(const Game& game, const torrent::TorrentFileInfo& file, 
     unsigned long long pkgSize = (file.size > 0) ? static_cast<unsigned long long>(file.size) : 0;
     ui::DownloadManager::instance().addDownload(
         singleGame, singleSelected, file.index, file.name, "",
-        game.topic_id, cleanTitle(game.title), comp.label, comp.cleanName, comp.type, pkgSize, no_install);
+        game.topic_id, cleanTitle(game.title), comp.label, comp.cleanName, comp.type,
+        pkgSize, no_install, resume_enabled);
 }
 
 namespace {
@@ -703,8 +706,11 @@ FileSelectView::~FileSelectView() {
     net::ImageDownloader::instance().resume();
     // Abort a still-running probe and drop its torrent (unless a download has
     // adopted it) so the engine does not keep it around forever.
-    datasource::CustomEngineClient::instance().cancelProbe();
-    datasource::CustomEngineClient::instance().releaseProbeTorrent();
+    auto& dm = ui::DownloadManager::instance().getImpl();
+    dm.cancelProbe();
+    if (dm.dataSourceManager().mode() != datasource::DataSourceMode::Remote) {
+        datasource::CustomEngineClient::instance().releaseProbeTorrent();
+    }
 }
 
 void FileSelectView::onContentAvailable() {
@@ -779,6 +785,11 @@ void FileSelectView::onContentAvailable() {
         noInstallSwitch_->setOn(noInstall_);
         noInstallSwitchSlot->addView(noInstallSwitch_);
     }
+    if (resumeSwitchSlot) {
+        resumeSwitch_ = new ToggleSwitchView();
+        resumeSwitch_->setOn(resumeEnabled_);
+        resumeSwitchSlot->addView(resumeSwitch_);
+    }
     if (storageBarSlot) {
         storageBar_ = new StorageBarView();
         storageBar_->setWidthPercentage(100.0f);
@@ -791,6 +802,7 @@ void FileSelectView::onContentAvailable() {
         if (storageCaption) storageCaption->setText("app/fileselect/section_save_folder"_i18n);
         if (storageChipsRow) storageChipsRow->setVisibility(brls::Visibility::GONE);
         if (noInstallToggleRow) noInstallToggleRow->setVisibility(brls::Visibility::GONE);
+        if (resumeToggleRow) resumeToggleRow->setVisibility(brls::Visibility::GONE);
         if (targetPathBox) {
             targetPathBox->setVisibility(brls::Visibility::VISIBLE);
             targetPathBox->setBackgroundColor(rowCardBg());
@@ -818,6 +830,17 @@ void FileSelectView::onContentAvailable() {
                 return true;
             });
             noInstallToggleRow->getFocusEvent()->subscribe([this](bool) {
+                updateStorageChipsUi();
+            });
+        }
+        if (resumeToggleRow) {
+            resumeToggleRow->setVisibility(noInstall_ ? brls::Visibility::GONE
+                                                     : brls::Visibility::VISIBLE);
+            resumeToggleRow->registerClickAction([this](brls::View*) {
+                toggleResumeMode();
+                return true;
+            });
+            resumeToggleRow->getFocusEvent()->subscribe([this](bool) {
                 updateStorageChipsUi();
             });
         }
@@ -976,6 +999,9 @@ void FileSelectView::updateHeaderMeta() {
 
 void FileSelectView::scheduleProbeStatusPoll(std::shared_ptr<std::atomic<bool>> alive,
                                              std::shared_ptr<std::atomic<bool>> running) {
+    if (ui::DownloadManager::instance().getImpl().dataSourceManager().mode() == datasource::DataSourceMode::Remote) {
+        return;
+    }
     brls::delay(1000, [this, alive, running]() {
         if (!alive->load() || !running->load() || g_appExiting.load()) return;
         brls::async([this, alive, running]() {
@@ -2267,18 +2293,44 @@ void FileSelectView::updateStorageChipsUi() {
     if (noInstallLabel) {
         noInstallLabel->setTextColor(noInstall_ ? ThemeManager::instance().getTextAccentColor() : style::textPrimary());
     }
+    if (resumeSwitch_) {
+        resumeSwitch_->setOn(resumeEnabled_);
+    }
+    if (resumeToggleRow) {
+        resumeToggleRow->setVisibility(noInstall_ ? brls::Visibility::GONE
+                                                 : brls::Visibility::VISIBLE);
+        resumeToggleRow->setBackgroundColor(resumeEnabled_
+            ? ThemeManager::instance().getDimAccentColor() : rowCardBg());
+        resumeToggleRow->setBorderColor(resumeEnabled_ ? accent : rowCardBorder());
+        resumeToggleRow->setBorderThickness(1.0f);
+    }
+    if (resumeLabel) {
+        resumeLabel->setTextColor(resumeEnabled_
+            ? ThemeManager::instance().getTextAccentColor() : style::textPrimary());
+    }
+    if (resumeDescription) {
+        resumeDescription->setTextColor(style::textSecondary());
+    }
+    updateCrossColumnRoutes();
 }
 
 void FileSelectView::updateSummaryUi() {
     size_t selCount = 0;
     unsigned long long totalCompressed = 0;
     unsigned long long totalUnpacked = 0;
+    uint64_t maxStagePackageBytes = 0;
     bool anyEstimated = false;
+    const bool stageSelectedPackages = resumeEnabled_ && !noInstall_ &&
+                                       !isFolderHierarchyMode() && !isPcGame(game_);
 
     for (size_t i = 0; i < files_.size(); ++i) {
         if (i < selected_.size() && selected_[i]) {
             selCount++;
             totalCompressed += files_[i].size;
+            if (stageSelectedPackages && isSwitchPackageFile(files_[i].name)) {
+                maxStagePackageBytes = std::max<uint64_t>(
+                    maxStagePackageBytes, static_cast<uint64_t>(files_[i].size));
+            }
             if (!noInstall_) {
                 if (i < probe_info_.size() && probe_info_[i].uncompressed_size > 0) {
                     totalUnpacked += probe_info_[i].uncompressed_size;
@@ -2325,54 +2377,32 @@ void FileSelectView::updateSummaryUi() {
     std::string loc = sdOnly ? "sd" : cfg.getInstallLocation();
     if (loc == "usb" && !usbAvailable_) loc = "auto";
 
-    bool driveOk = false;
-    int64_t driveFree = 0;
-    int64_t driveTotal = 0;
-
-    if (loc == "usb") {
-        driveOk = usbOk_;
-        driveFree = usbFree_;
-        driveTotal = usbTotal_;
-    } else if (loc == "nand") {
-        driveOk = nandOk_;
-        driveFree = nandFree_;
-        driveTotal = nandTotal_;
-    } else if (loc == "sd") {
-        driveOk = sdOk_;
-        driveFree = sdFree_;
-        driveTotal = sdTotal_;
-    } else { // auto: prefer SD if it fits, else NAND if it fits, else SD
-        if (sdOk_ && static_cast<uint64_t>(std::max<int64_t>(0, sdFree_)) >= neededBytes) {
-            driveOk = true;
-            driveFree = sdFree_;
-            driveTotal = sdTotal_;
-        } else if (nandOk_ && static_cast<uint64_t>(std::max<int64_t>(0, nandFree_)) >= neededBytes) {
-            driveOk = true;
-            driveFree = nandFree_;
-            driveTotal = nandTotal_;
-        } else {
-            driveOk = sdOk_;
-            driveFree = sdFree_;
-            driveTotal = sdTotal_;
-        }
-    }
+    const download::StageStoragePlan storagePlan = download::planStageStorageForUi(
+        loc, neededBytes, maxStagePackageBytes,
+        sdOk_, sdFree_, sdTotal_,
+        nandOk_, nandFree_, nandTotal_,
+        usbOk_, usbFree_, usbTotal_);
+    const bool driveOk = storagePlan.drive_ok;
+    const int64_t driveFree = storagePlan.drive_free;
+    const int64_t driveTotal = storagePlan.drive_total;
+    const uint64_t barNeeded = storagePlan.bar_needed;
 
     if (storageBar_) {
-        storageBar_->setValues(driveOk ? driveTotal : 0, driveOk ? driveFree : 0, neededBytes);
+        storageBar_->setValues(driveOk ? driveTotal : 0, driveOk ? driveFree : 0, barNeeded);
     }
 
     if (spaceStatusText) {
         if (!driveOk) {
             spaceStatusText->setText(brls::getStr("app/fileselect/free_sd", "app/fileselect/free_unknown"_i18n));
             spaceStatusText->setTextColor(style::textSecondary());
-        } else if (neededBytes > static_cast<uint64_t>(std::max<int64_t>(0, driveFree))) {
-            uint64_t deficit = neededBytes - static_cast<uint64_t>(std::max<int64_t>(0, driveFree));
+        } else if (barNeeded > static_cast<uint64_t>(std::max<int64_t>(0, driveFree))) {
+            uint64_t deficit = barNeeded - static_cast<uint64_t>(std::max<int64_t>(0, driveFree));
             spaceStatusText->setText(brls::getStr("app/fileselect/not_enough_space_short", util::formatFileSize(deficit)));
             spaceStatusText->setTextColor(style::stateError());
         } else {
-            uint64_t remain = static_cast<uint64_t>(driveFree) - neededBytes;
+            uint64_t remain = static_cast<uint64_t>(driveFree) - barNeeded;
             spaceStatusText->setText(brls::getStr("app/fileselect/free_after_short", util::formatFileSize(remain)));
-            spaceStatusText->setTextColor(neededBytes > 0 ? style::stateOk() : style::textPrimary());
+            spaceStatusText->setTextColor(barNeeded > 0 ? style::stateOk() : style::textPrimary());
         }
     }
 
@@ -2461,7 +2491,7 @@ void FileSelectView::queueHbpUpdate() {
     const auto comp = util::classifyDownloadComponent(file.name, game_.title);
     ui::DownloadManager::instance().addDownload(requestGame, {file.index}, file.index, file.name,
         "", group, requestGame.title, comp.label, comp.cleanName, comp.type, patch->size,
-        /*no_install=*/true, std::move(patch));
+        /*no_install=*/true, /*resume_enabled=*/false, std::move(patch));
     brls::sync([] {
         brls::Application::popActivity(brls::TransitionAnimation::NONE, [] {
             brls::Application::pushActivity(new ui::DownloadsView());
@@ -2514,6 +2544,12 @@ void FileSelectView::toggleNoInstallMode() {
     }
 }
 
+void FileSelectView::toggleResumeMode() {
+    resumeEnabled_ = !resumeEnabled_;
+    updateStorageChipsUi();
+    updateSummaryUi();
+}
+
 brls::View* FileSelectView::getRightPanelEntryView() {
     const bool fixedTarget = isFolderHierarchyMode() || isPcGame(game_);
     if (!fixedTarget && chipAuto) return chipAuto;
@@ -2536,6 +2572,7 @@ brls::View* FileSelectView::getLeftPanelFallbackView() {
 void FileSelectView::bindRightPanelLeftRoute(brls::View* target) {
     if (chipAuto) chipAuto->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
     if (noInstallToggleRow) noInstallToggleRow->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
+    if (resumeToggleRow) resumeToggleRow->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
     if (btnDownload) btnDownload->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
     if (btnToggleAll) btnToggleAll->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
 }
@@ -2545,6 +2582,7 @@ void FileSelectView::updateCrossColumnRoutes() {
 
     // Horizontal & vertical wiring inside right panel
     if (!fixedTarget) {
+        const bool showResume = resumeToggleRow && !noInstall_;
         std::vector<brls::Box*> visibleChips;
         if (chipAuto) visibleChips.push_back(chipAuto);
         if (chipSd)   visibleChips.push_back(chipSd);
@@ -2561,22 +2599,34 @@ void FileSelectView::updateCrossColumnRoutes() {
             } else {
                 c->setCustomNavigationRoute(brls::FocusDirection::RIGHT, nullptr);
             }
-            if (noInstallToggleRow) {
-                c->setCustomNavigationRoute(brls::FocusDirection::DOWN, noInstallToggleRow);
-            }
+            c->setCustomNavigationRoute(brls::FocusDirection::DOWN,
+                noInstallToggleRow ? static_cast<brls::View*>(noInstallToggleRow)
+                                   : (showResume ? static_cast<brls::View*>(resumeToggleRow)
+                                                 : static_cast<brls::View*>(btnDownload)));
         }
         if (noInstallToggleRow) {
             if (!visibleChips.empty()) {
                 noInstallToggleRow->setCustomNavigationRoute(brls::FocusDirection::UP, visibleChips.front());
             }
             if (btnDownload) {
-                noInstallToggleRow->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnDownload);
+                noInstallToggleRow->setCustomNavigationRoute(brls::FocusDirection::DOWN,
+                    showResume ? static_cast<brls::View*>(resumeToggleRow)
+                               : static_cast<brls::View*>(btnDownload));
             }
+        }
+        if (showResume) {
+            resumeToggleRow->setCustomNavigationRoute(brls::FocusDirection::UP,
+                noInstallToggleRow ? static_cast<brls::View*>(noInstallToggleRow)
+                                   : (!visibleChips.empty()
+                                        ? static_cast<brls::View*>(visibleChips.front()) : nullptr));
+            resumeToggleRow->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnDownload);
         }
         if (btnDownload) {
             btnDownload->setCustomNavigationRoute(brls::FocusDirection::UP,
-                noInstallToggleRow ? static_cast<brls::View*>(noInstallToggleRow)
-                                   : (!visibleChips.empty() ? static_cast<brls::View*>(visibleChips.front()) : nullptr));
+                showResume ? static_cast<brls::View*>(resumeToggleRow)
+                           : (noInstallToggleRow ? static_cast<brls::View*>(noInstallToggleRow)
+                                                 : (!visibleChips.empty()
+                                                      ? static_cast<brls::View*>(visibleChips.front()) : nullptr)));
             if (btnToggleAll) {
                 btnDownload->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnToggleAll);
             }
@@ -2703,7 +2753,9 @@ void FileSelectView::toggleAllSelection() {
 
 void FileSelectView::startDownloadAndGoToDownloads() {
     if (files_.empty()) {
-        ui::DownloadManager::instance().addDownload(game_, {}, -1, "", retro_console_id_, "", "", "", "", 0, 0, noInstall_);
+        ui::DownloadManager::instance().addDownload(
+            game_, {}, -1, "", retro_console_id_, "", "", "", "", 0, 0,
+            noInstall_, resumeEnabled_);
         brls::Application::notify(brls::getStr("app/downloads/state_queued"));
         brls::Application::popActivity();
         return;
@@ -2761,82 +2813,120 @@ void FileSelectView::startDownloadAndGoToDownloads() {
         }
     }
 
-    if (isFolderHierarchyMode() || noInstall_) {
+    auto proceedToSpaceCheckAndStart = [this, selectedIndices, forcedIndex, forcedName, totalNeededSize]() {
+        if (isFolderHierarchyMode() || noInstall_) {
+            int64_t freeSpace = 0;
+            util::getStorageFreeSpace(1, freeSpace);
+            if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
+                std::string msg = brls::getStr("app/fileselect/low_space_prompt", "SD", util::formatFileSize(totalNeededSize), util::formatFileSize(freeSpace));
+                brls::Dialog* dialog = new brls::Dialog(msg);
+                dialog->addButton("app/common/continue"_i18n, [this, selectedIndices, forcedIndex, forcedName]() {
+                    this->promptAndExecuteDownloads(selectedIndices, forcedIndex, forcedName);
+                });
+                dialog->addButton("app/common/cancel"_i18n, []() {});
+                dialog->open();
+                return;
+            }
+            promptAndExecuteDownloads(selectedIndices, forcedIndex, forcedName);
+            return;
+        }
+
+        // Check free space depending on install_location setting
+        auto& cfg = config::ConfigManager::instance();
+        std::string loc = cfg.getInstallLocation();
+
         int64_t freeSpace = 0;
-        util::getStorageFreeSpace(1, freeSpace);
-        if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
-            std::string msg = brls::getStr("app/fileselect/low_space_prompt", "SD", util::formatFileSize(totalNeededSize), util::formatFileSize(freeSpace));
+        std::string targetStorageName;
+        bool checkPassed = true;
+
+        if (loc == "usb") {
+            targetStorageName = "app/fileselect/storage_usb"_i18n;
+            if (!util::getUsbStorageFreeSpace(freeSpace)) {
+                checkPassed = false;
+            } else if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
+                checkPassed = false;
+            }
+        } else if (loc == "sd") {
+            targetStorageName = "app/fileselect/storage_sd"_i18n;
+            util::getStorageFreeSpace(1, freeSpace);
+            if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
+                checkPassed = false;
+            }
+        } else if (loc == "nand") {
+            targetStorageName = "app/fileselect/storage_nand"_i18n;
+            util::getStorageFreeSpace(0, freeSpace);
+            if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
+                checkPassed = false;
+            }
+        } else { // "auto"
+            targetStorageName = "app/fileselect/storage_auto"_i18n;
+            int64_t sdFree = 0;
+            int64_t nandFree = 0;
+            util::getStorageFreeSpace(1, sdFree);
+            util::getStorageFreeSpace(0, nandFree);
+
+            if (static_cast<int64_t>(totalNeededSize) <= sdFree) {
+                freeSpace = sdFree;
+            } else if (static_cast<int64_t>(totalNeededSize) <= nandFree) {
+                freeSpace = nandFree;
+            } else {
+                freeSpace = sdFree; // default display
+                checkPassed = false;
+            }
+        }
+
+        if (!checkPassed) {
+            std::string msg = brls::getStr("app/fileselect/low_space_prompt", targetStorageName, util::formatFileSize(totalNeededSize), util::formatFileSize(freeSpace));
+
             brls::Dialog* dialog = new brls::Dialog(msg);
+            // Dialog closes itself via Dialog::buttonClick; do NOT call close() here
+            // (it would pop this FileSelectView too).
             dialog->addButton("app/common/continue"_i18n, [this, selectedIndices, forcedIndex, forcedName]() {
-                this->promptAndExecuteDownloads(selectedIndices, forcedIndex, forcedName);
+                this->executeDownloads(selectedIndices, forcedIndex, forcedName);
             });
             dialog->addButton("app/common/cancel"_i18n, []() {});
             dialog->open();
             return;
         }
-        promptAndExecuteDownloads(selectedIndices, forcedIndex, forcedName);
-        return;
-    }
 
-    // Check free space depending on install_location setting
-    auto& cfg = config::ConfigManager::instance();
-    std::string loc = cfg.getInstallLocation();
+        executeDownloads(selectedIndices, forcedIndex, forcedName);
+    };
 
-    int64_t freeSpace = 0;
-    std::string targetStorageName;
-    bool checkPassed = true;
-
-    if (loc == "usb") {
-        targetStorageName = "app/fileselect/storage_usb"_i18n;
-        if (!util::getUsbStorageFreeSpace(freeSpace)) {
-            checkPassed = false;
-        } else if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
-            checkPassed = false;
+    // Warn if the user picked only a forwarder .nsp on a port release while data files exist in the torrent.
+    if ((isHomebrewPort(game_) || game_.image_format == "NRO") && !noInstall_) {
+        bool selSwitchPkg = false;
+        bool selDataFile = false;
+        bool torrentHasDataFile = false;
+        for (size_t i = 0; i < files_.size(); ++i) {
+            const bool isPkg = isSwitchGameFile(files_[i].name);
+            std::string lower = files_[i].name;
+            std::transform(lower.begin(), lower.end(), lower.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            auto endsWith = [&](const char* ext) {
+                size_t n = std::strlen(ext);
+                return lower.size() >= n && lower.compare(lower.size() - n, n, ext) == 0;
+            };
+            const bool isIgnoredMeta = endsWith(".txt") || endsWith(".nfo") || endsWith(".md") ||
+                                       endsWith(".jpg") || endsWith(".jpeg") || endsWith(".png");
+            if (!isPkg && !isIgnoredMeta) {
+                torrentHasDataFile = true;
+            }
+            if (i < selected_.size() && selected_[i]) {
+                if (isPkg) selSwitchPkg = true;
+                else if (!isIgnoredMeta) selDataFile = true;
+            }
         }
-    } else if (loc == "sd") {
-        targetStorageName = "app/fileselect/storage_sd"_i18n;
-        util::getStorageFreeSpace(1, freeSpace);
-        if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
-            checkPassed = false;
-        }
-    } else if (loc == "nand") {
-        targetStorageName = "app/fileselect/storage_nand"_i18n;
-        util::getStorageFreeSpace(0, freeSpace);
-        if (static_cast<int64_t>(totalNeededSize) > freeSpace) {
-            checkPassed = false;
-        }
-    } else { // "auto"
-        targetStorageName = "app/fileselect/storage_auto"_i18n;
-        int64_t sdFree = 0;
-        int64_t nandFree = 0;
-        util::getStorageFreeSpace(1, sdFree);
-        util::getStorageFreeSpace(0, nandFree);
-
-        if (static_cast<int64_t>(totalNeededSize) <= sdFree) {
-            freeSpace = sdFree;
-        } else if (static_cast<int64_t>(totalNeededSize) <= nandFree) {
-            freeSpace = nandFree;
-        } else {
-            freeSpace = sdFree; // default display
-            checkPassed = false;
+        if (selSwitchPkg && !selDataFile && torrentHasDataFile) {
+            brls::Dialog* warnDlg = new brls::Dialog("app/ports/forwarder_only_warning"_i18n);
+            warnDlg->setCancelable(true);
+            warnDlg->addButton("app/ports/forwarder_only_continue"_i18n, proceedToSpaceCheckAndStart);
+            warnDlg->addButton("app/common/cancel"_i18n, []() {});
+            warnDlg->open();
+            return;
         }
     }
 
-    if (!checkPassed) {
-        std::string msg = brls::getStr("app/fileselect/low_space_prompt", targetStorageName, util::formatFileSize(totalNeededSize), util::formatFileSize(freeSpace));
-
-        brls::Dialog* dialog = new brls::Dialog(msg);
-        // Dialog closes itself via Dialog::buttonClick; do NOT call close() here
-        // (it would pop this FileSelectView too).
-        dialog->addButton("app/common/continue"_i18n, [this, selectedIndices, forcedIndex, forcedName]() {
-            this->executeDownloads(selectedIndices, forcedIndex, forcedName);
-        });
-        dialog->addButton("app/common/cancel"_i18n, []() {});
-        dialog->open();
-        return;
-    }
-
-    executeDownloads(selectedIndices, forcedIndex, forcedName);
+    proceedToSpaceCheckAndStart();
 }
 
 void FileSelectView::promptAndExecuteDownloads(const std::vector<int>& selectedIndices, int forcedIndex, const std::string& forcedName) {
@@ -2914,7 +3004,7 @@ void FileSelectView::executeDownloads(const std::vector<int>& selectedIndices, i
 
             // 1. Queue installable Switch packages individually
             for (size_t idx : packages) {
-                queueSwitchPackage(game_, files_[idx], noInstall_);
+                queueSwitchPackage(game_, files_[idx], noInstall_, resumeEnabled_);
             }
 
             // 2. Bundle extra files (translations, patches, mods) into 1 download

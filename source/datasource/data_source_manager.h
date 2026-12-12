@@ -28,6 +28,7 @@ public:
     void setLocalPort(int port);
 
     IDataSource* getSource();
+    std::shared_ptr<IDataSource> createSource() const;
 
     bool isLocalServerAvailable() const;
     bool hasEnoughMemoryForLocal() const;

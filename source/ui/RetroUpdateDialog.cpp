@@ -133,7 +133,7 @@ void showRetroCatalogUpdateDialog(std::function<void(int updatedCount)> onComple
                 });
 
                 std::vector<Game> dummy;
-                if (mgr.refreshConsoleCatalog(c.id, dummy, nullptr)) {
+                if (mgr.refreshConsoleCatalog(c.id, dummy, nullptr, cancelFlag.get())) {
                     successCount++;
                 }
             }

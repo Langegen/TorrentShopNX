@@ -1,20 +1,28 @@
 #include "RetroEmulatorsView.hpp"
+
 #include "EmulatorInstallDialog.hpp"
+#include "HubComponents.hpp"
 #include "ThemeManager.hpp"
-#include "../catalog/retro_emulator_manager.h"
+#include "style/HeaderHints.hpp"
+#include "style/UiTokens.hpp"
 #include "../catalog/retro_catalog_manager.h"
+#include "../catalog/retro_emulator_manager.h"
 #include "../catalog/retro_readiness.h"
 #include "../config/config.h"
+#include "../utils/i18n_plural.h"
 #include "../utils/log.h"
+
+#include <algorithm>
 #include <iomanip>
 #include <sstream>
-#include "../utils/i18n_plural.h"
+
+using namespace brls::literals;
 
 namespace ui {
 
 namespace {
 
-static std::string getConsoleDisplayName(const std::string& cid) {
+std::string getConsoleDisplayName(const std::string& cid) {
     if (cid == "3ds") return "3DS";
     if (cid == "ps2") return "PS2";
     if (cid == "gamecube") return "GameCube";
@@ -39,44 +47,21 @@ static std::string getConsoleDisplayName(const std::string& cid) {
     return c ? c->name : cid;
 }
 
-std::string formatSize(int64_t bytes) {
+std::string formatSizeMb(int64_t bytes) {
     double mb = static_cast<double>(bytes) / (1024.0 * 1024.0);
     std::ostringstream ss;
     ss << std::fixed << std::setprecision(1) << mb << " MB";
     return ss.str();
 }
 
-brls::Box* createCategoryHeader(const std::string& title, NVGcolor color) {
-    auto* box = new brls::Box();
-    box->setFocusable(false);
-    box->setAxis(brls::Axis::ROW);
-    box->setAlignItems(brls::AlignItems::CENTER);
-    box->setWidthPercentage(100.0f);
-    box->setMarginTop(14.0f);
-    box->setMarginBottom(10.0f);
-
-    auto* bar = new brls::Box();
-    bar->setWidth(4.0f);
-    bar->setHeight(18.0f);
-    bar->setCornerRadius(2.0f);
-    bar->setBackgroundColor(color);
-    bar->setMarginRight(8.0f);
-    box->addView(bar);
-
-    auto* lbl = new brls::Label();
-    lbl->setText(title);
-    lbl->setFontSize(14.0f);
-    lbl->setTextColor(color);
-    box->addView(lbl);
-
-    return box;
+bool isStandaloneRunner(const catalog::EmulatorPackage& p) {
+    return p.id == "vita3k" || p.id == "cemu";
 }
 
 } // namespace
 
-RetroEmulatorsView::RetroEmulatorsView()
-    : alive_flag_(std::make_shared<std::atomic<bool>>(true)) {
-}
+RetroEmulatorsView::RetroEmulatorsView(EmulatorGroup initialGroup)
+    : activeGroup_(initialGroup), alive_flag_(std::make_shared<std::atomic<bool>>(true)) {}
 
 RetroEmulatorsView::~RetroEmulatorsView() {
     *alive_flag_ = false;
@@ -86,23 +71,23 @@ void RetroEmulatorsView::onContentAvailable() {
     if (scroll) {
         scroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
     }
-
     if (titleLabel) {
         titleLabel->setText("app/retro/emulators_title"_i18n);
     }
-    if (statsHint) {
-        statsHint->setText("app/retro/emulators_subtitle"_i18n);
+
+    if (leftSlot) {
+        leftSlot->clearViews();
+        sidebarPanel_ = new HubSidebarPanel(308.0f);
+        leftSlot->addView(sidebarPanel_);
     }
 
-    // Register (-) to refresh manifest from GitHub
-    this->registerAction("app/retro/action_refresh_list"_i18n, brls::ControllerButton::BUTTON_BACK, [this](brls::View* view) {
+    this->registerAction("app/retro/action_refresh_list"_i18n, brls::ControllerButton::BUTTON_BACK, [this](brls::View*) {
         refreshManifestOnline();
         return true;
-    });
+    }, true);
 
-    rebuildList();
+    rebuildAll();
 
-    // Daily automatic background refresh of emulator manifest
     if (config::ConfigManager::instance().shouldCheckEmulatorManifestToday()) {
         auto flag = alive_flag_;
         brls::async([this, flag]() {
@@ -114,7 +99,7 @@ void RetroEmulatorsView::onContentAvailable() {
                 );
                 brls::sync([this, flag]() {
                     if (!flag->load()) return;
-                    rebuildList();
+                    rebuildAll();
                 });
             }
         });
@@ -136,7 +121,7 @@ void RetroEmulatorsView::refreshManifestOnline() {
                     config::ConfigManager::currentDateString()
                 );
                 brls::Application::notify("app/retro/emu_list_updated"_i18n);
-                rebuildList();
+                rebuildAll();
             } else {
                 brls::Application::notify("app/retro/emu_list_offline"_i18n);
             }
@@ -144,202 +129,210 @@ void RetroEmulatorsView::refreshManifestOnline() {
     });
 }
 
-namespace {
-
-brls::Box* makeBadge(const std::string& text, NVGcolor bg, NVGcolor fg) {
-    auto* badge = new brls::Box();
-    badge->setPadding(2.0f, 7.0f, 2.0f, 7.0f);
-    badge->setCornerRadius(4.0f);
-    badge->setBackgroundColor(bg);
-    badge->setMarginRight(6.0f);
-    badge->setShrink(0.0f);
-    auto* lbl = new brls::Label();
-    lbl->setText(text);
-    lbl->setFontSize(13.0f);
-    lbl->setTextColor(fg);
-    lbl->setSingleLine(true);
-    badge->addView(lbl);
-    return badge;
-}
-
-brls::Box* makeRowShell(bool isLight) {
-    auto* row = new brls::Box();
-    row->setFocusable(true);
-    row->setAxis(brls::Axis::ROW);
-    row->setAlignItems(brls::AlignItems::CENTER);
-    row->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
-    row->setWidthPercentage(100.0f);
-    row->setPadding(12.0f, 16.0f, 12.0f, 16.0f);
-    row->setMarginBottom(8.0f);
-    row->setCornerRadius(8.0f);
-    if (isLight) {
-        row->setBackgroundColor(nvgRGBA(245, 247, 250, 255));
-        row->setBorderThickness(1.0f);
-        row->setBorderColor(nvgRGBA(215, 222, 232, 255));
-    } else {
-        row->setBackgroundColor(nvgRGBA(32, 35, 42, 255));
+void RetroEmulatorsView::returnFocusToSidebar() {
+    auto it = groupRows_.find(static_cast<int>(activeGroup_));
+    if (it != groupRows_.end() && it->second) {
+        brls::Application::giveFocus(it->second);
+    } else if (!sidebarOrder_.empty()) {
+        brls::Application::giveFocus(sidebarOrder_[0]);
     }
-    return row;
 }
 
-// Green "installed", amber "update" / "missing", blue "download".
-brls::Box* makeStatusBadge(const std::string& text, int kind, bool isLight) {
-    NVGcolor bg, fg;
-    switch (kind) {
-        case 0: // ok
-            bg = isLight ? nvgRGBA(38, 166, 91, 35) : nvgRGBA(38, 166, 91, 40);
-            fg = isLight ? nvgRGB(22, 128, 61) : nvgRGB(46, 204, 113);
-            break;
-        case 1: // attention
-            bg = isLight ? nvgRGBA(234, 88, 12, 35) : nvgRGBA(243, 156, 18, 40);
-            fg = isLight ? nvgRGB(194, 65, 12) : nvgRGB(241, 196, 15);
-            break;
-        case 2: // neutral
-            bg = isLight ? nvgRGBA(0, 0, 0, 12) : nvgRGBA(255, 255, 255, 25);
-            fg = isLight ? nvgRGB(100, 112, 128) : nvgRGB(200, 200, 210);
-            break;
-        default: // action
-            bg = isLight ? nvgRGBA(0, 150, 214, 35) : nvgRGBA(0, 150, 214, 50);
-            fg = isLight ? nvgRGB(2, 132, 199) : nvgRGB(0, 190, 255);
-            break;
+void RetroEmulatorsView::selectGroup(EmulatorGroup g) {
+    if (activeGroup_ == g) return;
+    if (auto itOld = groupRows_.find(static_cast<int>(activeGroup_)); itOld != groupRows_.end() && itOld->second) {
+        itOld->second->setSelected(false);
     }
-    auto* badge = new brls::Box();
-    badge->setPadding(5.0f, 12.0f, 5.0f, 12.0f);
-    badge->setCornerRadius(5.0f);
-    badge->setShrink(0.0f);
-    badge->setBackgroundColor(bg);
-    auto* lbl = new brls::Label();
-    lbl->setText(text);
-    lbl->setFontSize(13.0f);
-    lbl->setSingleLine(true);
-    lbl->setTextColor(fg);
-    badge->addView(lbl);
-    return badge;
+    activeGroup_ = g;
+    if (auto itNew = groupRows_.find(static_cast<int>(activeGroup_)); itNew != groupRows_.end() && itNew->second) {
+        itNew->second->setSelected(true);
+    }
+    lastFocusedPkgId_.clear();
+    rebuildRightList();
 }
 
-bool isStandaloneRunner(const catalog::EmulatorPackage& p) {
-    return p.id == "vita3k" || p.id == "cemu";
-}
+void RetroEmulatorsView::buildSidebar() {
+    if (!sidebarPanel_ || !sidebarPanel_->list()) return;
+    brls::Box* list = sidebarPanel_->list();
 
-} // namespace
+    const bool hadFocus = hubIsDescendantOf(brls::Application::getCurrentFocus(), sidebarPanel_);
+    if (hadFocus) brls::Application::giveFocus(nullptr);
 
-brls::Box* RetroEmulatorsView::buildPackageRow(const catalog::EmulatorPackage& pkg, bool isLight) {
+    list->clearViews();
+    groupRows_.clear();
+    sidebarOrder_.clear();
+
     auto& emuMgr = catalog::RetroEmulatorManager::instance();
-    auto* row = makeRowShell(isLight);
+    const auto& packages = emuMgr.getPackages();
 
-    std::string emuId = pkg.id;
+    int ticoInst = 0, ticoTotal = 0;
+    int standaloneInst = 0, standaloneTotal = 0;
+    int otherInst = 0, otherTotal = 0;
+    for (const auto& p : packages) {
+        if (p.category == "pc") continue;
+        const bool inst = emuMgr.isInstalled(p.id);
+        if (p.id == "tico" || p.category == "tico_module") {
+            ++ticoTotal;
+            if (inst) ++ticoInst;
+        } else if (isStandaloneRunner(p)) {
+            ++standaloneTotal;
+            if (inst) ++standaloneInst;
+        } else {
+            ++otherTotal;
+            if (inst) ++otherInst;
+        }
+    }
+
+    const auto allSys = catalog::checkAllSystemFiles();
+    int sysPresent = 0, sysMissingReq = 0;
+    for (const auto& f : allSys) {
+        if (f.present) ++sysPresent;
+        else if (!f.optional) ++sysMissingReq;
+    }
+
+    list->addView(makeSidebarSectionHeader("app/retro/emu_groups_heading"_i18n));
+
+    auto addGroupRow = [&](EmulatorGroup g, const std::string& iconId, const std::string& title,
+                           const std::string& count, NVGcolor color, bool warnDot, bool okDot) {
+        auto* row = new HubSidebarRow(
+            iconId,
+            title,
+            count,
+            color,
+            g == EmulatorGroup::Tico,
+            [this, g]() { selectGroup(g); },
+            [this]() {
+                if (!rightRows_.empty()) brls::Application::giveFocus(rightRows_[0]);
+            },
+            [this, g]() {
+                selectGroup(g);
+                if (auto it = groupRows_.find(static_cast<int>(g)); it != groupRows_.end() && it->second) {
+                    brls::Application::giveFocus(it->second);
+                }
+            }
+        );
+        row->setSelected(activeGroup_ == g);
+        if (warnDot) row->setStatusDot(true, style::stateWarn());
+        else if (okDot) row->setStatusDot(true, style::stateOk());
+        groupRows_[static_cast<int>(g)] = row;
+        sidebarOrder_.push_back(row);
+        list->addView(row);
+    };
+
+    addGroupRow(EmulatorGroup::Tico, "retro_tico", "app/retro/emu_group_tico"_i18n,
+                std::to_string(ticoInst) + "/" + std::to_string(ticoTotal),
+                nvgRGB(124, 58, 237), ticoInst < ticoTotal, ticoTotal > 0 && ticoInst == ticoTotal);
+
+    addGroupRow(EmulatorGroup::Standalone, "retro_standalone", "app/retro/emu_group_standalone"_i18n,
+                std::to_string(standaloneInst) + "/" + std::to_string(standaloneTotal),
+                nvgRGB(2, 132, 199), false, standaloneTotal > 0 && standaloneInst == standaloneTotal);
+
+    addGroupRow(EmulatorGroup::SystemFiles, "retro_bios", "app/retro/emu_group_bios"_i18n,
+                std::to_string(sysPresent) + "/" + std::to_string(allSys.size()),
+                nvgRGB(217, 70, 120), sysMissingReq > 0, sysMissingReq == 0 && !allSys.empty());
+
+    if (otherTotal > 0) {
+        addGroupRow(EmulatorGroup::Other, "retro_other", "app/retro/emu_group_other"_i18n,
+                    std::to_string(otherInst) + "/" + std::to_string(otherTotal),
+                    nvgRGB(100, 116, 139), false, false);
+    }
+
+    if (statsHint) {
+        const int mainInstalled = ticoInst + standaloneInst;
+        const int mainTotal = ticoTotal + standaloneTotal;
+        const std::string base = "app/retro/emulators_subtitle"_i18n + " (" +
+                                 std::to_string(mainInstalled) + "/" + std::to_string(mainTotal) + ")";
+        statsHint->setText(style::headerMeta(base, {
+            style::buttonHint(brls::ControllerButton::BUTTON_BACK, "app/header_hint/refresh"_i18n)
+        }));
+    }
+
+    if (hadFocus) returnFocusToSidebar();
+}
+
+brls::Box* RetroEmulatorsView::buildPackageRow(const catalog::EmulatorPackage& pkg) {
+    auto& emuMgr = catalog::RetroEmulatorManager::instance();
+
+    std::vector<std::pair<std::string, ChipTone>> inlineChips;
+    if (pkg.supported_console_ids.size() > 4) {
+        inlineChips.emplace_back(
+            util::pluralize("app/plural/systems", static_cast<long long>(pkg.supported_console_ids.size())),
+            ChipTone::Accent);
+    } else {
+        for (const auto& cid : pkg.supported_console_ids) {
+            inlineChips.emplace_back(getConsoleDisplayName(cid), ChipTone::Neutral);
+        }
+    }
+
+    const catalog::EmulatorInstallStatus status = emuMgr.getInstallStatus(pkg.id);
+    std::string installedVer = emuMgr.getInstalledVersion(pkg.id);
+    std::string shownVer = installedVer.empty() ? pkg.version : installedVer;
+    if (status == catalog::EmulatorInstallStatus::UPDATE_AVAILABLE &&
+        !installedVer.empty() && !pkg.version.empty() && pkg.version != "latest" &&
+        installedVer != pkg.version) {
+        inlineChips.emplace_back("v" + installedVer + " -> v" + pkg.version, ChipTone::Warn);
+    } else if (!shownVer.empty() && shownVer != "latest") {
+        inlineChips.emplace_back("v" + shownVer, ChipTone::Neutral);
+    }
+
+    std::string desc;
+    if (pkg.id == "tico") {
+        desc = "app/retro/tico_emu_desc_modules"_i18n;
+    } else if (pkg.category == "tico_module") {
+        desc = "app/retro/tico_module_desc"_i18n;
+    } else if (pkg.id == "tico_bios") {
+        desc = "app/retro/tico_bios_desc"_i18n;
+    } else {
+        desc = pkg.description;
+    }
+    if (pkg.category != "tico_module" && !pkg.author.empty()) {
+        desc = "app/retro/author_prefix"_i18n + pkg.author + (desc.empty() ? "" : " · " + desc);
+    }
+
+    std::vector<std::pair<std::string, ChipTone>> rightChips;
+    if (status == catalog::EmulatorInstallStatus::INSTALLED) {
+        rightChips.emplace_back("app/retro/emulator_installed"_i18n, ChipTone::Ok);
+    } else if (status == catalog::EmulatorInstallStatus::UPDATE_AVAILABLE) {
+        rightChips.emplace_back("app/retro/emulator_update_available"_i18n, ChipTone::Warn);
+    } else {
+        rightChips.emplace_back("app/retro/emulator_download"_i18n, ChipTone::Accent);
+    }
+
+    std::string iconId = (pkg.id == "tico" || pkg.category == "tico_module") ? "retro_tico"
+                       : isStandaloneRunner(pkg) ? "retro_standalone"
+                       : (pkg.category == "bios" ? "retro_bios" : "retro_other");
+
+    auto* row = new HubManagedRow(
+        iconId,
+        pkg.color,
+        false,
+        pkg.id == "tico_bios" ? "app/retro/tico_bios_title"_i18n : pkg.name,
+        desc,
+        inlineChips,
+        pkg.file_size > 0 ? formatSizeMb(pkg.file_size) : "",
+        rightChips,
+        false
+    );
+
+    const std::string emuId = pkg.id;
     row->getFocusEvent()->subscribe([this, emuId](brls::View* v) {
         if (v && v->isFocused()) lastFocusedPkgId_ = emuId;
     });
 
-    // --- Left: name, consoles, version, author, description ---
-    auto* leftBox = new brls::Box();
-    leftBox->setAxis(brls::Axis::COLUMN);
-    leftBox->setGrow(1.0f);
-    leftBox->setShrink(1.0f);
-
-    auto* titleRow = new brls::Box();
-    titleRow->setAxis(brls::Axis::ROW);
-    titleRow->setAlignItems(brls::AlignItems::CENTER);
-    titleRow->setMarginBottom(4.0f);
-
-    auto* colorDot = new brls::Box();
-    colorDot->setWidth(8.0f);
-    colorDot->setHeight(8.0f);
-    colorDot->setCornerRadius(4.0f);
-    colorDot->setBackgroundColor(pkg.color);
-    colorDot->setMarginRight(8.0f);
-    titleRow->addView(colorDot);
-
-    auto* nameLabel = new brls::Label();
-    nameLabel->setText(pkg.id == "tico_bios" ? "app/retro/tico_bios_title"_i18n : pkg.name);
-    nameLabel->setFontSize(16.0f);
-    nameLabel->setTextColor(ThemeManager::instance().getTextPrimaryColor());
-    nameLabel->setMarginRight(10.0f);
-    titleRow->addView(nameLabel);
-
-    NVGcolor consoleBg = isLight ? nvgRGBA(0, 150, 214, 25) : nvgRGBA(0, 180, 216, 40);
-    NVGcolor consoleFg = isLight ? nvgRGB(2, 132, 199) : nvgRGB(56, 217, 245);
-    if (pkg.supported_console_ids.size() > 4) {
-        titleRow->addView(makeBadge(util::pluralize("app/plural/systems",
-                                                 static_cast<long long>(pkg.supported_console_ids.size())),
-                                    isLight ? nvgRGBA(124, 77, 255, 30) : nvgRGBA(124, 77, 255, 45),
-                                    isLight ? nvgRGB(100, 45, 220) : nvgRGB(180, 150, 255)));
-    } else {
-        for (const auto& cid : pkg.supported_console_ids) {
-            titleRow->addView(makeBadge(getConsoleDisplayName(cid), consoleBg, consoleFg));
-        }
-    }
-
-    std::string installedVer = emuMgr.getInstalledVersion(pkg.id);
-    std::string shownVer = installedVer.empty() ? pkg.version : installedVer;
-    if (!shownVer.empty() && shownVer != "latest") {
-        titleRow->addView(makeBadge("v" + shownVer,
-                                    isLight ? nvgRGBA(0, 0, 0, 12) : nvgRGBA(255, 255, 255, 25),
-                                    isLight ? nvgRGB(100, 112, 128) : nvgRGB(200, 200, 210)));
-    }
-
-    if (pkg.category != "tico_module") {
-        auto* authorLabel = new brls::Label();
-        authorLabel->setText("app/retro/author_prefix"_i18n + pkg.author);
-        authorLabel->setFontSize(14.0f);
-        authorLabel->setTextColor(ThemeManager::instance().getTextSecondaryColor());
-        titleRow->addView(authorLabel);
-    }
-    leftBox->addView(titleRow);
-
-    auto* descLabel = new brls::Label();
-    if (pkg.id == "tico") {
-        descLabel->setText("app/retro/tico_emu_desc_modules"_i18n);
-    } else if (pkg.category == "tico_module") {
-        descLabel->setText("app/retro/tico_module_desc"_i18n);
-    } else if (pkg.id == "tico_bios") {
-        descLabel->setText("app/retro/tico_bios_desc"_i18n);
-    } else {
-        descLabel->setText(pkg.description);
-    }
-    descLabel->setFontSize(14.0f);
-    descLabel->setTextColor(ThemeManager::instance().getTextSecondaryColor());
-    descLabel->setSingleLine(true);
-    leftBox->addView(descLabel);
-    row->addView(leftBox);
-
-    // --- Right: size and status ---
-    auto* rightBox = new brls::Box();
-    rightBox->setAxis(brls::Axis::ROW);
-    rightBox->setAlignItems(brls::AlignItems::CENTER);
-    rightBox->setMarginLeft(16.0f);
-    rightBox->setShrink(0.0f);
-
-    auto* sizeLabel = new brls::Label();
-    sizeLabel->setText(formatSize(pkg.file_size));
-    sizeLabel->setFontSize(14.0f);
-    sizeLabel->setTextColor(ThemeManager::instance().getTextSecondaryColor());
-    sizeLabel->setMarginRight(14.0f);
-    sizeLabel->setSingleLine(true);
-    rightBox->addView(sizeLabel);
-
-    catalog::EmulatorInstallStatus status = emuMgr.getInstallStatus(pkg.id);
-    if (status == catalog::EmulatorInstallStatus::INSTALLED) {
-        rightBox->addView(makeStatusBadge("app/retro/emulator_installed"_i18n, 0, isLight));
-    } else if (status == catalog::EmulatorInstallStatus::UPDATE_AVAILABLE) {
-        rightBox->addView(makeStatusBadge("app/retro/emulator_update_available"_i18n, 1, isLight));
-    } else {
-        rightBox->addView(makeStatusBadge("app/retro/emulator_download"_i18n, 3, isLight));
-    }
-    row->addView(rightBox);
-
-    // --- Actions ---
-    catalog::EmulatorPackage curPkg = pkg;
-    row->registerClickAction([this, curPkg, status](brls::View*) {
+    const catalog::EmulatorPackage curPkg = pkg;
+    auto alive = alive_flag_;
+    row->registerClickAction([this, alive, curPkg, status](brls::View*) {
+        if (!alive->load()) return true;
         catalog::EmulatorPackage activePkg = curPkg;
         catalog::RetroEmulatorManager::instance().getPackageCopy(curPkg.id, activePkg);
 
-        auto afterInstall = [this, activePkg](bool ok) {
-            if (!ok) return;
-            rebuildList();
+        auto afterInstall = [this, alive, activePkg](bool ok) {
+            if (!ok || !alive->load()) return;
+            rebuildAll();
             if (activePkg.category != "bios" && activePkg.category != "tico_module") {
-                handlePostEmulatorInstallFlow(activePkg, [this]() { rebuildList(); });
+                handlePostEmulatorInstallFlow(activePkg, [this, alive]() {
+                    if (alive->load()) rebuildAll();
+                });
             }
         };
 
@@ -358,19 +351,22 @@ brls::Box* RetroEmulatorsView::buildPackageRow(const catalog::EmulatorPackage& p
         if (!activePkg.bios_id.empty()) {
             catalog::EmulatorPackage biosPkg;
             if (catalog::RetroEmulatorManager::instance().getPackageCopy(activePkg.bios_id, biosPkg)) {
-                chooseDialog->addButton("app/retro/btn_bios"_i18n, [this, biosPkg]() {
-                    brls::sync([this, biosPkg]() {
-                        showEmulatorInstallDialog(biosPkg, [this](bool ok) { if (ok) rebuildList(); });
+                chooseDialog->addButton("app/retro/btn_bios"_i18n, [this, alive, biosPkg]() {
+                    brls::sync([this, alive, biosPkg]() {
+                        if (!alive->load()) return;
+                        showEmulatorInstallDialog(biosPkg, [this, alive](bool ok) {
+                            if (ok && alive->load()) rebuildAll();
+                        });
                     });
                 });
             }
         }
 
-        chooseDialog->addButton("app/retro/btn_delete"_i18n, [this, activePkg]() {
+        chooseDialog->addButton("app/retro/btn_delete"_i18n, [this, alive, activePkg]() {
             std::string err;
             if (catalog::RetroEmulatorManager::instance().uninstallEmulator(activePkg.id, err)) {
                 brls::Application::notify("app/retro/emu_deleted"_i18n);
-                rebuildList();
+                if (alive->load()) rebuildAll();
             } else {
                 brls::Application::notify("app/retro/emu_delete_error"_i18n + err);
             }
@@ -381,13 +377,14 @@ brls::Box* RetroEmulatorsView::buildPackageRow(const catalog::EmulatorPackage& p
     });
 
     if (status != catalog::EmulatorInstallStatus::NOT_INSTALLED) {
-        row->registerAction("app/retro/btn_delete"_i18n, brls::ControllerButton::BUTTON_X, [this, curPkg](brls::View*) {
+        row->registerAction("app/retro/btn_delete"_i18n, brls::ControllerButton::BUTTON_X, [this, alive, curPkg](brls::View*) {
+            if (!alive->load()) return true;
             auto* confirmDialog = new brls::Dialog("app/retro/confirm_delete_emu_title"_i18n + curPkg.name + "app/retro/confirm_delete_emu_suffix"_i18n);
-            confirmDialog->addButton("app/retro/btn_delete"_i18n, [this, curPkg]() {
+            confirmDialog->addButton("app/retro/btn_delete"_i18n, [this, alive, curPkg]() {
                 std::string err;
                 if (catalog::RetroEmulatorManager::instance().uninstallEmulator(curPkg.id, err)) {
                     brls::Application::notify("app/retro/emu_deleted"_i18n);
-                    rebuildList();
+                    if (alive->load()) rebuildAll();
                 } else {
                     brls::Application::notify("app/retro/emu_delete_error"_i18n + err);
                 }
@@ -397,57 +394,53 @@ brls::Box* RetroEmulatorsView::buildPackageRow(const catalog::EmulatorPackage& p
             return true;
         });
     }
+
+    row->registerAction("hints/back"_i18n, brls::ControllerButton::BUTTON_B, [this](brls::View*) {
+        returnFocusToSidebar();
+        return true;
+    });
+
     return row;
 }
 
-brls::Box* RetroEmulatorsView::buildSystemFileRow(const catalog::SystemFileCheck& f, bool isLight) {
-    auto* row = makeRowShell(isLight);
-    std::string focusKey = "sys:" + f.console_id;
-    row->getFocusEvent()->subscribe([this, focusKey](brls::View* v) {
-        if (v && v->isFocused()) lastFocusedPkgId_ = focusKey;
-    });
-
-    auto* leftBox = new brls::Box();
-    leftBox->setAxis(brls::Axis::COLUMN);
-    leftBox->setGrow(1.0f);
-    leftBox->setShrink(1.0f);
-
+brls::Box* RetroEmulatorsView::buildSystemFileRow(const catalog::SystemFileCheck& f) {
     const auto* cInfo = catalog::RetroCatalogManager::instance().findConsole(f.console_id);
-    auto* nameLabel = new brls::Label();
-    nameLabel->setText(cInfo ? cInfo->name : f.console_id);
-    nameLabel->setFontSize(16.0f);
-    nameLabel->setTextColor(ThemeManager::instance().getTextPrimaryColor());
-    nameLabel->setMarginBottom(4.0f);
-    leftBox->addView(nameLabel);
-
-    auto* hintLabel = new brls::Label();
-    hintLabel->setText(brls::getStr(f.hint_key) + "  →  " + f.dir);
-    hintLabel->setFontSize(14.0f);
-    hintLabel->setTextColor(ThemeManager::instance().getTextSecondaryColor());
-    hintLabel->setSingleLine(true);
-    leftBox->addView(hintLabel);
-    row->addView(leftBox);
+    const std::string title = cInfo ? cInfo->name : f.console_id;
+    const NVGcolor iconCol = cInfo ? cInfo->color : ThemeManager::instance().getAccentColor();
+    const std::string subtitle = brls::getStr(f.hint_key) + "  →  " + f.dir;
 
     auto& emuMgr = catalog::RetroEmulatorManager::instance();
     const auto* biosPkg = emuMgr.getBiosPackageForConsole(f.console_id);
 
-    auto* rightBox = new brls::Box();
-    rightBox->setMarginLeft(16.0f);
-    rightBox->setShrink(0.0f);
+    std::vector<std::pair<std::string, ChipTone>> rightChips;
     if (f.present) {
-        rightBox->addView(makeStatusBadge("app/retro/sysfile_found"_i18n, 0, isLight));
+        rightChips.emplace_back("app/retro/sysfile_found"_i18n, ChipTone::Ok);
     } else if (biosPkg != nullptr) {
-        rightBox->addView(makeStatusBadge("app/retro/emulator_download"_i18n, 3, isLight));
+        rightChips.emplace_back("app/retro/emulator_download"_i18n, ChipTone::Accent);
     } else if (f.optional) {
-        rightBox->addView(makeStatusBadge("app/retro/sysfile_optional"_i18n, 2, isLight));
+        rightChips.emplace_back("app/retro/sysfile_optional"_i18n, ChipTone::Neutral);
     } else {
-        rightBox->addView(makeStatusBadge("app/retro/sysfile_missing"_i18n, 1, isLight));
+        rightChips.emplace_back("app/retro/sysfile_missing"_i18n, ChipTone::Warn);
     }
-    row->addView(rightBox);
 
-    std::string title = cInfo ? cInfo->name : f.console_id;
-    std::string text = brls::getStr(f.hint_key) + "\n\n" + f.dir;
+    auto* row = new HubManagedRow(
+        f.console_id,
+        iconCol,
+        true,
+        title,
+        subtitle,
+        {},
+        "",
+        rightChips,
+        false
+    );
 
+    const std::string focusKey = "sys:" + f.console_id;
+    row->getFocusEvent()->subscribe([this, focusKey](brls::View* v) {
+        if (v && v->isFocused()) lastFocusedPkgId_ = focusKey;
+    });
+
+    const std::string text = brls::getStr(f.hint_key) + "\n\n" + f.dir;
     if (!biosPkg) {
         row->registerClickAction([title, text](brls::View*) {
             auto* dialog = new brls::Dialog(title + "\n\n" + text);
@@ -457,28 +450,32 @@ brls::Box* RetroEmulatorsView::buildSystemFileRow(const catalog::SystemFileCheck
         });
     } else {
         catalog::EmulatorPackage activePkg = *biosPkg;
+        auto alive = alive_flag_;
         if (!f.present) {
-            row->registerClickAction([this, activePkg](brls::View*) {
-                showEmulatorInstallDialog(activePkg, [this](bool ok) {
-                    if (ok) rebuildList();
+            row->registerClickAction([this, alive, activePkg](brls::View*) {
+                if (!alive->load()) return true;
+                showEmulatorInstallDialog(activePkg, [this, alive](bool ok) {
+                    if (ok && alive->load()) rebuildAll();
                 });
                 return true;
             });
         } else {
-            row->registerClickAction([this, activePkg, title](brls::View*) {
+            row->registerClickAction([this, alive, activePkg, title](brls::View*) {
+                if (!alive->load()) return true;
                 auto* chooseDialog = new brls::Dialog(title + "\n\n" + "app/retro/bios_already_installed"_i18n);
-                chooseDialog->addButton("app/retro/btn_reinstall"_i18n, [this, activePkg]() {
-                    brls::sync([this, activePkg]() {
-                        showEmulatorInstallDialog(activePkg, [this](bool ok) {
-                            if (ok) rebuildList();
+                chooseDialog->addButton("app/retro/btn_reinstall"_i18n, [this, alive, activePkg]() {
+                    brls::sync([this, alive, activePkg]() {
+                        if (!alive->load()) return;
+                        showEmulatorInstallDialog(activePkg, [this, alive](bool ok) {
+                            if (ok && alive->load()) rebuildAll();
                         });
                     });
                 });
-                chooseDialog->addButton("app/retro/btn_delete"_i18n, [this, activePkg]() {
+                chooseDialog->addButton("app/retro/btn_delete"_i18n, [this, alive, activePkg]() {
                     std::string err;
                     if (catalog::RetroEmulatorManager::instance().uninstallEmulator(activePkg.id, err)) {
                         brls::Application::notify("app/retro/bios_deleted"_i18n);
-                        rebuildList();
+                        if (alive->load()) rebuildAll();
                     } else {
                         brls::Application::notify("app/retro/emu_delete_error"_i18n + err);
                     }
@@ -488,13 +485,14 @@ brls::Box* RetroEmulatorsView::buildSystemFileRow(const catalog::SystemFileCheck
                 return true;
             });
 
-            row->registerAction("app/retro/btn_delete"_i18n, brls::ControllerButton::BUTTON_X, [this, activePkg, title](brls::View*) {
+            row->registerAction("app/retro/btn_delete"_i18n, brls::ControllerButton::BUTTON_X, [this, alive, activePkg, title](brls::View*) {
+                if (!alive->load()) return true;
                 auto* confirmDialog = new brls::Dialog(brls::getStr("app/retro/confirm_delete_bios_title") + title + "?");
-                confirmDialog->addButton("app/retro/btn_delete"_i18n, [this, activePkg]() {
+                confirmDialog->addButton("app/retro/btn_delete"_i18n, [this, alive, activePkg]() {
                     std::string err;
                     if (catalog::RetroEmulatorManager::instance().uninstallEmulator(activePkg.id, err)) {
                         brls::Application::notify("app/retro/bios_deleted"_i18n);
-                        rebuildList();
+                        if (alive->load()) rebuildAll();
                     } else {
                         brls::Application::notify("app/retro/emu_delete_error"_i18n + err);
                     }
@@ -505,33 +503,37 @@ brls::Box* RetroEmulatorsView::buildSystemFileRow(const catalog::SystemFileCheck
             });
         }
     }
+
+    row->registerAction("hints/back"_i18n, brls::ControllerButton::BUTTON_B, [this](brls::View*) {
+        returnFocusToSidebar();
+        return true;
+    });
+
     return row;
 }
 
-brls::Box* RetroEmulatorsView::buildActionRow(const std::string& text, const std::string& detail, bool isLight) {
-    auto* row = makeRowShell(isLight);
-    auto* lbl = new brls::Label();
-    lbl->setText(text);
-    lbl->setFontSize(15.0f);
-    lbl->setTextColor(ThemeManager::instance().getAccentColor());
-    lbl->setGrow(1.0f);
-    lbl->setShrink(1.0f);
-    row->addView(lbl);
-    if (!detail.empty()) {
-        auto* d = new brls::Label();
-        d->setText(detail);
-        d->setFontSize(14.0f);
-        d->setTextColor(ThemeManager::instance().getTextSecondaryColor());
-        d->setMarginLeft(16.0f);
-        d->setSingleLine(true);
-        row->addView(d);
-    }
+brls::Box* RetroEmulatorsView::buildActionRow(const std::string& text, const std::string& detail) {
+    auto* row = new HubManagedRow(
+        activeGroup_ == EmulatorGroup::SystemFiles ? "retro_bios" : "retro_tico",
+        ThemeManager::instance().getAccentColor(),
+        false,
+        text,
+        "",
+        {},
+        detail,
+        {{ "app/retro/emulator_download"_i18n, ChipTone::Accent }},
+        true
+    );
+    row->registerAction("hints/back"_i18n, brls::ControllerButton::BUTTON_B, [this](brls::View*) {
+        returnFocusToSidebar();
+        return true;
+    });
     return row;
 }
 
 void RetroEmulatorsView::installSequence(std::vector<std::string> package_ids, size_t index) {
     if (index >= package_ids.size()) {
-        rebuildList();
+        rebuildAll();
         return;
     }
     catalog::EmulatorPackage pkg;
@@ -543,8 +545,8 @@ void RetroEmulatorsView::installSequence(std::vector<std::string> package_ids, s
     showEmulatorInstallDialog(pkg, [this, flag, package_ids, index](bool ok) {
         if (!flag->load()) return;
         if (!ok) {
-            rebuildList();
-            return; // stop on failure or cancel
+            rebuildAll();
+            return;
         }
         brls::sync([this, flag, package_ids, index]() {
             if (flag->load()) installSequence(package_ids, index + 1);
@@ -552,152 +554,142 @@ void RetroEmulatorsView::installSequence(std::vector<std::string> package_ids, s
     });
 }
 
-void RetroEmulatorsView::rebuildList() {
+void RetroEmulatorsView::rebuildAll() {
+    buildSidebar();
+    rebuildRightList();
+}
+
+void RetroEmulatorsView::rebuildRightList() {
     if (!listBox) return;
 
-    bool hadFocusInside = false;
-    brls::View* currFocus = brls::Application::getCurrentFocus();
-    if (currFocus) {
-        brls::View* content = this->getContentView();
-        for (brls::View* p = currFocus; p; p = p->getParent()) {
-            if (p == listBox || p == content) {
-                hadFocusInside = true;
-                break;
-            }
-        }
-    } else {
-        hadFocusInside = true;
-    }
+    const bool hadFocusRight = hubIsDescendantOf(brls::Application::getCurrentFocus(), scroll);
+    if (hadFocusRight) returnFocusToSidebar();
 
     listBox->clearViews();
+    rightRows_.clear();
 
     auto& emuMgr = catalog::RetroEmulatorManager::instance();
     const auto& packages = emuMgr.getPackages();
-    bool isLight = ThemeManager::instance().isCurrentThemeLight();
 
-    brls::View* targetFocusView = nullptr;
-    brls::View* firstFocusableRow = nullptr;
+    brls::View* targetFocus = nullptr;
     auto addRow = [&](brls::Box* row, const std::string& key) {
-        if (!firstFocusableRow) firstFocusableRow = row;
-        if (!lastFocusedPkgId_.empty() && key == lastFocusedPkgId_) targetFocusView = row;
+        if (!lastFocusedPkgId_.empty() && key == lastFocusedPkgId_) targetFocus = row;
+        rightRows_.push_back(row);
         listBox->addView(row);
     };
 
-    // 1. Tico and its modules
-    NVGcolor ticoColor = isLight ? nvgRGB(100, 45, 220) : nvgRGBA(140, 95, 255, 255);
-    listBox->addView(createCategoryHeader("app/retro/sec_tico_modules"_i18n, ticoColor));
-    if (const auto* tico = emuMgr.findPackage("tico")) {
-        addRow(buildPackageRow(*tico, isLight), tico->id);
-    }
-
-    std::vector<std::string> missingModules;
-    int64_t missingBytes = 0;
-    for (const auto& p : packages) {
-        if (p.category != "tico_module") continue;
-        if (!emuMgr.isInstalled(p.id)) {
-            missingModules.push_back(p.id);
-            missingBytes += p.file_size;
+    if (activeGroup_ == EmulatorGroup::Tico) {
+        listBox->addView(makeHubSectionHeading("app/retro/sec_tico_modules"_i18n, nvgRGB(124, 58, 237)));
+        if (const auto* tico = emuMgr.findPackage("tico")) {
+            addRow(buildPackageRow(*tico), tico->id);
         }
-    }
-    if (!missingModules.empty()) {
-        auto* row = buildActionRow(brls::getStr("app/retro/install_missing_modules", std::to_string(missingModules.size())),
-                                   formatSize(missingBytes), isLight);
-        std::vector<std::string> toInstall;
-        if (!emuMgr.isInstalled("tico") || emuMgr.getInstallStatus("tico") == catalog::EmulatorInstallStatus::UPDATE_AVAILABLE) {
-            toInstall.push_back("tico");
+
+        std::vector<std::string> missingModules;
+        int64_t missingBytes = 0;
+        for (const auto& p : packages) {
+            if (p.category != "tico_module") continue;
+            if (!emuMgr.isInstalled(p.id)) {
+                missingModules.push_back(p.id);
+                missingBytes += p.file_size;
+            }
         }
-        toInstall.insert(toInstall.end(), missingModules.begin(), missingModules.end());
-        row->registerClickAction([this, toInstall](brls::View*) {
-            installSequence(toInstall, 0);
-            return true;
-        });
-        addRow(row, "action:modules");
-    }
-    for (const auto& p : packages) {
-        if (p.category == "tico_module") addRow(buildPackageRow(p, isLight), p.id);
-    }
+        if (!missingModules.empty()) {
+            auto* row = buildActionRow(
+                brls::getStr("app/retro/install_missing_modules", std::to_string(missingModules.size())),
+                formatSizeMb(missingBytes));
+            std::vector<std::string> toInstall;
+            if (!emuMgr.isInstalled("tico") || emuMgr.getInstallStatus("tico") == catalog::EmulatorInstallStatus::UPDATE_AVAILABLE) {
+                toInstall.push_back("tico");
+            }
+            toInstall.insert(toInstall.end(), missingModules.begin(), missingModules.end());
+            row->registerClickAction([this, toInstall](brls::View*) {
+                installSequence(toInstall, 0);
+                return true;
+            });
+            addRow(row, "action:modules");
+        }
+        for (const auto& p : packages) {
+            if (p.category == "tico_module") addRow(buildPackageRow(p), p.id);
+        }
+    } else if (activeGroup_ == EmulatorGroup::Standalone) {
+        listBox->addView(makeHubSectionHeading("app/retro/sec_standalone_emus"_i18n, nvgRGB(2, 132, 199)));
+        for (const char* id : {"vita3k", "cemu"}) {
+            if (const auto* p = emuMgr.findPackage(id)) addRow(buildPackageRow(*p), p->id);
+        }
+    } else if (activeGroup_ == EmulatorGroup::SystemFiles) {
+        listBox->addView(makeHubSectionHeading("app/retro/sec_system_files"_i18n, nvgRGB(217, 70, 120)));
 
-    // 2. Standalone emulators for the consoles Tico does not run
-    listBox->addView(createCategoryHeader("app/retro/sec_standalone_emus"_i18n,
-                                          isLight ? nvgRGB(2, 132, 199) : nvgRGBA(33, 150, 243, 255)));
-    for (const char* id : {"vita3k", "cemu"}) {
-        if (const auto* p = emuMgr.findPackage(id)) addRow(buildPackageRow(*p, isLight), p->id);
-    }
-
-    // 3. System files the emulators ask for
-    listBox->addView(createCategoryHeader("app/retro/sec_system_files"_i18n,
-                                          isLight ? nvgRGB(190, 24, 93) : nvgRGBA(233, 30, 99, 255)));
-
-    std::vector<std::string> missingBiosPackages;
-    int64_t missingBiosBytes = 0;
-    std::vector<std::string> seenBiosIds;
-    auto allSysFiles = catalog::checkAllSystemFiles();
-    for (const auto& f : allSysFiles) {
-        if (!f.present && !f.optional) {
-            const auto* biosPkg = emuMgr.getBiosPackageForConsole(f.console_id);
-            if (biosPkg) {
-                if (std::find(seenBiosIds.begin(), seenBiosIds.end(), biosPkg->id) == seenBiosIds.end()) {
-                    seenBiosIds.push_back(biosPkg->id);
-                    missingBiosPackages.push_back(biosPkg->id);
-                    missingBiosBytes += biosPkg->file_size;
+        std::vector<std::string> missingBiosPackages;
+        int64_t missingBiosBytes = 0;
+        std::vector<std::string> seenBiosIds;
+        auto allSysFiles = catalog::checkAllSystemFiles();
+        for (const auto& f : allSysFiles) {
+            if (!f.present && !f.optional) {
+                if (const auto* biosPkg = emuMgr.getBiosPackageForConsole(f.console_id)) {
+                    if (std::find(seenBiosIds.begin(), seenBiosIds.end(), biosPkg->id) == seenBiosIds.end()) {
+                        seenBiosIds.push_back(biosPkg->id);
+                        missingBiosPackages.push_back(biosPkg->id);
+                        missingBiosBytes += biosPkg->file_size;
+                    }
                 }
             }
         }
-    }
-
-    if (!missingBiosPackages.empty()) {
-        auto* row = buildActionRow(brls::getStr("app/retro/install_missing_bios", std::to_string(missingBiosPackages.size())),
-                                   formatSize(missingBiosBytes), isLight);
-        row->registerClickAction([this, missingBiosPackages](brls::View*) {
-            installSequence(missingBiosPackages, 0);
-            return true;
-        });
-        addRow(row, "action:bios");
-    }
-
-    for (const auto& f : allSysFiles) {
-        addRow(buildSystemFileRow(f, isLight), "sys:" + f.console_id);
-    }
-
-    // 4. Everything else, folded by default
-    std::vector<const catalog::EmulatorPackage*> others;
-    for (const auto& p : packages) {
-        if (p.id == "tico" || p.category == "tico_module" || isStandaloneRunner(p)) continue;
-        others.push_back(&p);
-    }
-    if (!others.empty()) {
-        listBox->addView(createCategoryHeader("app/retro/sec_other_emus"_i18n,
-                                              isLight ? nvgRGB(100, 112, 128) : nvgRGBA(160, 165, 175, 255)));
-        auto* toggle = buildActionRow(showOthers_ ? "app/retro/hide_other_emus"_i18n
-                                                  : brls::getStr("app/retro/show_other_emus", std::to_string(others.size())),
-                                      "", isLight);
-        toggle->registerClickAction([this](brls::View*) {
-            showOthers_ = !showOthers_;
-            lastFocusedPkgId_ = "action:others";
-            rebuildList();
-            return true;
-        });
-        addRow(toggle, "action:others");
-        if (showOthers_) {
-            for (const auto* p : others) addRow(buildPackageRow(*p, isLight), p->id);
+        if (!missingBiosPackages.empty()) {
+            auto* row = buildActionRow(
+                brls::getStr("app/retro/install_missing_bios", std::to_string(missingBiosPackages.size())),
+                formatSizeMb(missingBiosBytes));
+            row->registerClickAction([this, missingBiosPackages](brls::View*) {
+                installSequence(missingBiosPackages, 0);
+                return true;
+            });
+            addRow(row, "action:bios");
         }
-    }
-
-    if (statsHint) {
-        size_t installed = 0, total = 0;
+        for (const auto& f : allSysFiles) {
+            addRow(buildSystemFileRow(f), "sys:" + f.console_id);
+        }
+    } else {
+        listBox->addView(makeHubSectionHeading("app/retro/sec_other_emus"_i18n, nvgRGB(100, 116, 139)));
         for (const auto& p : packages) {
-            if (p.id != "tico" && p.category != "tico_module" && !isStandaloneRunner(p)) continue;
-            ++total;
-            if (emuMgr.isInstalled(p.id)) ++installed;
+            if (p.category == "pc" || p.id == "tico" || p.category == "tico_module" || isStandaloneRunner(p)) continue;
+            addRow(buildPackageRow(p), p.id);
         }
-        statsHint->setText("app/retro/emulators_subtitle"_i18n + " (" + std::to_string(installed) + "/" + std::to_string(total) + ")");
     }
 
-    if (hadFocusInside) {
-        brls::View* viewToFocus = targetFocusView ? targetFocusView : firstFocusableRow;
-        if (viewToFocus) {
-            brls::sync([viewToFocus]() { brls::Application::giveFocus(viewToFocus); });
-        }
+    updateNavigationRoutes();
+
+    if (hadFocusRight && !rightRows_.empty()) {
+        brls::View* v = targetFocus ? targetFocus : rightRows_[0];
+        brls::Application::giveFocus(v);
+    } else if (brls::Application::getCurrentFocus() == nullptr) {
+        returnFocusToSidebar();
+    }
+}
+
+void RetroEmulatorsView::updateNavigationRoutes() {
+    auto itActive = groupRows_.find(static_cast<int>(activeGroup_));
+    brls::View* activeSidebar = (itActive != groupRows_.end()) ? static_cast<brls::View*>(itActive->second) : nullptr;
+    brls::View* rightFirst = rightRows_.empty() ? nullptr : static_cast<brls::View*>(rightRows_[0]);
+
+    for (size_t i = 0; i < sidebarOrder_.size(); ++i) {
+        HubSidebarRow* row = sidebarOrder_[i];
+        if (!row) continue;
+        row->setCustomNavigationRoute(brls::FocusDirection::UP,
+            (i > 0) ? static_cast<brls::View*>(sidebarOrder_[i - 1]) : nullptr);
+        row->setCustomNavigationRoute(brls::FocusDirection::DOWN,
+            (i + 1 < sidebarOrder_.size()) ? static_cast<brls::View*>(sidebarOrder_[i + 1]) : nullptr);
+        row->setCustomNavigationRoute(brls::FocusDirection::LEFT, nullptr);
+        row->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightFirst);
+    }
+
+    for (size_t i = 0; i < rightRows_.size(); ++i) {
+        brls::Box* r = rightRows_[i];
+        if (!r) continue;
+        r->setCustomNavigationRoute(brls::FocusDirection::UP,
+            (i > 0) ? static_cast<brls::View*>(rightRows_[i - 1]) : nullptr);
+        r->setCustomNavigationRoute(brls::FocusDirection::DOWN,
+            (i + 1 < rightRows_.size()) ? static_cast<brls::View*>(rightRows_[i + 1]) : nullptr);
+        r->setCustomNavigationRoute(brls::FocusDirection::LEFT, activeSidebar);
+        r->setCustomNavigationRoute(brls::FocusDirection::RIGHT, nullptr);
     }
 }
 

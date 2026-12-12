@@ -57,9 +57,11 @@ enum class LanguageFilter {
     ITALIAN_ONLY = 6,
     JAPANESE_ONLY = 7,
     CHINESE_ONLY = 8,
-    PORTUGUESE_ONLY = 9,
-    ARABIC_ONLY = 10,
-    MULTI_ONLY = 11,
+    CHINESE_SIMPLIFIED_ONLY = 9,
+    CHINESE_TRADITIONAL_ONLY = 10,
+    PORTUGUESE_ONLY = 11,
+    ARABIC_ONLY = 12,
+    MULTI_ONLY = 13,
 };
 
 inline std::vector<std::string> getLanguageFilterNames() {
@@ -73,6 +75,8 @@ inline std::vector<std::string> getLanguageFilterNames() {
         "app/filter/lang_ita"_i18n,
         "app/filter/lang_jpn"_i18n,
         "app/filter/lang_zho"_i18n,
+        "app/filter/lang_chs"_i18n,
+        "app/filter/lang_cht"_i18n,
         "app/filter/lang_por"_i18n,
         "app/filter/lang_ara"_i18n,
         "app/filter/lang_multi"_i18n
@@ -258,6 +262,8 @@ inline bool checkLanguageMask(util::LanguageMask mask, LanguageFilter lang) {
         case LanguageFilter::ITALIAN_ONLY: return (mask & util::LangIta) != 0;
         case LanguageFilter::JAPANESE_ONLY: return (mask & util::LangJpn) != 0;
         case LanguageFilter::CHINESE_ONLY: return (mask & util::LangChinese) != 0;
+        case LanguageFilter::CHINESE_SIMPLIFIED_ONLY: return (mask & util::LangChs) != 0;
+        case LanguageFilter::CHINESE_TRADITIONAL_ONLY: return (mask & util::LangCht) != 0;
         case LanguageFilter::PORTUGUESE_ONLY: return (mask & util::LangPor) != 0;
         case LanguageFilter::ARABIC_ONLY: return (mask & util::LangAra) != 0;
         case LanguageFilter::MULTI_ONLY: return util::metadataIsMulti(mask);
@@ -271,10 +277,15 @@ inline bool checkLanguageMatch(const std::string& lowerLang, LanguageFilter lang
 
 inline util::LanguageMask gameLanguageMask(const Game& game) {
     auto mask = util::metadataLanguageMask(toLowerUtf8(game.interface_lang))
-              | util::metadataLanguageMask(toLowerUtf8(game.voice_lang));
+              | util::metadataLanguageMask(toLowerUtf8(game.voice_lang))
+              | util::metadataLanguageMask(toLowerUtf8(game.languages));
     // Only explicit bracketed tags are a fallback, never arbitrary title words.
-    if (!mask && util::isPlaceholderValue(game.interface_lang) && util::isPlaceholderValue(game.voice_lang))
+    if (!mask &&
+        util::isPlaceholderValue(game.interface_lang) &&
+        util::isPlaceholderValue(game.voice_lang) &&
+        util::isPlaceholderValue(game.languages)) {
         mask = util::titleLanguageTags(toLowerUtf8(game.title));
+    }
     return mask;
 }
 
@@ -295,29 +306,60 @@ inline bool checkPlayersMatch(int maxP, PlayersFilter pf) {
     }
 }
 
-// Map a game's interface_lang (same priority as getGameLangBadge) to LanguageFilter.
-// Returns LanguageFilter::ALL when no dedicated filter exists (e.g. standalone KOR/HUN).
-inline LanguageFilter languageFilterForBadge(const std::string& interfaceLang, const std::string& appLocale = "") {
-    if (util::isPlaceholderValue(interfaceLang)) return LanguageFilter::ALL;
+inline LanguageFilter languageFilterForBit(util::LanguageMask bit, util::LanguageMask fullMask) {
+    if (bit & util::LangChinese) {
+        if ((fullMask & util::LangChs) && !(fullMask & util::LangCht)) return LanguageFilter::CHINESE_SIMPLIFIED_ONLY;
+        if ((fullMask & util::LangCht) && !(fullMask & util::LangChs)) return LanguageFilter::CHINESE_TRADITIONAL_ONLY;
+        return LanguageFilter::CHINESE_ONLY;
+    }
+    if (bit & util::LangRus) return LanguageFilter::RUSSIAN_ONLY;
+    if (bit & util::LangEng) return LanguageFilter::ENGLISH_ONLY;
+    if (bit & util::LangSpa) return LanguageFilter::SPANISH_ONLY;
+    if (bit & util::LangFra) return LanguageFilter::FRENCH_ONLY;
+    if (bit & util::LangGer) return LanguageFilter::GERMAN_ONLY;
+    if (bit & util::LangIta) return LanguageFilter::ITALIAN_ONLY;
+    if (bit & util::LangJpn) return LanguageFilter::JAPANESE_ONLY;
+    if (bit & util::LangPor) return LanguageFilter::PORTUGUESE_ONLY;
+    if (bit & util::LangAra) return LanguageFilter::ARABIC_ONLY;
+    return LanguageFilter::ALL;
+}
 
-    const auto mask = util::metadataLanguageMask(util::toLowerUtf8(interfaceLang));
+// Map a language mask (same priority as getGameLangBadgeForMask) to LanguageFilter.
+// Returns LanguageFilter::ALL when no dedicated filter exists (e.g. standalone KOR/HUN).
+inline LanguageFilter languageFilterForMask(util::LanguageMask mask, const std::string& preferredLocale = "") {
     if (!mask) return LanguageFilter::MULTI_ONLY;
 
-    const std::string locale = util::toLowerUtf8(appLocale);
-    const bool chineseUi = locale.rfind("zh", 0) == 0;
-    if (chineseUi && (mask & util::LangChinese)) return LanguageFilter::CHINESE_ONLY;
-    if (mask & util::LangRus)     return LanguageFilter::RUSSIAN_ONLY;
-    if (mask & util::LangEng)     return LanguageFilter::ENGLISH_ONLY;
-    if (mask & util::LangChinese) return LanguageFilter::CHINESE_ONLY;
-    if (mask & util::LangSpa)     return LanguageFilter::SPANISH_ONLY;
-    if (mask & util::LangFra)     return LanguageFilter::FRENCH_ONLY;
-    if (mask & util::LangGer)     return LanguageFilter::GERMAN_ONLY;
-    if (mask & util::LangIta)     return LanguageFilter::ITALIAN_ONLY;
-    if (mask & util::LangJpn)     return LanguageFilter::JAPANESE_ONLY;
-    if (mask & util::LangPor)     return LanguageFilter::PORTUGUESE_ONLY;
-    if (mask & util::LangAra)     return LanguageFilter::ARABIC_ONLY;
+    const auto prefMask = util::localeToPreferredLanguageMask(preferredLocale);
+    if (prefMask != 0 && (mask & prefMask) != 0) {
+        const auto f = languageFilterForBit(prefMask, mask);
+        if (f != LanguageFilter::ALL) return f;
+    }
+
+    if (mask & util::LangEng) return LanguageFilter::ENGLISH_ONLY;
+
+    static constexpr util::LanguageMask kFallbackOrder[] = {
+        util::LangChinese, util::LangJpn, util::LangRus, util::LangSpa,
+        util::LangFra, util::LangGer, util::LangIta, util::LangPor,
+        util::LangAra
+    };
+    for (util::LanguageMask bit : kFallbackOrder) {
+        if (mask & bit) return languageFilterForBit(bit, mask);
+    }
     if (util::metadataIsMulti(mask)) return LanguageFilter::MULTI_ONLY;
     return LanguageFilter::ALL;
+}
+
+inline LanguageFilter languageFilterForBadge(const Game& game, const std::string& preferredLocale = "") {
+    const bool hasIface = !util::isPlaceholderValue(game.interface_lang);
+    const bool hasLangs = !util::isPlaceholderValue(game.languages);
+    if (!hasIface && !hasLangs) return LanguageFilter::ALL;
+    return languageFilterForMask(badgeLanguageMask(game.interface_lang, game.languages), preferredLocale);
+}
+
+inline LanguageFilter languageFilterForBadge(const std::string& interfaceLang, const std::string& appLocale = "") {
+    if (util::isPlaceholderValue(interfaceLang)) return LanguageFilter::ALL;
+    const auto mask = util::metadataLanguageMask(util::toLowerUtf8(interfaceLang));
+    return languageFilterForMask(mask, appLocale);
 }
 
 // Short header label matching the active language badge filter (e.g. "RUS • MULTI" -> "RUS", "MULTI" -> "MULTI").

@@ -50,6 +50,7 @@
 #include "utils/ui_watchdog.h"
 #include "engine/engine_log.h"
 #include "utils/switch_utils.h"
+#include "utils/completion_sound.h"
 #include "utils/screen_sleep_manager.h"
 #include "utils/thread_utils.h"
 #include "ui/BugReportFlow.hpp"
@@ -518,6 +519,8 @@ int main(int argc, char** argv) {
         brls::Platform::APP_LOCALE_DEFAULT = "hu";
     } else if (userLang == "vi") {
         brls::Platform::APP_LOCALE_DEFAULT = "vi";
+    } else if (userLang == "ua" || userLang == "uk") {
+        brls::Platform::APP_LOCALE_DEFAULT = "ua";
     } else {
         brls::Platform::APP_LOCALE_DEFAULT = brls::LOCALE_AUTO;
     }
@@ -552,6 +555,7 @@ int main(int argc, char** argv) {
         g_appExiting.store(true);
         g_cleanupCancelled = true;
         datasource::CustomEngineClient::instance().beginShutdown();
+        util::logFlush();
     });
 
     brls::Application::createWindow("TorrentShopNX");
@@ -651,6 +655,8 @@ int main(int argc, char** argv) {
     // Register focus change listener to handle console sleep / wake safely (Title Mode only)
     if (!checkAppletMode()) {
         brls::Application::getWindowFocusChangedEvent()->subscribe([](bool focused) {
+            uiwd::setFocused(focused);
+            perf::resetFrameTimer();
             if (!focused) {
                 util::logLine("main: focus lost (console going to sleep / minimized)");
             } else {
@@ -675,7 +681,7 @@ int main(int argc, char** argv) {
         curl_global_init(CURL_GLOBAL_ALL);
     #endif
     #ifdef __SWITCH__
-        net::ImageDownloader::instance().init(2);
+        net::ImageDownloader::instance().init(4);
     #else
         net::ImageDownloader::instance().init(4);
     #endif
@@ -830,6 +836,7 @@ int main(int argc, char** argv) {
         cleanShutdown = false;
     }
     util::shutdownHaptic();
+    util::shutdownCompletionSound();
     if (!cleanShutdown) {
         util::logLine("main: shutdown was not fully clean");
     }

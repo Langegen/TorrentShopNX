@@ -1,0 +1,13 @@
+# title: The Legend of Zelda: Twilight Princess (порт TP Dusk/Dusklight) [NRO][RUS/Multi6]
+# source: RuTracker topic 6857505 (Dusk/Dusklight Twilight Princess port)
+1100000000	dusk/The Legend of Zelda - Twilight Princess (Europe) (En,Fr,De,Es,It).rvz
+1150000000	dusk/The Legend of Zelda - Twilight Princess (RUS v2.0).iso
+5000000	Dusk Twilight Princess [01a43f49196b0000].nsp
+2200000000	Optional HD Textures ZTP 4K 3.0c (1080p).7z
+
+## expect
+game dusk
+dest dusk/The Legend of Zelda - Twilight Princess (Europe) (En,Fr,De,Es,It).rvz => sdmc:/dusk/The Legend of Zelda - Twilight Princess (Europe) (En,Fr,De,Es,It).rvz
+dest dusk/The Legend of Zelda - Twilight Princess (RUS v2.0).iso => sdmc:/dusk/The Legend of Zelda - Twilight Princess (RUS v2.0).iso
+optional Optional HD Textures ZTP 4K 3.0c (1080p).7z
+forwarder default Dusk Twilight Princess [01a43f49196b0000].nsp

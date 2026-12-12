@@ -7,6 +7,7 @@
 #include <borealis.hpp>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -18,7 +19,8 @@ class HomebrewDetailView : public brls::Activity {
 public:
     CONTENT_FROM_XML_RES("homebrew_detail_view.xml");
 
-    explicit HomebrewDetailView(homebrew::Package pkg);
+    explicit HomebrewDetailView(homebrew::Package pkg, bool libraryReplace = false,
+                                std::function<void()> onInstalled = {});
     ~HomebrewDetailView() override;
     void onContentAvailable() override;
 
@@ -37,8 +39,9 @@ private:
     void offerStartModules(const std::vector<std::string>& names, const std::string& titles);
     void toggleModules();
 
+    BRLS_BIND(brls::Box, iconFrame, "iconFrame");
     BRLS_BIND(brls::Image, icon, "icon");
-    BRLS_BIND(brls::Label, statusLabel, "statusLabel");
+    BRLS_BIND(brls::Box, statusHolder, "statusHolder");
     BRLS_BIND(brls::Button, primaryButton, "primaryButton");
     BRLS_BIND(brls::Button, secondaryButton, "secondaryButton");
     BRLS_BIND(brls::Button, sysmoduleButton, "sysmoduleButton");
@@ -55,6 +58,7 @@ private:
     BRLS_BIND(brls::Label, detailsLabel, "detailsLabel");
     BRLS_BIND(brls::Label, changelogTitle, "changelogTitle");
     BRLS_BIND(brls::Label, changelogLabel, "changelogLabel");
+    BRLS_BIND(brls::Box, screenshotFrame, "screenshotFrame");
     BRLS_BIND(brls::Image, screenshot, "screenshot");
 
     homebrew::Package pkg_;
@@ -62,6 +66,8 @@ private:
     std::shared_ptr<bool> imageToken_;
     std::shared_ptr<std::atomic<bool>> cancel_;
     bool busy_ = false;
+    bool libraryReplace_ = false;
+    std::function<void()> onInstalled_;
 };
 
 // User-facing text for an install / removal error.

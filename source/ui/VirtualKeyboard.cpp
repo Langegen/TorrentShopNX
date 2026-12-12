@@ -3,11 +3,53 @@
 #include "style/HeaderHints.hpp"
 #include "style/UiTokens.hpp"
 #include "../config/config.h"
+#include "../utils/log.h"
+
+#ifdef __SWITCH__
+#include "../utils/perf_stats.h"
+#include "../utils/ui_watchdog.h"
+#include <switch.h>
+#include <cstdio>
+#endif
 
 #include <utility>
 
 namespace ui {
 
+#ifdef __SWITCH__
+namespace {
+
+u32 translateSwkbdDisableBitmask(int brlsMask) {
+    if (brlsMask == brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_NONE) return 0;
+    u32 ret = 0;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_SPACE)        ret |= SwkbdKeyDisableBitmask_Space;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_AT)           ret |= SwkbdKeyDisableBitmask_At;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_PERCENT)      ret |= SwkbdKeyDisableBitmask_Percent;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_FORWSLASH)    ret |= SwkbdKeyDisableBitmask_ForwardSlash;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_BACKSLASH)    ret |= SwkbdKeyDisableBitmask_Backslash;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_NUMBERS)      ret |= SwkbdKeyDisableBitmask_Numbers;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_DOWNLOADCODE) ret |= SwkbdKeyDisableBitmask_DownloadCode;
+    if (brlsMask & brls::KeyboardKeyDisableBitmask::KEYBOARD_DISABLE_USERNAME)     ret |= SwkbdKeyDisableBitmask_UserName;
+    return ret;
+}
+
+// swkbdShow() blocks the UI thread synchronously without pumping appletMainLoop(),
+// so AppletHookType_OnFocusState never fires; suspend the UI watchdog across the call
+// so it does not pause the UI thread via svcSetThreadActivity during the LibraryApplet.
+struct SwkbdWatchdogGuard {
+    SwkbdWatchdogGuard() { uiwd::setFocused(false); }
+    ~SwkbdWatchdogGuard() {
+        perf::resetFrameTimer();
+        uiwd::setFocused(true);
+    }
+    SwkbdWatchdogGuard(const SwkbdWatchdogGuard&) = delete;
+    SwkbdWatchdogGuard& operator=(const SwkbdWatchdogGuard&) = delete;
+};
+
+} // namespace
+#endif
+
+util::kbd::Layout VirtualKeyboard::s_lastPrimaryLayout = util::kbd::Layout::SYM;
 util::kbd::Layout VirtualKeyboard::s_lastAlphaLayout = util::kbd::Layout::EN;
 
 VirtualKeyboard::VirtualKeyboard(std::function<void(std::string)> onSubmit,
@@ -23,7 +65,12 @@ VirtualKeyboard::VirtualKeyboard(std::function<void(std::string)> onSubmit,
       maxLen_(maxStringLength > 0 ? maxStringLength : 256),
       kbdDisableBitmask_(kbdDisableBitmask),
       text_(util::kbd::clampUtf8Codepoints(initialText, maxStringLength > 0 ? maxStringLength : 256)) {
-    layout_ = util::kbd::prefersLatinLayout(initialText) ? util::kbd::Layout::EN : s_lastAlphaLayout;
+    primaryLayout_ = util::kbd::layoutForLocale(brls::Application::getLocale());
+    if (s_lastPrimaryLayout != primaryLayout_) {
+        s_lastPrimaryLayout = primaryLayout_;
+        s_lastAlphaLayout = util::kbd::Layout::EN;
+    }
+    layout_ = util::kbd::initialLayoutFor(primaryLayout_, initialText, s_lastAlphaLayout);
     setupUi();
     setupNavigationRoutes();
     setupShortcuts();
@@ -55,6 +102,57 @@ bool openTextInput(std::function<void(std::string)> onSubmit,
         return true;
     }
 
+#ifdef __SWITCH__
+    SwkbdConfig config{};
+    Result rc = swkbdCreate(&config, 0);
+    if (R_FAILED(rc)) {
+        char buf[128];
+        std::snprintf(buf, sizeof(buf),
+                      "swkbd: swkbdCreate failed rc=0x%x, falling back to built-in keyboard",
+                      static_cast<unsigned>(rc));
+        util::logLine(buf);
+        VirtualKeyboard::open(std::move(onSubmit), headerText, subText,
+                              maxStringLength, initialText, kbdDisableBitmask);
+        return true;
+    }
+
+    swkbdConfigMakePresetDefault(&config);
+    swkbdConfigSetType(&config, hosversionAtLeast(10, 0, 0) ? SwkbdType_All : SwkbdType_Normal);
+    if (!headerText.empty()) {
+        swkbdConfigSetHeaderText(&config, headerText.c_str());
+    }
+    if (!subText.empty()) {
+        swkbdConfigSetSubText(&config, subText.c_str());
+        swkbdConfigSetGuideText(&config, subText.c_str());
+    }
+    const int clampedMax = (maxStringLength > 0 && maxStringLength <= 500) ? maxStringLength : 500;
+    swkbdConfigSetStringLenMax(&config, static_cast<u32>(clampedMax));
+    if (!initialText.empty()) {
+        swkbdConfigSetInitialText(&config, initialText.c_str());
+    }
+    swkbdConfigSetBlurBackground(&config, true);
+    swkbdConfigSetKeySetDisableBitmask(&config, translateSwkbdDisableBitmask(kbdDisableBitmask));
+
+    char outBuf[2048] = {};
+    {
+        SwkbdWatchdogGuard guard;
+        rc = swkbdShow(&config, outBuf, sizeof(outBuf));
+    }
+    swkbdClose(&config);
+
+    if (R_SUCCEEDED(rc)) {
+        outBuf[sizeof(outBuf) - 1] = '\0';
+        if (onSubmit) {
+            onSubmit(std::string(outBuf));
+        }
+        return true;
+    }
+
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "swkbd: swkbdShow closed rc=0x%x", static_cast<unsigned>(rc));
+    util::logLine(buf);
+    return false;
+#else
     auto* ime = brls::Application::getImeManager();
     if (ime) {
         return ime->openForText(std::move(onSubmit), headerText, subText,
@@ -64,6 +162,7 @@ bool openTextInput(std::function<void(std::string)> onSubmit,
     VirtualKeyboard::open(std::move(onSubmit), headerText, subText,
                           maxStringLength, initialText, kbdDisableBitmask);
     return true;
+#endif
 }
 
 float VirtualKeyboard::getShowAnimationDuration(brls::TransitionAnimation animation) {
@@ -210,25 +309,25 @@ void VirtualKeyboard::setupUi() {
         }
     }
 
-    // 5th row: action buttons (Shift, EN/RU, #+=, Space, Clear, Backspace, Done).
+    // 5th row: action buttons (Shift, optional <PRIMARY>/EN, #+=, Space, Clear, Backspace, Done).
     auto* actionRow = new brls::Box(brls::Axis::ROW);
     actionRow->setHeight(58.0f);
     actionRow->setMarginTop(2.0f);
     panel_->addView(actionRow);
 
-    const float actionGrow[kActionCount] = { 1.6f, 1.4f, 1.4f, 4.2f, 1.4f, 1.6f, 2.0f };
-    for (int i = 0; i < kActionCount; ++i) {
+    visibleActionKeys_.clear();
+    auto makeActionButton = [&](float grow, bool isPrimary, brls::Label** outLabel) -> brls::Box* {
         auto* btn = new brls::Box(brls::Axis::ROW);
-        btn->setGrow(actionGrow[i]);
+        btn->setGrow(grow);
         btn->setHeight(58.0f);
         btn->setMarginLeft(3.0f);
         btn->setMarginRight(3.0f);
         btn->setCornerRadius(8.0f);
         btn->setJustifyContent(brls::JustifyContent::CENTER);
         btn->setAlignItems(brls::AlignItems::CENTER);
-        btn->setBackgroundColor(i == 6 ? accent : actionBg);
+        btn->setBackgroundColor(isPrimary ? accent : actionBg);
         btn->setBorderColor(keyBorder);
-        btn->setBorderThickness(i == 6 ? 0.0f : 1.0f);
+        btn->setBorderThickness(isPrimary ? 0.0f : 1.0f);
         btn->setFocusable(true);
         btn->setHighlightCornerRadius(8.0f);
         btn->setHighlightPadding(1.0f);
@@ -239,48 +338,63 @@ void VirtualKeyboard::setupUi() {
         lbl->setAutoAnimate(false);
         lbl->setHorizontalAlign(brls::HorizontalAlign::CENTER);
         lbl->setVerticalAlign(brls::VerticalAlign::CENTER);
-        lbl->setTextColor(i == 6 ? nvgRGB(255, 255, 255) : ui::style::textPrimary());
+        lbl->setTextColor(isPrimary ? nvgRGB(255, 255, 255) : ui::style::textPrimary());
         btn->addView(lbl);
 
-        actionKeys_[i] = btn;
-        actionLabels_[i] = lbl;
         actionRow->addView(btn);
-    }
+        visibleActionKeys_.push_back(btn);
+        if (outLabel) *outLabel = lbl;
+        return btn;
+    };
 
-    actionKeys_[0]->registerAction("", brls::BUTTON_A, [this](brls::View*) {
+    shiftKey_ = makeActionButton(1.6f, false, &shiftLabel_);
+    shiftKey_->registerAction("", brls::BUTTON_A, [this](brls::View*) {
         onShiftPressed();
         return true;
     }, true, false, brls::SOUND_CLICK);
-    actionKeys_[1]->registerAction("", brls::BUTTON_A, [this](brls::View*) {
-        onLangTogglePressed();
-        return true;
-    }, true, false, brls::SOUND_CLICK);
-    actionKeys_[2]->registerAction("", brls::BUTTON_A, [this](brls::View*) {
+
+    if (hasSecondLanguage()) {
+        langKey_ = makeActionButton(1.4f, false, &langLabel_);
+        langKey_->registerAction("", brls::BUTTON_A, [this](brls::View*) {
+            onLangTogglePressed();
+            return true;
+        }, true, false, brls::SOUND_CLICK);
+        langLabel_->setText(util::kbd::langToggleLabel(primaryLayout_));
+    }
+
+    symbolsKey_ = makeActionButton(1.4f, false, &symbolsLabel_);
+    symbolsKey_->registerAction("", brls::BUTTON_A, [this](brls::View*) {
         onSymbolsTogglePressed();
         return true;
     }, true, false, brls::SOUND_CLICK);
-    actionKeys_[3]->registerAction("", brls::BUTTON_A, [this](brls::View*) {
+
+    spaceKey_ = makeActionButton(hasSecondLanguage() ? 4.2f : 5.6f, false, &spaceLabel_);
+    spaceKey_->registerAction("", brls::BUTTON_A, [this](brls::View*) {
         onSpacePressed();
         return true;
     }, true, true, brls::SOUND_CLICK);
-    actionKeys_[4]->registerAction("", brls::BUTTON_A, [this](brls::View*) {
+    spaceLabel_->setText("app/keyboard/space"_i18n);
+
+    clearKey_ = makeActionButton(1.4f, false, &clearLabel_);
+    clearKey_->registerAction("", brls::BUTTON_A, [this](brls::View*) {
         onClearPressed();
         return true;
     }, true, false, brls::SOUND_CLICK);
-    actionKeys_[5]->registerAction("", brls::BUTTON_A, [this](brls::View*) {
+    clearLabel_->setText("app/keyboard/clear"_i18n);
+
+    backspaceKey_ = makeActionButton(1.6f, false, &backspaceLabel_);
+    backspaceKey_->registerAction("", brls::BUTTON_A, [this](brls::View*) {
         onBackspacePressed();
         return true;
     }, true, true, brls::SOUND_CLICK);
-    actionKeys_[6]->registerAction("", brls::BUTTON_A, [this](brls::View*) {
+    backspaceLabel_->setText("app/keyboard/hint_delete"_i18n);
+
+    doneKey_ = makeActionButton(2.0f, true, &doneLabel_);
+    doneKey_->registerAction("", brls::BUTTON_A, [this](brls::View*) {
         submitAndDismiss();
         return true;
     }, true, false, brls::SOUND_CLICK);
-
-    actionLabels_[1]->setText("EN / RU");
-    actionLabels_[3]->setText("app/keyboard/space"_i18n);
-    actionLabels_[4]->setText("app/keyboard/clear"_i18n);
-    actionLabels_[5]->setText("app/keyboard/hint_delete"_i18n);
-    actionLabels_[6]->setText("app/keyboard/ok"_i18n);
+    doneLabel_->setText("app/keyboard/ok"_i18n);
 
     // Compact gamepad shortcut strip at the bottom of the panel.
     auto* hintStrip = new brls::Box(brls::Axis::ROW);
@@ -308,12 +422,22 @@ void VirtualKeyboard::setupUi() {
 }
 
 void VirtualKeyboard::setupNavigationRoutes() {
-    static constexpr int kBottomIdxForCol[util::kbd::kCols] = {
+    static constexpr int kBottomIdx7[util::kbd::kCols] = {
         0, 0, 1, 2, 3, 3, 3, 3, 4, 5, 6, 6
     };
-    static constexpr int kColForAction[kActionCount] = {
+    static constexpr int kColForAction7[7] = {
         0, 2, 3, 5, 8, 9, 11
     };
+    static constexpr int kBottomIdx6[util::kbd::kCols] = {
+        0, 0, 1, 2, 2, 2, 2, 2, 3, 4, 5, 5
+    };
+    static constexpr int kColForAction6[6] = {
+        0, 2, 5, 8, 9, 11
+    };
+
+    const int actionCount = static_cast<int>(visibleActionKeys_.size());
+    const int* bottomIdx = (actionCount == 7) ? kBottomIdx7 : kBottomIdx6;
+    const int* colForAction = (actionCount == 7) ? kColForAction7 : kColForAction6;
 
     for (int r = 0; r < util::kbd::kRows; ++r) {
         for (int c = 0; c < util::kbd::kCols; ++c) {
@@ -323,22 +447,22 @@ void VirtualKeyboard::setupNavigationRoutes() {
             key->setCustomNavigationRoute(brls::FocusDirection::RIGHT,
                 charKeys_[r][(c + 1) % util::kbd::kCols]);
             key->setCustomNavigationRoute(brls::FocusDirection::UP,
-                r > 0 ? charKeys_[r - 1][c] : actionKeys_[kBottomIdxForCol[c]]);
+                r > 0 ? charKeys_[r - 1][c] : visibleActionKeys_[bottomIdx[c]]);
             key->setCustomNavigationRoute(brls::FocusDirection::DOWN,
-                r + 1 < util::kbd::kRows ? charKeys_[r + 1][c] : actionKeys_[kBottomIdxForCol[c]]);
+                r + 1 < util::kbd::kRows ? charKeys_[r + 1][c] : visibleActionKeys_[bottomIdx[c]]);
         }
     }
 
-    for (int i = 0; i < kActionCount; ++i) {
-        brls::Box* btn = actionKeys_[i];
+    for (int i = 0; i < actionCount; ++i) {
+        brls::Box* btn = visibleActionKeys_[i];
         btn->setCustomNavigationRoute(brls::FocusDirection::LEFT,
-            actionKeys_[(i + kActionCount - 1) % kActionCount]);
+            visibleActionKeys_[(i + actionCount - 1) % actionCount]);
         btn->setCustomNavigationRoute(brls::FocusDirection::RIGHT,
-            actionKeys_[(i + 1) % kActionCount]);
+            visibleActionKeys_[(i + 1) % actionCount]);
         btn->setCustomNavigationRoute(brls::FocusDirection::UP,
-            charKeys_[util::kbd::kRows - 1][kColForAction[i]]);
+            charKeys_[util::kbd::kRows - 1][colForAction[i]]);
         btn->setCustomNavigationRoute(brls::FocusDirection::DOWN,
-            charKeys_[0][kColForAction[i]]);
+            charKeys_[0][colForAction[i]]);
     }
 }
 
@@ -401,7 +525,7 @@ void VirtualKeyboard::onCharKeyPressed(int row, int col) {
         return;
     }
 
-    if (shiftMode_ == util::kbd::ShiftMode::ONCE) {
+    if (shiftMode_ == util::kbd::ShiftMode::ONCE && token != util::kbd::kJaKanaModifierToken) {
         shiftMode_ = util::kbd::ShiftMode::OFF;
         updateKeyGrid();
         updateActionButtons();
@@ -427,12 +551,7 @@ void VirtualKeyboard::onShiftPressed() {
 }
 
 void VirtualKeyboard::onLangTogglePressed() {
-    if (layout_ == util::kbd::Layout::SYM) {
-        layout_ = s_lastAlphaLayout;
-    } else {
-        layout_ = (layout_ == util::kbd::Layout::EN) ? util::kbd::Layout::RU : util::kbd::Layout::EN;
-        s_lastAlphaLayout = layout_;
-    }
+    layout_ = util::kbd::toggleAlphaLayout(layout_, primaryLayout_, s_lastAlphaLayout);
     updateKeyGrid();
     updateActionButtons();
     updateDisplay();
@@ -440,7 +559,9 @@ void VirtualKeyboard::onLangTogglePressed() {
 
 void VirtualKeyboard::onSymbolsTogglePressed() {
     if (layout_ == util::kbd::Layout::SYM) {
-        layout_ = s_lastAlphaLayout;
+        layout_ = (s_lastAlphaLayout == primaryLayout_ || s_lastAlphaLayout == util::kbd::Layout::EN)
+            ? s_lastAlphaLayout
+            : util::kbd::Layout::EN;
     } else {
         layout_ = util::kbd::Layout::SYM;
     }
@@ -450,15 +571,7 @@ void VirtualKeyboard::onSymbolsTogglePressed() {
 }
 
 void VirtualKeyboard::onCycleLayoutPressed() {
-    if (layout_ == util::kbd::Layout::EN) {
-        layout_ = util::kbd::Layout::RU;
-        s_lastAlphaLayout = util::kbd::Layout::RU;
-    } else if (layout_ == util::kbd::Layout::RU) {
-        layout_ = util::kbd::Layout::SYM;
-    } else {
-        layout_ = util::kbd::Layout::EN;
-        s_lastAlphaLayout = util::kbd::Layout::EN;
-    }
+    layout_ = util::kbd::nextCycleLayout(layout_, primaryLayout_, s_lastAlphaLayout);
     updateKeyGrid();
     updateActionButtons();
     updateDisplay();
@@ -511,44 +624,48 @@ void VirtualKeyboard::updateActionButtons() {
     const NVGcolor accent = ThemeManager::instance().getAccentColor();
     const NVGcolor accentDim = ThemeManager::instance().getAccentMediumColor();
 
-    if (actionKeys_[0] && actionLabels_[0]) {
+    if (shiftKey_ && shiftLabel_) {
+        const bool isJa = (layout_ == util::kbd::Layout::JA);
         if (shiftMode_ == util::kbd::ShiftMode::LOCK) {
-            actionKeys_[0]->setBackgroundColor(accent);
-            actionLabels_[0]->setTextColor(nvgRGB(255, 255, 255));
-            actionLabels_[0]->setText("CAPS");
+            shiftKey_->setBackgroundColor(accent);
+            shiftLabel_->setTextColor(nvgRGB(255, 255, 255));
+            shiftLabel_->setText(isJa ? "カナ" : "CAPS");
         } else if (shiftMode_ == util::kbd::ShiftMode::ONCE) {
-            actionKeys_[0]->setBackgroundColor(accentDim);
-            actionLabels_[0]->setTextColor(ui::style::textPrimary());
-            actionLabels_[0]->setText("SHIFT");
+            shiftKey_->setBackgroundColor(accentDim);
+            shiftLabel_->setTextColor(ui::style::textPrimary());
+            shiftLabel_->setText(isJa ? "カナ" : "SHIFT");
         } else {
-            actionKeys_[0]->setBackgroundColor(actionBg);
-            actionLabels_[0]->setTextColor(ui::style::textPrimary());
-            actionLabels_[0]->setText("Shift");
+            shiftKey_->setBackgroundColor(actionBg);
+            shiftLabel_->setTextColor(ui::style::textPrimary());
+            shiftLabel_->setText(isJa ? "かな" : "Shift");
         }
     }
 
-    if (actionLabels_[2]) {
-        actionLabels_[2]->setText(layout_ == util::kbd::Layout::SYM ? "ABC" : "#+=");
+    if (symbolsLabel_) {
+        symbolsLabel_->setText(layout_ == util::kbd::Layout::SYM ? "ABC" : "#+=");
     }
 
-    if (actionLabels_[3]) {
+    if (spaceLabel_) {
         NVGcolor spaceColor = ui::style::textPrimary();
         if (util::kbd::isTokenDisabled(" ", kbdDisableBitmask_)) {
             spaceColor = ui::style::textSecondary();
             spaceColor.a *= 0.45f;
         }
-        actionLabels_[3]->setTextColor(spaceColor);
+        spaceLabel_->setTextColor(spaceColor);
     }
 }
 
 void VirtualKeyboard::updateDisplay() {
     if (modeBadge_) {
-        std::string badge = "EN";
-        if (layout_ == util::kbd::Layout::RU) badge = "RU";
-        else if (layout_ == util::kbd::Layout::SYM) badge = "#+=";
-
-        if (shiftMode_ == util::kbd::ShiftMode::ONCE) badge += " · SHIFT";
-        else if (shiftMode_ == util::kbd::ShiftMode::LOCK) badge += " · CAPS";
+        std::string badge = util::kbd::layoutCode(layout_);
+        if (layout_ == util::kbd::Layout::JA) {
+            if (shiftMode_ == util::kbd::ShiftMode::LOCK) badge += " · カナ LOCK";
+            else if (shiftMode_ == util::kbd::ShiftMode::ONCE) badge += " · カナ";
+            else badge += " · かな";
+        } else {
+            if (shiftMode_ == util::kbd::ShiftMode::ONCE) badge += " · SHIFT";
+            else if (shiftMode_ == util::kbd::ShiftMode::LOCK) badge += " · CAPS";
+        }
         modeBadge_->setText(badge);
     }
 

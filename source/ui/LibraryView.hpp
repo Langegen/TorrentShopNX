@@ -2,6 +2,8 @@
 
 #include <borealis.hpp>
 #include "../GameData.hpp"
+#include "../catalog/library_update_status.hpp"
+#include "../catalog/port_version.hpp"
 
 #include <atomic>
 #include <ctime>
@@ -11,14 +13,6 @@
 #include <string>
 
 namespace ui {
-
-enum class GameUpdateStatus {
-    UpToDate,
-    UpdateAvailable,
-    UpdateIgnored,
-    NotInstalled,   // record only: base game and update are on a missing SD card or archived
-    Unknown
-};
 
 struct InstalledComponent {
     enum class Type {
@@ -71,6 +65,9 @@ struct LibraryItem {
 
     // Homebrew port installed by the auto-installer (its own section)
     bool isPort = false;
+    std::string homebrewPackage;
+    bool portMissingDownload = false;
+    catalog::PortUpdateStatus portUpdateStatus = catalog::PortUpdateStatus::VersionUnavailable;
     std::string portKey;
     std::string portVariant;
     size_t portFiles = 0;
@@ -129,6 +126,7 @@ public:
     void onContentAvailable() override;
     void willAppear(bool resetState = false) override;
     void willDisappear(bool resetState = false) override;
+    void onResume() override;
 
     void scanForUpdates();
     void showGameActionMenu(const LibraryItem& item, int currentSection, int currentRow);
@@ -154,6 +152,8 @@ public:
     BRLS_BIND(brls::Label, consoleSdkHint, "consoleSdkHint");
 
 private:
+    void refreshAfterReturn(unsigned attempts);
+    bool needsRefreshOnReturn_ = false;
     std::vector<LibraryItem> rawItems_;
     std::vector<LibrarySection> sections_;
     std::shared_ptr<std::atomic<bool>> cancelToken_;

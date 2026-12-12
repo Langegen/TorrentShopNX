@@ -1,6 +1,9 @@
+#include "../../utils/log.h"
+#include "../../catalog/homebrew_library_status.hpp"
 #include "HomebrewDetailView.hpp"
 
 #include "HomebrewGlue.hpp"
+#include "../HubComponents.hpp"
 #include "../ThemeManager.hpp"
 #include "../style/UiTokens.hpp"
 #include "../../catalog/homebrew_view_model.hpp"
@@ -18,40 +21,6 @@ namespace {
 std::array<std::string, 4> sizeUnits() {
     return {"app/homebrew/unit_b"_i18n, "app/homebrew/unit_kb"_i18n, "app/homebrew/unit_mb"_i18n,
             "app/homebrew/unit_gb"_i18n};
-}
-
-brls::Label* chip(const std::string& text, NVGcolor bg, NVGcolor fg) {
-    auto* l = new brls::Label();
-    l->setText("  " + text + "  ");
-    l->setFontSize(style::kFontCaption);
-    l->setSingleLine(true);
-    l->setBackgroundColor(bg);
-    l->setTextColor(fg);
-    l->setCornerRadius(style::kRadiusChip);
-    l->setMarginRight(8.0f);
-    l->setHeight(26.0f);
-    l->setVerticalAlign(brls::VerticalAlign::CENTER);
-    return l;
-}
-
-void addFact(brls::Box* box, const std::string& caption, const std::string& value) {
-    if (value.empty()) return;
-    auto* row = new brls::Box(brls::Axis::ROW);
-    row->setMarginBottom(8.0f);
-    auto* c = new brls::Label();
-    c->setText(caption);
-    c->setFontSize(style::kFontSub);
-    c->setTextColor(style::textSecondary());
-    c->setWidth(190.0f);
-    c->setSingleLine(true);
-    auto* v = new brls::Label();
-    v->setText(value);
-    v->setFontSize(style::kFontSub);
-    v->setTextColor(style::textPrimary());
-    v->setGrow(1.0f);
-    row->addView(c);
-    row->addView(v);
-    box->addView(row);
 }
 
 std::string stageText(const homebrew::InstallProgress& p) {
@@ -92,9 +61,9 @@ std::string homebrewErrorText(homebrew::InstallError e) {
     return "";
 }
 
-HomebrewDetailView::HomebrewDetailView(homebrew::Package pkg)
+HomebrewDetailView::HomebrewDetailView(homebrew::Package pkg, bool libraryReplace, std::function<void()> onInstalled)
     : pkg_(std::move(pkg)), alive_(std::make_shared<std::atomic<bool>>(true)),
-      imageToken_(std::make_shared<bool>(true)) {}
+      imageToken_(std::make_shared<bool>(true)), libraryReplace_(libraryReplace), onInstalled_(std::move(onInstalled)) {}
 
 HomebrewDetailView::~HomebrewDetailView() {
     alive_->store(false);
@@ -104,12 +73,28 @@ HomebrewDetailView::~HomebrewDetailView() {
 void HomebrewDetailView::onContentAvailable() {
     progressTrack->setBackgroundColor(style::barTrack());
     progressFill->setBackgroundColor(ThemeManager::instance().getAccentColor());
-    factsBox->setBackgroundColor(style::cardBg());
+
+    if (iconFrame) {
+        iconFrame->setBackgroundColor(style::cardBg());
+        iconFrame->setBorderThickness(1.0f);
+        iconFrame->setBorderColor(style::cardBorder());
+        iconFrame->setShadowType(brls::ShadowType::GENERIC);
+        iconFrame->setShadowVisibility(true);
+    }
 
     hb::loadImage(icon, pkg_.icon_url, imageToken_, true);
-    if (!pkg_.screen_url.empty()) {
-        screenshot->setVisibility(brls::Visibility::VISIBLE);
+    if (!pkg_.screen_url.empty() && screenshotFrame) {
+        screenshotFrame->setVisibility(brls::Visibility::VISIBLE);
+        screenshotFrame->setBorderThickness(1.0f);
+        screenshotFrame->setBorderColor(style::cardBorder());
         hb::loadImage(screenshot, pkg_.screen_url, imageToken_, true);
+        const std::string scrUrl = pkg_.screen_url;
+        screenshotFrame->registerClickAction([scrUrl](brls::View*) {
+            hb::openScreenshot(scrUrl);
+            return true;
+        });
+        screenshotFrame->setCustomNavigationRoute(brls::FocusDirection::LEFT, primaryButton);
+        screenshotFrame->setCustomNavigationRoute(brls::FocusDirection::UP, scroll);
     }
     fillTexts();
     refreshState();
@@ -146,6 +131,9 @@ void HomebrewDetailView::onContentAvailable() {
         return true;
     }, true, true);
     scroll->setCustomNavigationRoute(brls::FocusDirection::LEFT, primaryButton);
+    if (screenshotFrame && screenshotFrame->getVisibility() == brls::Visibility::VISIBLE) {
+        scroll->setCustomNavigationRoute(brls::FocusDirection::DOWN, screenshotFrame);
+    }
     primaryButton->setCustomNavigationRoute(brls::FocusDirection::RIGHT, scroll);
     secondaryButton->setCustomNavigationRoute(brls::FocusDirection::RIGHT, scroll);
 
@@ -166,30 +154,78 @@ void HomebrewDetailView::fillTexts() {
     authorLabel->setText(pkg_.author);
 
     chipsBox->clearViews();
-    const NVGcolor accent = ThemeManager::instance().getAccentColor();
-    const NVGcolor soft = style::isLight() ? nvgRGB(232, 236, 242) : nvgRGBA(255, 255, 255, 30);
-    if (pkg_.kinds & homebrew::KindApp) chipsBox->addView(chip("app/homebrew/kind_app"_i18n, soft, style::textPrimary()));
-    if (pkg_.kinds & homebrew::KindOverlay)
-        chipsBox->addView(chip("app/homebrew/kind_overlay"_i18n, soft, style::textPrimary()));
-    if (pkg_.kinds & homebrew::KindSysmodule)
-        chipsBox->addView(chip("app/homebrew/kind_sysmodule"_i18n, soft, style::textPrimary()));
-    if (homebrew::isNew(pkg_, hb::today())) chipsBox->addView(chip("app/homebrew/badge_new"_i18n, accent, hb::textOn(accent)));
+    auto addChip = [this](const std::string& text, ChipTone tone) {
+        chipsBox->addView(makeStatusChip(text, tone, chipsBox->getChildren().empty() ? 0.0f : 8.0f));
+    };
+    if (pkg_.kinds & homebrew::KindApp) addChip("app/homebrew/kind_app"_i18n, ChipTone::Neutral);
+    if (pkg_.kinds & homebrew::KindOverlay) addChip("app/homebrew/kind_overlay"_i18n, ChipTone::Neutral);
+    if (pkg_.kinds & homebrew::KindSysmodule) addChip("app/homebrew/kind_sysmodule"_i18n, ChipTone::Neutral);
+    if (homebrew::isNew(pkg_, hb::today())) addChip("app/homebrew/badge_new"_i18n, ChipTone::Accent);
 
-    factsBox->clearViews();
+    // 2-column caption-over-value grid, matching GameDetailView
+    struct FactItem { std::string caption, value; bool wide; };
+    std::vector<FactItem> facts;
+    auto pushFact = [&facts](const std::string& caption, const std::string& value, bool wide = false) {
+        if (!value.empty()) facts.push_back({caption, value, wide});
+    };
+
     const auto units = sizeUnits();
-    addFact(factsBox, "app/homebrew/fact_version"_i18n, pkg_.version);
-    addFact(factsBox, "app/homebrew/fact_updated"_i18n, homebrew::displayDate(pkg_.updated, brls::Application::getLocale()));
-    addFact(factsBox, "app/homebrew/fact_size"_i18n, homebrew::formatSize(pkg_.download_bytes, units));
-    addFact(factsBox, "app/homebrew/fact_unpacked"_i18n, homebrew::formatSize(pkg_.extracted_bytes, units));
-    addFact(factsBox, "app/homebrew/fact_source"_i18n,
-            pkg_.source == homebrew::Source::Gitlab ? "GitLab"
-            : (pkg_.source == homebrew::Source::Github ? "GitHub" : "Homebrew App Store"));
-    if (pkg_.downloads > 0) addFact(factsBox, "app/homebrew/fact_downloads"_i18n, std::to_string(pkg_.downloads));
-    if (homebrew::isKnownLicense(pkg_.license)) addFact(factsBox, "app/homebrew/fact_license"_i18n, pkg_.license);
+    pushFact("app/homebrew/fact_version"_i18n, pkg_.version);
+    pushFact("app/homebrew/fact_updated"_i18n, homebrew::displayDate(pkg_.updated, brls::Application::getLocale()));
+    pushFact("app/homebrew/fact_size"_i18n, homebrew::formatSize(pkg_.download_bytes, units));
+    pushFact("app/homebrew/fact_unpacked"_i18n, homebrew::formatSize(pkg_.extracted_bytes, units));
+    pushFact("app/homebrew/fact_source"_i18n,
+             pkg_.source == homebrew::Source::Gitlab ? "GitLab"
+             : (pkg_.source == homebrew::Source::Github ? "GitHub" : "Homebrew App Store"));
+    if (pkg_.downloads > 0) pushFact("app/homebrew/fact_downloads"_i18n, std::to_string(pkg_.downloads));
+    if (homebrew::isKnownLicense(pkg_.license)) pushFact("app/homebrew/fact_license"_i18n, pkg_.license);
     if (!pkg_.depends.empty()) {
         std::string deps;
         for (const auto& d : pkg_.depends) deps += (deps.empty() ? "" : ", ") + d;
-        addFact(factsBox, "app/homebrew/fact_requires"_i18n, deps);
+        pushFact("app/homebrew/fact_requires"_i18n, deps, deps.size() > 36);
+    }
+
+    factsBox->clearViews();
+    if (facts.empty()) {
+        factsBox->setVisibility(brls::Visibility::GONE);
+    } else {
+        factsBox->setVisibility(brls::Visibility::VISIBLE);
+        factsBox->setBackgroundColor(style::cardBg());
+        factsBox->setBorderThickness(1.0f);
+        factsBox->setBorderColor(style::cardBorder());
+
+        brls::Box* row = nullptr;
+        int inRow = 2;
+        for (const auto& f : facts) {
+            if (inRow >= 2 || f.wide) {
+                inRow = 0;
+                row = new brls::Box(brls::Axis::ROW);
+                row->setWidthPercentage(100.0f);
+                row->setMarginBottom(12.0f);
+                factsBox->addView(row);
+            }
+            auto* cell = new brls::Box(brls::Axis::COLUMN);
+            cell->setWidthPercentage(f.wide ? 100.0f : 50.0f);
+            inRow += f.wide ? 2 : 1;
+            cell->setPaddingRight(16.0f);
+
+            auto* cap = new brls::Label();
+            cap->setText(f.caption);
+            cap->setFontSize(style::kFontCaption);
+            cap->setTextColor(style::textSecondary());
+            cap->setSingleLine(true);
+            cell->addView(cap);
+
+            auto* val = new brls::Label();
+            val->setText(f.value);
+            val->setFontSize(style::kFontBody + 1.0f);
+            val->setTextColor(style::textPrimary());
+            val->setMarginTop(3.0f);
+            val->setMaxLines(f.wide ? 0 : 2);
+            val->setAutoAnimate(false);
+            cell->addView(val);
+            row->addView(cell);
+        }
     }
 
     const std::string desc = homebrew::displayDescription(pkg_, brls::Application::getLocale());
@@ -212,35 +248,52 @@ void HomebrewDetailView::refreshState() {
     const homebrew::Status st = homebrew::statusFor(pkg_, in);
 
     std::string status;
-    NVGcolor color = style::textSecondary();
+    ChipTone tone = ChipTone::Neutral;
     std::string primary;
     bool canRemove = false;
     if (st == homebrew::Status::NotInstalled) {
         status = "app/homebrew/status_not_installed"_i18n;
+        tone = ChipTone::Neutral;
         primary = "app/homebrew/btn_install"_i18n;
-    } else if (in.untracked) {
+    } else if (in.untracked && st != homebrew::Status::UpdateAvailable) {
         status = "app/homebrew/status_untracked"_i18n;
-        color = style::stateOk();
+        tone = ChipTone::Ok;
         primary = "app/homebrew/btn_reinstall"_i18n;
     } else if (st == homebrew::Status::UpdateAvailable) {
         status = in.version.empty() ? brls::getStr("app/homebrew/status_update_unknown", pkg_.version)
                                     : brls::getStr("app/homebrew/status_update", in.version, pkg_.version);
-        color = style::stateWarn();
+        tone = ChipTone::Warn;
         primary = "app/homebrew/btn_update"_i18n;
-        canRemove = true;
+        canRemove = !in.untracked;
     } else {
         status = brls::getStr("app/homebrew/status_installed", in.version);
-        color = style::stateOk();
+        tone = ChipTone::Ok;
         primary = "app/homebrew/btn_reinstall"_i18n;
-        canRemove = true;
+        canRemove = !in.untracked;
     }
-    statusLabel->setText(status);
-    statusLabel->setTextColor(color);
+
+    if (statusHolder) {
+        statusHolder->clearViews();
+        statusHolder->addView(makeStatusChip(status, tone));
+    }
+    if (libraryReplace_) {
+        canRemove = false;
+        const bool available = homebrew::libraryCanApplyStorePackage(pkg_, in);
+        const bool update = homebrew::libraryStatus(&pkg_, in) == homebrew::LibraryStatus::Update;
+        primary = update ? "app/homebrew/btn_update"_i18n : "app/homebrew/btn_apply_store_release"_i18n;
+        primaryButton->setState(available ? brls::ButtonState::ENABLED : brls::ButtonState::DISABLED);
+    }
+    const auto libraryState = homebrew::libraryStatus(&pkg_, in);
+    if (in.catalog_target_conflict || (libraryReplace_ && (libraryState == homebrew::LibraryStatus::Current ||
+            libraryState == homebrew::LibraryStatus::CatalogOlder))) {
+        primaryButton->setVisibility(brls::Visibility::GONE);
+    } else {
+        primaryButton->setVisibility(brls::Visibility::VISIBLE);
+    }
     primaryButton->setText(primary);
     secondaryButton->setText("app/homebrew/btn_remove"_i18n);
     secondaryButton->setVisibility(canRemove ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
 
-    // Start / stop the package's system modules (installed ones, no reboot needed).
     const std::vector<std::string> mods = in.present ? controllableModules() : std::vector<std::string>{};
     if (!mods.empty() && !busy_) {
         bool running = false;
@@ -283,7 +336,6 @@ void HomebrewDetailView::toggleModules() {
     brls::Application::notify(ok ? brls::getStr(running ? "app/homebrew/sysmodule_stopped_fmt"
                                                         : "app/homebrew/sysmodule_started_fmt", pkg_.title)
                                  : brls::getStr("app/homebrew/sysmodule_failed_fmt", pkg_.title));
-    // Next frame: this runs inside the button's own action.
     auto alive = alive_;
     brls::sync([this, alive]() {
         if (alive->load()) refreshState();
@@ -320,6 +372,25 @@ void HomebrewDetailView::offerStartModules(const std::vector<std::string>& names
 void HomebrewDetailView::onPrimary() {
     if (busy_) return;
     hb::haptic(2);
+    if (libraryReplace_) {
+        auto& cat = homebrew::Catalog::instance();
+        cat.rescanInstalled();
+        const auto local = cat.installed(pkg_.name);
+        if (homebrew::libraryStatus(&pkg_, local) == homebrew::LibraryStatus::Current ||
+            !homebrew::libraryCanApplyStorePackage(pkg_, local)) {
+            refreshState();
+            return;
+        }
+        auto* dialog = new brls::Dialog(brls::getStr("app/homebrew/confirm_store_release",
+                                                   pkg_.title, pkg_.version));
+        auto alive = alive_;
+        dialog->addButton("app/homebrew/btn_apply_store_release"_i18n, [this, alive]() {
+            if (alive->load() && !busy_) runInstall({pkg_});
+        });
+        dialog->setCancelable(true);
+        dialog->open();
+        return;
+    }
     std::vector<homebrew::Package> deps = homebrew::missingDependencies(pkg_, homebrew::Catalog::instance());
     if (deps.empty()) {
         runInstall({pkg_});
@@ -349,22 +420,21 @@ void HomebrewDetailView::runInstall(std::vector<homebrew::Package> chain) {
     primaryButton->setState(brls::ButtonState::DISABLED);
     secondaryButton->setVisibility(brls::Visibility::GONE);
     progressLabel->setText("app/homebrew/stage_prepare"_i18n);
-    progressFill->setWidth(0.f);
+    progressFill->setWidthPercentage(0.f);
 
     auto alive = alive_;
     auto cancel = cancel_;
     const std::string mainTitle = pkg_.title;
     const bool wasInstalled = homebrew::Catalog::instance().installed(pkg_.name).present;
-    brls::async([this, alive, cancel, chain, mainTitle, wasInstalled]() {
+    brls::async([this, alive, cancel, chain, mainTitle, wasInstalled, onInstalled = onInstalled_, replace = libraryReplace_]() {
         homebrew::InstallResult last;
-        std::vector<std::string> modNames;  // installed packages that carry system modules
+        std::vector<std::string> modNames;
         std::string modTitles;
         for (size_t i = 0; i < chain.size(); ++i) {
             const homebrew::Package& p = chain[i];
             const std::string prefix = chain.size() > 1 ? brls::getStr("app/homebrew/installing_n", p.title,
                                                                        std::to_string(i + 1), std::to_string(chain.size())) + "  "
                                                         : "";
-            // Unpacking reports every 64 KB: pass on only a new stage or a new percent.
             auto lastSent = std::make_shared<std::pair<int, int>>(-1, -1);
             last = homebrew::Installer::instance().install(
                 p, homebrew::Catalog::instance().installed(p.name),
@@ -376,8 +446,12 @@ void HomebrewDetailView::runInstall(std::vector<homebrew::Package> chain) {
                         if (alive->load()) showProgress(pr, prefix);
                     });
                 },
-                cancel);
-            if (!last.ok) break;
+                cancel, replace);
+            if (!last.ok) {
+                util::logLine("homebrew: install failed " + p.name + " " + p.version + ": " + last.message);
+                break;
+            }
+            util::logLine("homebrew: install complete " + p.name + " " + p.version);
             if (p.kinds & homebrew::KindSysmodule) {
                 modNames.push_back(p.name);
                 modTitles += (modTitles.empty() ? "" : ", ") + p.title;
@@ -385,9 +459,10 @@ void HomebrewDetailView::runInstall(std::vector<homebrew::Package> chain) {
         }
         homebrew::Catalog::instance().rescanInstalled();
         const bool sysmodule = !modNames.empty();
-        brls::sync([this, alive, last, mainTitle, wasInstalled, sysmodule, modNames, modTitles]() {
+        brls::sync([this, alive, last, mainTitle, wasInstalled, sysmodule, modNames, modTitles, onInstalled]() {
             hb::packagesChanged();
             if (last.ok) {
+                if (onInstalled) onInstalled();
                 brls::Application::notify(brls::getStr(wasInstalled ? "app/homebrew/done_update" : "app/homebrew/done_install", mainTitle));
             } else {
                 brls::Application::notify(homebrewErrorText(last.error));
@@ -405,7 +480,7 @@ void HomebrewDetailView::runInstall(std::vector<homebrew::Package> chain) {
 void HomebrewDetailView::showProgress(const homebrew::InstallProgress& p, const std::string& prefix) {
     if (cancel_ && cancel_->load()) return;
     progressLabel->setText(prefix + stageText(p));
-    progressFill->setWidth(256.f * std::clamp(p.fraction, 0.f, 1.f));
+    progressFill->setWidthPercentage(std::clamp(p.fraction, 0.f, 1.f) * 100.f);
 }
 
 void HomebrewDetailView::finish() {
@@ -413,7 +488,8 @@ void HomebrewDetailView::finish() {
     progressBox->setVisibility(brls::Visibility::GONE);
     primaryButton->setState(brls::ButtonState::ENABLED);
     refreshState();
-    brls::Application::giveFocus(primaryButton);
+    if (primaryButton->getVisibility() == brls::Visibility::VISIBLE)
+        brls::Application::giveFocus(primaryButton);
 }
 
 void HomebrewDetailView::onRemove() {
@@ -426,7 +502,7 @@ void HomebrewDetailView::onRemove() {
         busy_ = true;
         progressBox->setVisibility(brls::Visibility::VISIBLE);
         progressLabel->setText("app/homebrew/stage_remove"_i18n);
-        progressFill->setWidth(0.f);
+        progressFill->setWidthPercentage(0.f);
         const std::string name = pkg_.name, title = pkg_.title;
         brls::async([this, alive, name, title, keepSettings]() {
             const homebrew::InstallResult r = homebrew::Installer::instance().uninstall(name, keepSettings, nullptr);

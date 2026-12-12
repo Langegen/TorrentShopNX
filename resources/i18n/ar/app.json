@@ -15,7 +15,7 @@
         "settings": "الإعدادات",
         "footer": "TorrentShopNX v2.17 | الألعاب في الكتالوج: {0}",
         "disclaimer": "إخلاء مسؤولية: يستخدم هذا التطبيق بروتوكولات التورنت. يرجى مراجعة القوانين المحلية قبل الاستخدام. لا يتحمل المطورون أي مسؤولية عن سوء الاستخدام.",
-        "retro_games": "هوم برو، ريترو وحاسوب",
+        "retro_games": "ريترو، حاسوب وهوم برو",
         "exit_confirm_active_download": "هل أنت متأكد من رغبتك في الخروج؟\nهناك تنزيل نشط قيد التقدم."
     },
     "common": {
@@ -81,7 +81,7 @@
         "item_new_release_desc": "أحدث الإضافات",
         "item_top_100_name": "أفضل 100",
         "item_top_100_desc": "الأعلى تقييمًا",
-        "item_ports_homebrew_name": "بورتات وهومبرو",
+        "item_ports_homebrew_name": "بورتات",
         "item_ports_homebrew_desc": "منقولة ومستقلة",
         "item_action_adventure_name": "أكشن ومغامرات",
         "item_action_adventure_desc": "قتال ومطاردة وكنوز",
@@ -144,7 +144,24 @@
         "title": "المفضلة",
         "added": "تمت الإضافة إلى المفضلة",
         "removed": "تمت الإزالة من المفضلة",
-        "remove_action": "إزالة من المفضلة"
+        "remove_action": "إزالة من المفضلة",
+        "tag_play_first": "اللعب أولاً",
+        "tag_backlog": "لاحقاً",
+        "tag_coop": "تعاوني",
+        "tag_completed": "مكتمل",
+        "action_tags": "الوسوم",
+        "action_filter_tag": "تصفية حسب الوسم",
+        "filter_tag_title": "تصفية حسب الوسم",
+        "all_tags": "كل الوسوم",
+        "tags_dialog_title": "الوسوم",
+        "hint_toggle_tag": "تبديل",
+        "create_tag": "وسم جديد",
+        "create_tag_hint": "أدخل اسم الوسم",
+        "tag_create_failed": "تعذر إنشاء الوسم",
+        "manage_delete_tag": "حذف وسم مخصص...",
+        "tag_deleted": "تم حذف الوسم «{0}»",
+        "remove_short": "إزالة",
+        "tag_untagged": "بدون وسم"
     },
     "downloads": {
         "title": "التنزيلات",
@@ -165,7 +182,10 @@
         "state_slow_skipped": "مؤجل: بطيء",
         "action_download_next": "التنزيل التالي",
         "action_skip": "تخطي",
-        "pause_or_skip": "هناك إصدارات أخرى في قائمة الانتظار.\n\nإيقاف مؤقت — تنتظر القائمة حتى تستأنف هذا الإصدار.\nتخطي — ينتقل هذا الإصدار إلى نهاية القائمة ويبدأ من جديد لاحقًا، ويبدأ الإصدار التالي الآن.",
+        "pause_or_skip": "هناك مهام أخرى تنتظر في قائمة الانتظار.\n\nإيقاف مؤقت — يحتفظ بالتقدم خلال هذه الجلسة؛ وتنتظر القائمة حتى تستأنف المهمة.\nتخطي — ينقل المهمة إلى نهاية القائمة ويبدأ المهمة التالية الآن. تحتفظ التنزيلات القابلة للاستئناف ببيانات الحزمة المنزلة؛ أما التثبيت أثناء التنزيل فيمسح تقدم التثبيت غير المكتمل ويبدأ من جديد لاحقًا.",
+        "mode_resume": "قابل للاستئناف",
+        "mode_stream": "تثبيت أثناء التنزيل",
+        "mode_mixed": "أوضاع متعددة",
         "eta_h_m": "الوقت المتبقي: {0} س {1} د",
         "eta_m_s": "الوقت المتبقي: {0} د {1} ث",
         "eta_s": "الوقت المتبقي: {0} ث",
@@ -242,7 +262,10 @@
         "err_meta_failed": "لم يوفّر أي قرين بيانات التورنت الوصفية. حاول لاحقاً أو اختر إصداراً آخر.",
         "err_add_torrent": "تعذّر بدء التورنت: لم يستجب الأقران أو المحرك مشغول. حاول لاحقاً.",
         "err_engine_busy": "توجد مهام تورنت نشطة كثيرة جداً. انتظر انتهاء التنزيل الحالي ثم حاول مجدداً.",
-        "err_bad_file": "الملف تالف أو غير مدعوم. جرّب إصداراً آخر."
+        "err_bad_file": "الملف تالف أو غير مدعوم. جرّب إصداراً آخر.",
+        "battery_auto_paused": "تم إيقاف التنزيل مؤقتاً: البطارية منخفضة ({0}%)",
+        "battery_auto_resumed": "تم توصيل الشاحن — تم استئناف التنزيل",
+        "state_paused_battery": "متوقف مؤقتاً (بطارية منخفضة)"
     },
     "detail": {
         "description_header": "الوصف",
@@ -287,7 +310,7 @@
         "modcd_installed_btn": "تعديلات في ModCD (مثبت)",
         "modkit_warn_btn": "يتطلب ModKitNX",
         "modkit_installed_btn": "ModKitNX مثبت",
-        "download_no_install_btn": "تنزيل بدون تثبيت"
+        "download_no_install_btn": "بدون تثبيت"
     },
     "fileselect": {
         "title": "اختيار الملفات",
@@ -371,6 +394,8 @@
         "section_save_folder": "مجلد الحفظ",
         "chip_auto": "تلقائي",
         "no_install_toggle": "تنزيل فقط",
+        "resume_install_toggle": "استئناف التنزيل",
+        "resume_install_desc": "الحفظ على SD قبل التثبيت للاستئناف لاحقًا (مساحة مضاعفة)",
         "unpacked_est": "بعد التثبيت: ~{0}",
         "unpacked_exact": "بعد التثبيت: {0}",
         "not_enough_space_short": "ينقص {0}",
@@ -433,6 +458,10 @@
         "badge_update_mod_warn": "تحديث ",
         "badge_uptodate": "محدثة",
         "badge_unknown": "لا توجد بيانات",
+        "badge_catalog_unavailable": "لا يوجد كتالوج",
+        "badge_not_in_catalog": "ليس في الكتالوج",
+        "badge_name_match_only": "تطابق الاسم فقط",
+        "badge_version_unavailable": "بدون إصدار",
         "badge_ignored": "متجاهل",
         "badge_mods": "تعديلات",
         "scan_failed": "خطأ أثناء فحص الألعاب المثبتة",
@@ -525,7 +554,8 @@
         "comp_total_size": "الحجم الإجمالي: {0}",
         "comp_none": "لم يتم العثور على مكونات",
         "comp_confirm_delete_base": "سيؤدي حذف اللعبة الأساسية إلى إزالتها من الجهاز بالكامل.\nهل تريد المتابعة؟",
-        "comp_mods_label": "التعديلات"
+        "comp_mods_label": "التعديلات",
+        "badge_no_update_download": "لا يوجد ملف تحديث"
     },
     "filter": {
         "title": "التصفية والفرز",
@@ -572,7 +602,9 @@
         "sort_downloads_asc": "بالتنزيلات (الأقل أولاً)",
         "sort_date_desc": "بالتاريخ (الأحدث أولاً)",
         "sort_date_asc": "بالتاريخ (الأقدم أولاً)",
-        "lang_ara": "يتضمن العربية (ARA)"
+        "lang_ara": "يتضمن العربية (ARA)",
+        "lang_chs": "الصينية المبسطة (CHS)",
+        "lang_cht": "الصينية التقليدية (CHT)"
     },
     "genres": {
         "action": "أكشن",
@@ -842,7 +874,17 @@
         "retro_folder_auto": "تلقائي (Tico و Vita3K و Cemu)",
         "retro_folder_hint": "تلقائي: تُحفظ الألعاب في مجلدات Tico (sdmc:/tico/roms/<الجهاز>)، وألعاب PS Vita في Vita3K، وألعاب Wii U في Cemu. مجلد مخصص: <المجلد>/<الجهاز>/ — أضفه في Tico من الإعدادات › عام › مجلدات الألعاب.",
         "use_builtin_keyboard": "لوحة المفاتيح المدمجة",
-        "use_builtin_keyboard_hint": "استخدام لوحة المفاتيح المدمجة على الشاشة بدلاً من لوحة مفاتيح نظام Nintendo Switch (مفيد في الأنظمة التي يعيد فيها استدعاء لوحة النظام تشغيل الجهاز)."
+        "use_builtin_keyboard_hint": "استخدام لوحة المفاتيح المدمجة على الشاشة بدلاً من لوحة مفاتيح نظام Nintendo Switch (مفيد في الأنظمة التي يعيد فيها استدعاء لوحة النظام تشغيل الجهاز).",
+        "battery_auto_pause": "إيقاف تلقائي عند انخفاض البطارية",
+        "battery_auto_pause_off": "إيقاف",
+        "download_complete_sound": "صوت عند اكتمال التنزيل",
+        "catalog_mirror": "مرآة الكتالوج والصور",
+        "catalog_mirror_auto": "تلقائي (اختيار ذكي)",
+        "catalog_mirror_github": "GitHub أولاً",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN (أفضل للصين)",
+        "catalog_mirror_gitlab": "GitLab / GitVerse أولاً",
+        "prefer_mse": "تفضيل التشفير (MSE)",
+        "prefer_mse_hint": "استخدام تشفير بروتوكول BitTorrent (MSE/PE) أولاً لتجاوز تقييد السرعة من المزود (مثل الشبكات في الصين)، مع الرجوع التلقائي للوضع غير المشفر إذا رفض النظير التشفير."
     },
     "applet": {
         "title": "وضع التطبيق المصغر غير مدعوم",
@@ -1106,7 +1148,25 @@
         "removed_from_sd": "تم حذف «{0}» من بطاقة SD",
         "tico_bios_desc": "حزمة BIOS وملفات النظام لنوى Tico: DuckStation و Flycast و Genesis Plus GX و DraStic و mGBA و FCEUmm",
         "tico_bios_title": "Tico BIOS & System Pack",
-        "stage_packing": "جارٍ تجميع {0} ({1}%)"
+        "stage_packing": "جارٍ تجميع {0} ({1}%)",
+        "sec_manage": "الإدارة",
+        "emulators_bios_row": "المحاكيات وBIOS",
+        "emu_modules_short": "وحدات",
+        "emu_missing_bios_chip": "BIOS مفقود ({0})",
+        "emu_summary_desc": "مشغل Tico والوحدات الأساسية والمحاكيات المستقلة وملفات BIOS",
+        "open_manager_btn": "فتح المدير",
+        "emu_groups_heading": "أقسام المدير",
+        "emu_group_tico": "Tico والوحدات",
+        "emu_group_standalone": "محاكيات مستقلة",
+        "emu_group_bios": "BIOS والبرامج الثابتة",
+        "emu_group_other": "محاكيات أخرى",
+        "save_folder_fmt": "المجلد: {0}",
+        "hero_tico_hint": "يتم تثبيت المحاكي تلقائياً",
+        "not_cached_title": "لم يتم تنزيل كتالوج الجهاز بعد",
+        "not_cached_sub": "افتح الكتالوج لتنزيل قائمة الألعاب والأغلفة",
+        "download_and_open": "تنزيل وفتح",
+        "vita_fw_sony_failed_msg": "تم تثبيت Vita3K! تعذر تنزيل البرنامج الثابت من خوادم Sony — يمكنك تنزيله مباشرة داخل Vita3K.",
+        "emu_not_found": "لم يتم العثور على حزمة المحاكي"
     },
     "dashboard": {
         "catalog_title": "جديد الكتالوج",
@@ -1168,7 +1228,10 @@
         "port_fmt": "المنفذ {0}",
         "keep_awake_on": "Keep-Awake مفعّل",
         "keep_awake_off": "Keep-Awake متوقف",
-        "tools_c3_sub_clean": "لا توجد ملفات تثبيت متبقية"
+        "tools_c3_sub_clean": "لا توجد ملفات تثبيت متبقية",
+        "pc_c3_title": "ألعاب PC",
+        "pc_c3_sub": "الفئات والإصدارات الجديدة",
+        "pc_c3_val_empty": "الكتالوج"
     },
     "installer": {
         "sdk_mismatch_warning": "تحذير! تتطلب اللعبة الإصدار SDK {0}، بينما إصدار جهازك هو {1}. قد لا تعمل اللعبة.",
@@ -1335,7 +1398,24 @@
         "variant_all": "جميع النسخ",
         "variant_default": "تثبيت قياسي",
         "variant_folder": "النسخة \"{0}\"",
-        "preview_data_note": "يتطلب المنفذ ملفات بيانات اللعبة الأصلية على SD و sys-patch للاختصارات"
+        "preview_data_note": "يتطلب المنفذ ملفات بيانات اللعبة الأصلية على SD و sys-patch للاختصارات",
+        "untracked_section": "اختصارات ومنافذ غير مسجّلة ({0})",
+        "untracked_badge": "غير مسجّل",
+        "release_changed_badge": "تغيّر الإصدار",
+        "catalog_older_badge": "الكتالوج أقدم",
+        "release_version": "إصدار الكتالوج: {0}",
+        "installed_release": "الإصدار المثبّت: {0}",
+        "release_changed_hint": "يحتوي الكتالوج على حزمة مختلفة. هذا لا يعني بالضرورة أن إصدار اللعبة أحدث. راجع النسخة المختارة قبل إعادة التثبيت.",
+        "version_unavailable_hint": "لا يمكن مقارنة الإصدارين بشكل موثوق؛ قد يكون رقم الإصدار المثبّت أو معرّف الحزمة غير مسجّل.",
+        "catalog_older_hint": "إصدار الكتالوج أقدم من الإصدار المثبّت. قد تؤدي إعادة التثبيت إلى الرجوع إلى إصدار أقدم.",
+        "review_update_btn": "مراجعة التحديث",
+        "release_changes": "حزم الألعاب المنقولة المتغيّرة: {0}",
+        "preview_variant": "النسخة: {0}",
+        "variant_missing_hint": "تعذّر تحديد النسخة المثبّتة «{0}» بشكل فريد في هذه الحزمة. راجع النسخة البديلة قبل التثبيت.",
+        "error_variant_unavailable": "النسخة المختارة لم تعد متاحة. افتح الحزمة واختر نسخة مجددًا.",
+        "update_separately": "افتح كل لعبة منقولة لمراجعة نسختها وتحديثها.",
+        "forwarder_only_warning": "هذا إصدار منفذ Homebrew! لقد حددت ملف الاختصار (.nsp) فقط بدون مجلد بيانات اللعبة.\n\nالتشغيل بدون ملفات البيانات سيؤدي إلى خطأ. هل تريد المتابعة؟",
+        "forwarder_only_continue": "تنزيل على أي حال"
     },
     "plural": {
         "games_one": "لعبة واحدة",
@@ -1367,7 +1447,8 @@
         "refresh": "تحديث",
         "select": "تحديد",
         "actions": "إجراءات",
-        "open": "فتح"
+        "open": "فتح",
+        "filter_tag": "حسب الوسم"
     },
     "detail_meta": {
         "interface": "لغة الواجهة والنص",
@@ -1538,8 +1619,8 @@
         "autostart_on": "التشغيل التلقائي: مفعّل",
         "dash_card_title": "هوم برو",
         "dash_loading": "جارٍ تحميل الكتالوج",
-        "dash_meta": "تطبيقات وROM للمحاكيات",
-        "dash_title": "هوم برو وريترو",
+        "dash_meta": "المحاكيات وكتالوج PC والتطبيقات",
+        "dash_title": "الريترو وPC والتطبيقات",
         "dash_total_sub": "تطبيقات، {} مثبتة",
         "dash_updates_sub": "تحديثات للتطبيقات المثبتة",
         "later": "لاحقًا",
@@ -1565,7 +1646,14 @@
         "update_all_done": "تم تحديث {} من {}",
         "update_all_progress": "جارٍ تحديث {} من {}: {}",
         "tab_pc": "ألعاب الحاسوب",
-        "sort_size": "حسب الحجم"
+        "sort_size": "حسب الحجم",
+        "sec_catalog": "الكتالوج",
+        "sec_on_console": "على الجهاز",
+        "sysmodule_reboot_chip": "يتطلب إعادة التشغيل",
+        "sysmodules_note_fmt": "{0} للتشغيل أو الإيقاف الآن، {1} للتشغيل التلقائي",
+        "sysmodules_note_reboot_fmt": "{0} للتشغيل التلقائي. التحكم الفوري يعمل على الجهاز فقط",
+        "btn_apply_store_release": "تثبيت إصدار المتجر",
+        "confirm_store_release": "استبدال ملفات البرنامج الحالية بإصدار المتجر {} {}؟ يعمل هذا حتى لو كان الإصدار المثبت غير معروف. ستُحفظ الملفات القديمة غير المدرجة."
     },
     "modcd": {
         "dialog_title": "تعديلات في ModCD",
@@ -1616,7 +1704,36 @@
         "badge_pc": "حاسوب",
         "badge_portable": "نسخة محمولة",
         "stats_hint": "الكتالوج: {} لعبة",
-        "stats_hint_update": "[-] تحديث"
+        "stats_hint_update": "[-] تحديث",
+        "not_cached_title": "لم يتم تنزيل كتالوج ألعاب PC بعد",
+        "not_cached_sub": "نزّل الكتالوج مرة واحدة للتصفح والمعاينة فوراً",
+        "download_catalog_btn": "تنزيل كتالوج PC",
+        "retro_prefix": "ألعاب PC كلاسيكية · {0}",
+        "retro_hero_desc": "ألعاب PC الكلاسيكية · تُحفظ في sdmc:/pc_games/",
+        "badge_retro_pc": "PC كلاسيك",
+        "category_collections": "مختارات ومجموعات الألعاب",
+        "category_early_access": "نسخ تجريبية ووصول مبكر",
+        "category_online": "ألعاب عبر الإنترنت",
+        "category_quests": "مغامرات وألغاز",
+        "category_strategies": "استراتيجية",
+        "category_strategy_tbs": "استراتيجية تناوب الأدوار",
+        "category_strategy_rts": "استراتيجية الوقت الحقيقي",
+        "category_action_fps": "ألعاب حركة بمنظور الشخص الأول",
+        "category_action_tps": "ألعاب حركة بمنظور الشخص الثالث",
+        "category_erotic": "ألعاب إيروتيكية",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — بيئة تشغيل ألعاب PC (Wine-NX)",
+        "autorun_desc": "بيئة تشغيل Wine-NX (qret/autorun) لتشغيل ألعاب Windows على Nintendo Switch في sdmc:/switch/wine/.",
+        "autorun_card_title": "بيئة تشغيل ألعاب Windows (Wine-NX)",
+        "autorun_card_desc": "تنزيل أحدث إصدار من qret/autorun إلى sdmc:/switch/wine/. عند الحذف يتم الحفاظ على مجلد drive_c.",
+        "autorun_status_installed": "مثبّت",
+        "autorun_status_update": "تحديث",
+        "autorun_status_install": "تثبيت",
+        "autorun_btn_install": "تثبيت Autorun",
+        "autorun_btn_update": "تحديث Autorun",
+        "autorun_btn_manage": "إدارة Autorun",
+        "autorun_dialog_msg": "Autorun (Wine-NX) مثبّت في sdmc:/switch/wine/. الإزالة تحذف ملفات البيئة فقط وتحافظ على drive_c.",
+        "autorun_deleted_safe": "تمت إزالة Autorun (مع الحفاظ على drive_c)"
     },
     "keyboard": {
         "space": "مسافة",

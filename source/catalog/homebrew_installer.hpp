@@ -81,7 +81,7 @@ public:
 
     // current: what the registry says now (Catalog::installed(pkg.name)).
     InstallResult install(const Package& pkg, const Installed& current, const InstallProgressFn& progress,
-                          const std::shared_ptr<std::atomic<bool>>& cancel);
+                          const std::shared_ptr<std::atomic<bool>>& cancel, bool libraryReplace = false);
 
     // keep_settings: G entries and config/ stay on the card.
     InstallResult uninstall(const std::string& name, bool keep_settings, const InstallProgressFn& progress);

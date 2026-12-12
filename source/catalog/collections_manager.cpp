@@ -53,7 +53,7 @@ const std::vector<CollectionInfo> kCollections = {
     {"sports",              "Спорт",                 "Футбол, баскетбол и другие виды спорта"},
     {"strategy_tactics",    "Стратегии и тактика",   "Пошаговая тактика и стратегии"},
     {"visual_novels",       "Визуальные новеллы",    "Визуальные новеллы и сюжетные адвенчуры"},
-    {"ports_homebrew",      "Порты и Homebrew",      "Портированные и homebrew игры"},
+    {"ports_homebrew",      "Порты",                 "Портированные и homebrew игры"},
 };
 
 bool readWholeFileLocal(const std::string& path, std::string& out) {
@@ -149,6 +149,7 @@ bool CollectionsManager::loadCollection(const CollectionInfo& info,
             util::logLine("collections: fetching " + info.id + " from " + u);
             auto res = http.httpGet(u);
             if (res.status_code == 200 && !res.body.empty()) {
+                catalog::recordMirrorSuccess(u);
                 writeTextFile(cache_path, res.body);
                 body = res.body;
                 from_cache = false;

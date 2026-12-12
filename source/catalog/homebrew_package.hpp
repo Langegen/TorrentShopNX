@@ -177,6 +177,8 @@ struct Installed {
     bool untracked = false;        // no registry entry, but its .nro is on the card (installed by hand)
     std::string version;           // from info.json, "" if missing
     std::vector<ManifestEntry> manifest;
+    std::string detected_nro;      // verified SD path of a manually installed program
+    bool catalog_target_conflict = false; // default archive would target the wrong SD slot
 };
 
 enum class Status { NotInstalled, Installed, UpdateAvailable };

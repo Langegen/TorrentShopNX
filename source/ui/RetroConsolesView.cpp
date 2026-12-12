@@ -1,29 +1,51 @@
 #include "RetroConsolesView.hpp"
-#include "SectionTabBar.hpp"
+
+#include "BannerArtCache.hpp"
+#include "EmptyState.hpp"
+#include "HubComponents.hpp"
+#include "HubGamePreviewCard.hpp"
 #include "RetroCatalogView.hpp"
-#include "RetroUpdateDialog.hpp"
 #include "RetroEmulatorsView.hpp"
+#include "RetroUpdateDialog.hpp"
+#include "SectionTabBar.hpp"
 #include "ThemeManager.hpp"
+#include "VectorIcons.hpp"
+#include "VirtualKeyboard.hpp"
+#include "homebrew/HomebrewGlue.hpp"
+#include "style/HeaderHints.hpp"
+#include "style/UiTokens.hpp"
+#include "../catalog/game_stats_manager.h"
+#include "../catalog/installed_retro_games.h"
 #include "../catalog/retro_emulator_manager.h"
 #include "../catalog/retro_layout.h"
 #include "../catalog/retro_readiness.h"
 #include "../config/config.h"
-#include "../utils/app_paths.h"
-#include "../utils/log.h"
-#include <algorithm>
-#include <filesystem>
 #include "../utils/i18n_plural.h"
-#include "homebrew/HomebrewGlue.hpp"
-#include "homebrew/HomebrewView.hpp"
-#include "style/HeaderHints.hpp"
+#include "../utils/log.h"
+
+#include <algorithm>
+#include <cctype>
+#include <unordered_set>
+
+using namespace brls::literals;
 
 namespace ui {
 
 namespace {
 
-// "1983 · Tico · ready": skips empty parts, so a console without a year does
-// not start with a separator.
-std::string joinDescParts(std::initializer_list<std::string> parts) {
+constexpr int kDebounceMs = 70;
+constexpr size_t kPreviewMaxGames = 5;
+constexpr const char* kEmulatorsRowId = "__emulators__";
+
+std::string retroBannerArtPathFor(const std::string& id) {
+    if (id == kEmulatorsRowId) return "img/retro/retro_emulators.jpg";
+    if (id.empty()) return "";
+    return "img/retro/" + id + ".jpg";
+}
+
+std::string s_lastRetroId = "nes";
+
+std::string joinParts(std::initializer_list<std::string> parts) {
     std::string out;
     for (const auto& p : parts) {
         if (p.empty()) continue;
@@ -33,91 +55,279 @@ std::string joinDescParts(std::initializer_list<std::string> parts) {
     return out;
 }
 
-brls::Box* createSectionDivider(const std::string& title_text, NVGcolor bar_color) {
-    brls::Box* headerBox = new brls::Box();
-    headerBox->setFocusable(false);
-    headerBox->setAxis(brls::Axis::ROW);
-    headerBox->setAlignItems(brls::AlignItems::CENTER);
-    headerBox->setWidthPercentage(100.0f);
-    headerBox->setMarginTop(14.0f);
-    headerBox->setMarginBottom(10.0f);
-
-    brls::Box* bar = new brls::Box();
-    bar->setWidth(4.0f);
-    bar->setHeight(18.0f);
-    bar->setCornerRadius(2.0f);
-    bar->setBackgroundColor(bar_color);
-    bar->setMarginRight(8.0f);
-    headerBox->addView(bar);
-
-    brls::Label* lbl = new brls::Label();
-    lbl->setText(title_text);
-    lbl->setFontSize(14.0f);
-    lbl->setTextColor(bar_color);
-    headerBox->addView(lbl);
-
-    return headerBox;
+std::string previewKey(const std::string& rawTitle) {
+    std::string clean = cleanRetroTitle(rawTitle);
+    std::string low = util::toLowerUtf8(clean);
+    std::string out;
+    out.reserve(low.size());
+    for (unsigned char c : low) {
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 0x80) {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    return out;
 }
+
+std::vector<Game> pickTopRetroPreview(std::vector<Game>& games) {
+    auto& statsMgr = catalog::GameStatsManager::instance();
+    statsMgr.ensureLoaded();
+
+    struct Cand {
+        const Game* g = nullptr;
+        bool hasCover = false;
+        bool isStandalone = false;
+        int64_t downloads = 0;
+        int32_t seeds = 0;
+        size_t origIdx = 0;
+    };
+
+    std::vector<Cand> cands;
+    cands.reserve(games.size());
+    for (size_t i = 0; i < games.size(); ++i) {
+        const Game& g = games[i];
+        if (g.title.empty()) continue;
+        Cand c;
+        c.g = &g;
+        c.hasCover = !g.cover.empty();
+        c.isStandalone = !isRomsetGame(g);
+        c.origIdx = i;
+        if (auto st = statsMgr.getConsoleStats(g.topic_id)) {
+            c.downloads = st->downloads;
+            c.seeds = st->seeds;
+        }
+        cands.push_back(c);
+    }
+
+    auto cmp = [](const Cand& a, const Cand& b) {
+        if (a.hasCover != b.hasCover) return a.hasCover > b.hasCover;
+        if (a.isStandalone != b.isStandalone) return a.isStandalone > b.isStandalone;
+        if (a.downloads != b.downloads) return a.downloads > b.downloads;
+        if (a.seeds != b.seeds) return a.seeds > b.seeds;
+        return a.origIdx < b.origIdx;
+    };
+
+    const size_t cap = std::min<size_t>(cands.size(), 48);
+    if (cands.size() > cap) {
+        std::partial_sort(cands.begin(), cands.begin() + cap, cands.end(), cmp);
+        cands.resize(cap);
+    } else {
+        std::sort(cands.begin(), cands.end(), cmp);
+    }
+
+    std::vector<Game> out;
+    out.reserve(kPreviewMaxGames);
+    std::unordered_set<std::string> seenTitles;
+    std::unordered_set<std::string> seenCovers;
+    for (const auto& c : cands) {
+        if (!c.g) continue;
+        std::string k = previewKey(c.g->title);
+        if (!k.empty() && seenTitles.count(k)) continue;
+        if (!c.g->cover.empty() && seenCovers.count(c.g->cover)) continue;
+        if (!k.empty()) seenTitles.insert(std::move(k));
+        if (!c.g->cover.empty()) seenCovers.insert(c.g->cover);
+        out.push_back(*c.g);
+        if (out.size() >= kPreviewMaxGames) break;
+    }
+    return out;
+}
+
+class EmulatorSummaryCard : public brls::Box {
+public:
+    EmulatorSummaryCard(const std::string& iconId,
+                        const std::string& title,
+                        const std::string& desc,
+                        const std::string& badgeText,
+                        ChipTone badgeTone,
+                        NVGcolor color,
+                        std::function<void()> onClick,
+                        std::function<void()> onBack)
+        : iconId_(iconId), color_(hubReadableAccent(color)) {
+        this->setFocusable(true);
+        this->setHideHighlight(true);
+        this->setWidth(272.0f);
+        this->setHeight(186.0f);
+        this->setPadding(16.0f);
+        this->setCornerRadius(style::kRadiusCard);
+        this->setAxis(brls::Axis::COLUMN);
+        this->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
+
+        auto* topRow = new brls::Box();
+        topRow->setAxis(brls::Axis::ROW);
+        topRow->setAlignItems(brls::AlignItems::CENTER);
+        topRow->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
+        topRow->setWidthPercentage(100.0f);
+
+        auto* iconSpacer = new brls::Box();
+        iconSpacer->setWidth(42.0f);
+        iconSpacer->setHeight(42.0f);
+        topRow->addView(iconSpacer);
+
+        if (!badgeText.empty()) {
+            topRow->addView(makeStatusChip(badgeText, badgeTone));
+        }
+        this->addView(topRow);
+
+        auto* textCol = new brls::Box();
+        textCol->setAxis(brls::Axis::COLUMN);
+        textCol->setWidthPercentage(100.0f);
+
+        titleLbl_ = new brls::Label();
+        titleLbl_->setFontSize(style::kFontItemTitle);
+        titleLbl_->setSingleLine(true);
+        titleLbl_->setIsWrapping(false);
+        titleLbl_->setMaxLines(1);
+        titleLbl_->setAutoAnimate(false);
+        titleLbl_->setTextColor(style::textPrimary());
+        titleLbl_->setText(title);
+        textCol->addView(titleLbl_);
+
+        auto* descLbl = new brls::Label();
+        descLbl->setFontSize(style::kFontCaption);
+        descLbl->setMaxLines(2);
+        descLbl->setLineHeight(1.25f);
+        descLbl->setAutoAnimate(false);
+        descLbl->setMarginTop(6.0f);
+        descLbl->setTextColor(style::textSecondary());
+        descLbl->setText(desc);
+        textCol->addView(descLbl);
+
+        this->addView(textCol);
+
+        this->registerClickAction([onClick](brls::View*) {
+            if (onClick) onClick();
+            return true;
+        });
+        if (onBack) {
+            this->registerAction("hints/back"_i18n, brls::ControllerButton::BUTTON_B, [onBack](brls::View*) {
+                onBack();
+                return true;
+            });
+        }
+    }
+
+    void onFocusGained() override {
+        Box::onFocusGained();
+        if (titleLbl_) titleLbl_->setTextColor(style::textAccent());
+    }
+    void onFocusLost() override {
+        Box::onFocusLost();
+        if (titleLbl_) titleLbl_->setTextColor(style::textPrimary());
+    }
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height,
+              brls::Style style, brls::FrameContext* ctx) override {
+        const float targetScale = isFocused() ? style::kFocusScale : 1.0f;
+        scale_ += (targetScale - scale_) * 0.24f;
+        const float targetGlow = isFocused() ? 1.0f : 0.0f;
+        glow_ += (targetGlow - glow_) * 0.24f;
+
+        const float cx = x + width * 0.5f;
+        const float cy = y + height * 0.5f;
+
+        nvgSave(vg);
+        nvgTranslate(vg, cx, cy);
+        nvgScale(vg, scale_, scale_);
+        nvgTranslate(vg, -cx, -cy);
+
+        const NVGcolor accent = ThemeManager::instance().getAccentColor();
+        if (glow_ > 0.01f) {
+            NVGpaint glowPaint = nvgBoxGradient(
+                vg, x - 2.0f, y - 2.0f, width + 4.0f, height + 4.0f,
+                style::kRadiusCard, 8.0f,
+                this->a(hubWithAlpha(accent, static_cast<unsigned char>(90.0f * glow_))),
+                this->a(hubWithAlpha(accent, 0)));
+            nvgBeginPath(vg);
+            nvgRect(vg, x - 12.0f, y - 12.0f, width + 24.0f, height + 24.0f);
+            nvgFillPaint(vg, glowPaint);
+            nvgFill(vg);
+        }
+
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, x, y, width, height, style::kRadiusCard);
+        nvgFillColor(vg, this->a(style::cardBg()));
+        nvgFill(vg);
+
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, x, y, width, height, style::kRadiusCard);
+        if (glow_ > 0.01f) {
+            nvgStrokeColor(vg, this->a(hubWithAlpha(accent, static_cast<unsigned char>(255.0f * glow_))));
+            nvgStrokeWidth(vg, 2.5f);
+        } else {
+            nvgStrokeColor(vg, this->a(style::cardBorder()));
+            nvgStrokeWidth(vg, 1.0f);
+        }
+        nvgStroke(vg);
+
+        // 42x42 icon badge top-left
+        const float ix = x + 16.0f;
+        const float iy = y + 16.0f;
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, ix, iy, 42.0f, 42.0f, 10.0f);
+        nvgFillColor(vg, this->a(hubWithAlpha(color_, style::isLight() ? 32 : 48)));
+        nvgFill(vg);
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, ix, iy, 42.0f, 42.0f, 10.0f);
+        nvgStrokeColor(vg, this->a(hubWithAlpha(color_, 90)));
+        nvgStrokeWidth(vg, 1.0f);
+        nvgStroke(vg);
+        drawVectorIcon(vg, iconId_, ix + 21.0f, iy + 21.0f, 0.58f,
+                       this->a(color_), this->a(nvgRGBA(16, 22, 30, 210)));
+
+        Box::draw(vg, x, y, width, height, style, ctx);
+        nvgRestore(vg);
+    }
+
+private:
+    std::string iconId_;
+    NVGcolor color_;
+    brls::Label* titleLbl_ = nullptr;
+    float scale_ = 1.0f;
+    float glow_ = 0.0f;
+};
 
 } // namespace
 
-RetroConsolesView::RetroConsolesView()
-    : alive_flag_(std::make_shared<std::atomic<bool>>(true)) {
-}
+RetroPane::RetroPane(HubHostCallbacks callbacks)
+    : HubTabPane(std::move(callbacks)),
+      selectedId_(s_lastRetroId),
+      previewImageToken_(std::make_shared<bool>(true)),
+      alive_(std::make_shared<std::atomic<bool>>(true)) {
+    sidebarPanel_ = new HubSidebarPanel(348.0f);
+    sidebarPanel_->setMarginRight(20.0f);
+    this->addView(sidebarPanel_);
 
-RetroConsolesView::~RetroConsolesView() {
-    *alive_flag_ = false;
-}
+    rightPanel_ = new brls::Box();
+    rightPanel_->setAxis(brls::Axis::COLUMN);
+    rightPanel_->setHeightPercentage(100.0f);
+    rightPanel_->setGrow(1.0f);
+    rightPanel_->setShrink(1.0f);
+    this->addView(rightPanel_);
 
-void RetroConsolesView::onContentAvailable() {
-    if (scroll) {
-        scroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
+    banner_ = new HubHeroBanner();
+    rightPanel_->addView(banner_);
+
+    previewContentHost_ = new brls::Box();
+    previewContentHost_->setAxis(brls::Axis::COLUMN);
+    previewContentHost_->setWidthPercentage(100.0f);
+    previewContentHost_->setGrow(1.0f);
+    previewContentHost_->setShrink(1.0f);
+    rightPanel_->addView(previewContentHost_);
+
+    if (selectedId_ != kEmulatorsRowId &&
+        !catalog::RetroCatalogManager::instance().findConsole(selectedId_)) {
+        selectedId_ = "nes";
     }
 
-    config::ConfigManager::instance().setHomebrewSection("retro");
-    if (tabsBox) {
-        tabsBox->clearViews();
-        tabsBox->addView(new SectionTabBar(SectionTab::Retro));
-    }
+    buildSidebar();
+    updateBanner(false);
+    rebuildPreviewCards(false);
+    refreshGameCountsAndStatuses();
 
-    // Section tabs: strict directional navigation (L switches to Homebrew, R switches to PC).
-    this->registerAction("", brls::ControllerButton::BUTTON_LB, [](brls::View*) {
-        hb::showHomebrewSection();
-        return true;
-    }, true);
-    this->registerAction("", brls::ControllerButton::BUTTON_RB, [](brls::View*) {
-        hb::showPcSection();
-        return true;
-    }, true);
-    if (statsHint) {
-        updateHeader();
-        statsHint->addGestureRecognizer(new brls::TapGestureRecognizer(statsHint, [this]() {
-            showUpdateDialog();
-        }));
-    }
-
-    // Register emulators manager action (Y)
-    this->registerAction("app/retro/emulators_action"_i18n, brls::ControllerButton::BUTTON_Y, [](brls::View*) {
-        brls::Application::pushActivity(new RetroEmulatorsView());
-        return true;
-    });
-
-    // Register update action (-)
-    this->registerAction("app/retro/action_update_bases"_i18n, brls::ControllerButton::BUTTON_BACK, [this](brls::View* view) {
-        showUpdateDialog();
-        return true;
-    });
-
-    // The grid, counts and statuses are built in willAppear(), which
-    // pushActivity() calls right after this. Building them here too created a
-    // second set of cards while count jobs still pointed at the first one.
-
-    // Once per launch: bring folders written by older versions to the current
-    // layout, and offer to move PS Vita / Wii U games to their emulators.
+    // Once per launch: legacy Tico layout migration & PS Vita / Wii U move prompt.
     static bool s_checkedLegacyLayout = false;
     if (!s_checkedLegacyLayout) {
         s_checkedLegacyLayout = true;
-        std::shared_ptr<std::atomic<bool>> flag = alive_flag_;
+        auto flag = alive_;
         brls::async([flag]() {
             catalog::retro::migrateLegacyTicoLayout();
             if (catalog::retro::wasLegacyStandaloneOfferAnswered()) return;
@@ -148,120 +358,162 @@ void RetroConsolesView::onContentAvailable() {
     }
 }
 
-void RetroConsolesView::willAppear(bool resetState) {
-    brls::Activity::willAppear(resetState);
-    rebuildGrid();
-    refreshGameCounts();
-    refreshStatuses();
-    updateHeader();
+RetroPane::~RetroPane() {
+    alive_->store(false);
+    if (debounceDelayId_ != 0) {
+        brls::cancelDelay(debounceDelayId_);
+        debounceDelayId_ = 0;
+    }
+    if (previewImageToken_) *previewImageToken_ = false;
 }
 
-void RetroConsolesView::showUpdateDialog() {
-    showRetroCatalogUpdateDialog([this](int updatedCount) {
-        if (updatedCount > 0) {
-            refreshGameCounts();
-            updateHeader();
+void RetroPane::onActivated() {
+    config::ConfigManager::instance().setHomebrewSection("retro");
+    if (!prewarmed_) {
+        prewarmed_ = true;
+        std::vector<std::string> paths;
+        if (!selectedId_.empty()) {
+            paths.push_back(retroBannerArtPathFor(selectedId_));
         }
-    });
+        if (selectedId_ != kEmulatorsRowId) {
+            paths.push_back(retroBannerArtPathFor(kEmulatorsRowId));
+        }
+        for (const auto& c : catalog::RetroCatalogManager::instance().consoles()) {
+            if (c.id != selectedId_) paths.push_back(retroBannerArtPathFor(c.id));
+        }
+        BannerArtCache::instance().prewarm(paths);
+    }
+    refreshData();
 }
 
-// "Systems: 20 • Games in the base: 8214" from the cached bases, not a fixed text.
-void RetroConsolesView::updateHeader() {
-    if (!statsHint) return;
+void RetroPane::onResumePane() {
+    refreshData();
+}
+
+void RetroPane::refreshData() {
+    refreshGameCountsAndStatuses();
+    updateBanner(false);
+    rebuildPreviewCards(false);
+    notifyMetaChanged();
+}
+
+void RetroPane::onThemeChanged() {
+    if (sidebarPanel_) sidebarPanel_->applyTheme();
+    buildSidebar();
+    refreshGameCountsAndStatuses();
+    updateBanner(false);
+    rebuildPreviewCards(false);
+}
+
+std::string RetroPane::headerStats() const {
     auto& mgr = catalog::RetroCatalogManager::instance();
     std::string systems = std::to_string(mgr.consoles().size());
     int games = mgr.getTotalCachedGamesCount();
-    std::string text = games > 0
+    std::string stats = games > 0
         ? brls::getStr("app/retro/consoles_stats_fmt", systems, std::to_string(games))
         : brls::getStr("app/retro/consoles_count_fmt", systems);
-    statsHint->setText(text);
-}
-
-// What each console still needs, shown under its name. Reads the SD card, so off the UI thread.
-void RetroConsolesView::refreshStatuses() {
-    std::shared_ptr<std::atomic<bool>> flag = alive_flag_;
-    std::vector<std::string> ids;
-    for (const auto& c : catalog::RetroCatalogManager::instance().consoles()) ids.push_back(c.id);
-
-    brls::async([this, flag, ids]() {
-        struct Status {
-            std::string id;
-            std::string key;
-            int kind; // 0 ready, 1 attention, 2 neutral
-        };
-        std::vector<Status> statuses;
-        for (const auto& id : ids) {
-            if (!flag->load()) return;
-            catalog::RetroReadiness r = catalog::checkRetroReadiness(id);
-            if (!r.systemFilesReady()) {
-                statuses.push_back({id, id == "psvita" ? "app/retro/card_need_fw" : "app/retro/card_need_bios", 1});
-            } else if (!r.emulatorReady()) {
-                statuses.push_back({id, "app/retro/card_auto_install", 2});
-            } else {
-                statuses.push_back({id, "app/retro/card_ready", 0});
-            }
-        }
-        brls::sync([this, flag, statuses]() {
-            if (!flag->load()) return;
-            auto& mgr = catalog::RetroCatalogManager::instance();
-            bool isLight = ThemeManager::instance().isCurrentThemeLight();
-            for (const auto& st : statuses) {
-                auto it = console_cards_.find(st.id);
-                const auto* info = mgr.findConsole(st.id);
-                if (it == console_cards_.end() || !it->second || !info) continue;
-                std::string runner = info->route == catalog::RetroRoute::Tico ? std::string("Tico") : mgr.getRunnerLabel(st.id);
-                // "1990 · Tico" as the description; readiness as a colored chip by the count
-                it->second->setDesc(joinDescParts({info->release_year, runner}));
-                NVGcolor fg, bg;
-                if (st.kind == 0) {
-                    fg = isLight ? nvgRGB(22, 120, 60) : nvgRGB(110, 220, 150);
-                    bg = isLight ? nvgRGBA(38, 166, 91, 34) : nvgRGBA(76, 217, 100, 40);
-                } else if (st.kind == 1) {
-                    fg = isLight ? nvgRGB(176, 70, 0) : nvgRGB(255, 185, 90);
-                    bg = isLight ? nvgRGBA(245, 124, 0, 34) : nvgRGBA(255, 160, 50, 44);
-                } else {
-                    // Emulator installs itself on first download: the usual case, no chip
-                    it->second->setStatus("", fg, bg);
-                    continue;
-                }
-                it->second->setStatus(brls::getStr(st.key), fg, bg);
-            }
-        });
+    return style::headerMeta(stats, {
+        style::buttonHint(brls::ControllerButton::BUTTON_BACK, "app/header_hint/refresh"_i18n)
     });
 }
 
-void RetroConsolesView::refreshGameCounts() {
-    auto& mgr = catalog::RetroCatalogManager::instance();
-    for (const auto& c : mgr.consoles()) {
-        std::shared_ptr<std::atomic<bool>> flag = alive_flag_;
-        std::string cid = c.id;
+std::string RetroPane::searchHintLabel() const { return "app/actions/search"_i18n; }
+std::string RetroPane::secondaryHintLabel() const { return "app/retro/emulators_action"_i18n; }
+std::string RetroPane::refreshHintLabel() const { return "app/retro/action_update_bases"_i18n; }
 
-        brls::async([this, flag, cid, &mgr]() {
-            int count = mgr.getCachedGameCount(cid);
-            if (flag->load()) {
-                brls::sync([this, flag, cid, count]() {
-                    if (!flag->load()) return;
-                    // Look the card up now: the grid may have been rebuilt
-                    // (and the old cards freed) while the count was computed.
-                    auto it = console_cards_.find(cid);
-                    if (it == console_cards_.end() || !it->second) return;
-                    CollectionCard* card = it->second;
-                    if (count > 0) {
-                        card->setCountText(util::pluralize("app/plural/games", count));
-                    } else {
-                        card->setCountText("app/retro/catalog_badge"_i18n);
-                    }
-                });
+void RetroPane::handleSecondary() {
+    brls::Application::pushActivity(new RetroEmulatorsView());
+}
+
+void RetroPane::handleRefresh() {
+    showUpdateDialog();
+}
+
+void RetroPane::handleSearch() {
+    auto alive = alive_;
+    std::string initialCid = selectedId_;
+    ui::openTextInput([alive, initialCid](std::string query) {
+        if (!alive->load()) return;
+        std::string trimmed = query;
+        while (!trimmed.empty() && trimmed.front() == ' ') trimmed.erase(trimmed.begin());
+        while (!trimmed.empty() && trimmed.back() == ' ') trimmed.pop_back();
+        if (trimmed.empty()) return;
+
+        auto& mgr = catalog::RetroCatalogManager::instance();
+        const catalog::RetroConsoleInfo* target = nullptr;
+        if (initialCid != kEmulatorsRowId) {
+            target = mgr.findConsole(initialCid);
+        }
+        if (!target) {
+            for (const auto& c : mgr.consoles()) {
+                if (mgr.isConsoleCatalogCached(c.id)) {
+                    target = &c;
+                    break;
+                }
             }
-        });
+        }
+        if (!target && !mgr.consoles().empty()) {
+            target = &mgr.consoles().front();
+        }
+        if (!target) return;
+
+        catalog::FilterSortState st;
+        st.searchQuery = trimmed;
+        brls::Application::pushActivity(new RetroCatalogView(*target, st, trimmed));
+    }, "app/actions/search"_i18n, "app/retro/search_by_title"_i18n, 64, "");
+}
+
+brls::View* RetroPane::defaultFocusView() {
+    auto it = sidebarRows_.find(selectedId_);
+    if (it != sidebarRows_.end() && it->second) return it->second;
+    return sidebarOrder_.empty() ? nullptr : sidebarOrder_[0];
+}
+
+void RetroPane::returnFocusToSidebar() {
+    if (brls::View* v = defaultFocusView()) {
+        brls::Application::giveFocus(v);
     }
 }
 
-void RetroConsolesView::rebuildGrid() {
-    if (!listBox) return;
-    listBox->clearViews();
-    console_cards_.clear();
-    grid_.clear();
+void RetroPane::buildSidebar() {
+    if (!sidebarPanel_ || !sidebarPanel_->list()) return;
+    brls::Box* list = sidebarPanel_->list();
+
+    const bool hadFocus = hubIsDescendantOf(brls::Application::getCurrentFocus(), sidebarPanel_);
+    if (hadFocus) brls::Application::giveFocus(nullptr);
+
+    list->clearViews();
+    sidebarRows_.clear();
+    sidebarOrder_.clear();
+
+    // Section 0: Management (Emulators & BIOS)
+    list->addView(makeSidebarSectionHeader("app/retro/sec_manage"_i18n));
+    {
+        auto* emuRow = new HubSidebarRow(
+            "retro_emulators",
+            "app/retro/emulators_bios_row"_i18n,
+            "…",
+            ThemeManager::instance().getAccentColor(),
+            true,
+            [this]() { selectItem(kEmulatorsRowId, false); },
+            []() { brls::Application::pushActivity(new RetroEmulatorsView()); },
+            [this]() {
+                selectItem(kEmulatorsRowId, true);
+                if (auto it = sidebarRows_.find(kEmulatorsRowId); it != sidebarRows_.end() && it->second) {
+                    brls::Application::giveFocus(it->second);
+                }
+            }
+        );
+        emuRow->setSelected(selectedId_ == kEmulatorsRowId);
+        emuRow->setRightNavigationHandler([this]() -> brls::View* {
+            flushPreviewCards(false);
+            if (!previewCards_.empty()) return previewCards_[0];
+            return banner_ ? banner_->button() : nullptr;
+        });
+        sidebarRows_[kEmulatorsRowId] = emuRow;
+        sidebarOrder_.push_back(emuRow);
+        list->addView(emuRow);
+    }
 
     auto& mgr = catalog::RetroCatalogManager::instance();
     const auto& consoles = mgr.consoles();
@@ -269,106 +521,644 @@ void RetroConsolesView::rebuildGrid() {
     struct BrandSection {
         std::string brand;
         std::string title;
-        NVGcolor color;
     };
-
-    std::string nintendoTitle = brls::getStr("app/retro/section_nintendo");
-    if (nintendoTitle.empty() || nintendoTitle == "app/retro/section_nintendo") nintendoTitle = "Nintendo";
-    std::string sonyTitle = brls::getStr("app/retro/section_sony");
-    if (sonyTitle.empty() || sonyTitle == "app/retro/section_sony") sonyTitle = "Sony PlayStation";
-    std::string segaTitle = brls::getStr("app/retro/section_sega");
-    if (segaTitle.empty() || segaTitle == "app/retro/section_sega") segaTitle = "Sega";
-
-    bool isLightConsoles = ThemeManager::instance().isCurrentThemeLight();
-
-    std::vector<BrandSection> sections = {
-        {"Nintendo", nintendoTitle, isLightConsoles ? nvgRGB(210, 20, 20) : nvgRGBA(230, 0, 18, 240)},
-        {"Sony",     sonyTitle,     isLightConsoles ? nvgRGB(2, 132, 199) : nvgRGBA(33, 150, 243, 240)},
-        {"Sega",     segaTitle,     isLightConsoles ? nvgRGB(13, 148, 136) : nvgRGBA(0, 224, 165, 240)}
+    const std::vector<BrandSection> sections = {
+        {"Nintendo", "app/retro/section_nintendo"_i18n},
+        {"Sony",     "app/retro/section_sony"_i18n},
+        {"Sega",     "app/retro/section_sega"_i18n}
     };
 
     for (const auto& sec : sections) {
-        listBox->addView(createSectionDivider(sec.title, sec.color));
-
-        brls::Box* currentRow = nullptr;
-        std::vector<CollectionCard*> currentGridRow;
+        list->addView(makeSidebarDivider());
+        list->addView(makeSidebarSectionHeader(sec.title));
 
         for (const auto& c : consoles) {
             if (c.brand != sec.brand) continue;
+            const std::string cid = c.id;
+            const catalog::RetroConsoleInfo cInfo = c;
+            int cached = mgr.getCachedGameCount(cid);
+            std::string countStr = cached > 0 ? std::to_string(cached) : "—";
 
-            if (currentGridRow.empty()) {
-                currentRow = new brls::Box();
-                currentRow->setAxis(brls::Axis::ROW);
-                currentRow->setJustifyContent(brls::JustifyContent::FLEX_START);
-                currentRow->setWidthPercentage(100.0f);
-                currentRow->setMarginBottom(12.0f);
-                listBox->addView(currentRow);
-            }
-
-            int cached = mgr.getCachedGameCount(c.id);
-            std::string countStr = (cached > 0) ? util::pluralize("app/plural/games", cached) : "app/retro/catalog_badge"_i18n;
-
-            // The status ("ready", "needs a BIOS"...) is added by refreshStatuses().
-            std::string runner = (c.route == catalog::RetroRoute::Tico) ? std::string("Tico") : mgr.getRunnerLabel(c.id);
-            std::string desc = joinDescParts({c.release_year, runner});
-
-            catalog::RetroConsoleInfo cInfo = c;
-            CollectionCard* card = new CollectionCard(
-                c.id,
+            auto* row = new HubSidebarRow(
+                cid,
                 c.name,
-                desc,
                 countStr,
                 c.color,
-                [cInfo]() {
-                    brls::Application::pushActivity(new RetroCatalogView(cInfo));
-                }
+                false,
+                [this, cid]() { selectItem(cid, false); },
+                [cInfo]() { brls::Application::pushActivity(new RetroCatalogView(cInfo)); },
+                [this, cid]() {
+                    selectItem(cid, true);
+                    if (auto it = sidebarRows_.find(cid); it != sidebarRows_.end() && it->second) {
+                        brls::Application::giveFocus(it->second);
+                    }
+                },
+                true
             );
-
-
-            if (currentGridRow.size() < 3) {
-                card->setMarginRight(16.0f);
-            }
-
-            console_cards_[c.id] = card;
-            currentRow->addView(card);
-            currentGridRow.push_back(card);
-
-            if (currentGridRow.size() == 4) {
-                grid_.push_back(currentGridRow);
-                currentGridRow.clear();
-                currentRow = nullptr;
-            }
-        }
-
-        if (!currentGridRow.empty() && currentRow) {
-            grid_.push_back(currentGridRow);
+            row->setSelected(selectedId_ == cid);
+            row->setRightNavigationHandler([this]() -> brls::View* {
+                flushPreviewCards(false);
+                if (!previewCards_.empty()) return previewCards_[0];
+                return banner_ ? banner_->button() : nullptr;
+            });
+            sidebarRows_[cid] = row;
+            sidebarOrder_.push_back(row);
+            list->addView(row);
         }
     }
 
-    // Configure directional navigation routes
-    for (size_t r = 0; r < grid_.size(); ++r) {
-        for (size_t c = 0; c < grid_[r].size(); ++c) {
-            CollectionCard* card = grid_[r][c];
-            if (!card) continue;
+    for (size_t i = 0; i < sidebarOrder_.size(); ++i) {
+        HubSidebarRow* row = sidebarOrder_[i];
+        if (!row) continue;
+        row->setCustomNavigationRoute(brls::FocusDirection::UP,
+            (i > 0) ? static_cast<brls::View*>(sidebarOrder_[i - 1]) : nullptr);
+        row->setCustomNavigationRoute(brls::FocusDirection::DOWN,
+            (i + 1 < sidebarOrder_.size()) ? static_cast<brls::View*>(sidebarOrder_[i + 1]) : nullptr);
+        row->setCustomNavigationRoute(brls::FocusDirection::LEFT, nullptr);
+    }
+    updateRightNavigationRoutes();
+    if (hadFocus) returnFocusToSidebar();
+}
 
-            if (r > 0) {
-                size_t targetCol = std::min(c, grid_[r - 1].size() - 1);
-                card->setCustomNavigationRoute(brls::FocusDirection::UP, grid_[r - 1][targetCol]);
-            }
-            if (r + 1 < grid_.size()) {
-                size_t targetCol = std::min(c, grid_[r + 1].size() - 1);
-                card->setCustomNavigationRoute(brls::FocusDirection::DOWN, grid_[r + 1][targetCol]);
-            }
-            if (c > 0) {
-                card->setCustomNavigationRoute(brls::FocusDirection::LEFT, grid_[r][c - 1]);
-            }
-            if (c + 1 < grid_[r].size()) {
-                card->setCustomNavigationRoute(brls::FocusDirection::RIGHT, grid_[r][c + 1]);
-            }
+void RetroPane::selectItem(const std::string& id, bool immediate) {
+    const bool changed = (selectedId_ != id);
+    if (!changed && !immediate && !previewCardsPending_) return;
+
+    if (changed) {
+        if (auto itOld = sidebarRows_.find(selectedId_); itOld != sidebarRows_.end() && itOld->second) {
+            itOld->second->setSelected(false);
+        }
+        selectedId_ = id;
+        s_lastRetroId = id;
+        if (auto itNew = sidebarRows_.find(selectedId_); itNew != sidebarRows_.end() && itNew->second) {
+            itNew->second->setSelected(true);
         }
     }
 
-    util::logLine("RetroConsolesView: successfully built grid with " + std::to_string(grid_.size()) + " rows");
+    updateBanner(changed);
+
+    if (debounceDelayId_ != 0) {
+        brls::cancelDelay(debounceDelayId_);
+        debounceDelayId_ = 0;
+    }
+
+    if (immediate) {
+        previewCardsPending_ = false;
+        ++previewDebounceGen_;
+        rebuildPreviewCards(false);
+        return;
+    }
+
+    previewCardsPending_ = true;
+    const uint64_t gen = ++previewDebounceGen_;
+    auto flag = alive_;
+    debounceDelayId_ = brls::delay(kDebounceMs, [this, flag, gen, id]() {
+        if (!flag->load()) return;
+        debounceDelayId_ = 0;
+        if (gen != previewDebounceGen_ || selectedId_ != id) return;
+        previewCardsPending_ = false;
+        rebuildPreviewCards(true);
+    });
+}
+
+void RetroPane::flushPreviewCards(bool animateFade) {
+    if (!previewCardsPending_) return;
+    if (debounceDelayId_ != 0) {
+        brls::cancelDelay(debounceDelayId_);
+        debounceDelayId_ = 0;
+    }
+    previewCardsPending_ = false;
+    ++previewDebounceGen_;
+    rebuildPreviewCards(animateFade);
+}
+
+void RetroPane::loadConsolePreviewAsync(const std::string& cid) {
+    if (previewLoading_.count(cid)) return;
+    if (!catalog::RetroCatalogManager::instance().isConsoleCatalogCached(cid)) {
+        RetroPreviewData d;
+        d.loaded = true;
+        d.hasCache = false;
+        d.gameCount = 0;
+        previewCache_[cid] = std::move(d);
+        return;
+    }
+
+    previewLoading_.insert(cid);
+    auto flag = alive_;
+    brls::async([this, flag, cid]() {
+        std::vector<Game> games;
+        bool ok = catalog::RetroCatalogManager::instance().loadConsoleGames(cid, games, false);
+        RetroPreviewData data;
+        data.loaded = true;
+        data.hasCache = ok && !games.empty();
+        data.gameCount = static_cast<int>(games.size());
+        if (data.hasCache) {
+            data.topGames = pickTopRetroPreview(games);
+        }
+        brls::sync([this, flag, cid, data = std::move(data)]() mutable {
+            if (!flag->load()) return;
+            previewLoading_.erase(cid);
+            previewCache_[cid] = std::move(data);
+            if (auto itRow = sidebarRows_.find(cid); itRow != sidebarRows_.end() && itRow->second) {
+                int cnt = previewCache_[cid].gameCount;
+                itRow->second->setCountText(cnt > 0 ? std::to_string(cnt) : "—");
+            }
+            if (selectedId_ == cid) {
+                updateBanner(false);
+                rebuildPreviewCards(true);
+            }
+            notifyMetaChanged();
+        });
+    });
+}
+
+void RetroPane::refreshGameCountsAndStatuses() {
+    auto flag = alive_;
+    std::vector<std::string> ids;
+    for (const auto& c : catalog::RetroCatalogManager::instance().consoles()) ids.push_back(c.id);
+
+    brls::async([this, flag, ids]() {
+        auto& retroMgr = catalog::RetroCatalogManager::instance();
+        auto& emuMgr = catalog::RetroEmulatorManager::instance();
+
+        struct ConsoleSnap {
+            std::string id;
+            int count = -1;
+            int readiness = 2; // 0 ready, 1 warn, 2 auto
+        };
+        std::vector<ConsoleSnap> snaps;
+        snaps.reserve(ids.size());
+        for (const auto& id : ids) {
+            if (!flag->load()) return;
+            ConsoleSnap s;
+            s.id = id;
+            s.count = retroMgr.getCachedGameCount(id);
+            catalog::RetroReadiness r = catalog::checkRetroReadiness(id);
+            if (!r.systemFilesReady()) s.readiness = 1;
+            else if (!r.emulatorReady()) s.readiness = 2;
+            else s.readiness = 0;
+            snaps.push_back(std::move(s));
+        }
+
+        // Summary count for Emulators & BIOS row
+        int emuInstalled = 0;
+        int emuTotal = 0;
+        for (const auto& p : emuMgr.getPackages()) {
+            if (p.id != "tico" && p.category != "tico_module" && p.id != "vita3k" && p.id != "cemu") continue;
+            ++emuTotal;
+            if (emuMgr.isInstalled(p.id)) ++emuInstalled;
+        }
+        int missingBios = 0;
+        for (const auto& f : catalog::checkAllSystemFiles()) {
+            if (!f.present && !f.optional) ++missingBios;
+        }
+
+        brls::sync([this, flag, snaps = std::move(snaps), emuInstalled, emuTotal, missingBios]() {
+            if (!flag->load()) return;
+            for (const auto& s : snaps) {
+                readinessCache_[s.id] = s.readiness;
+                auto it = sidebarRows_.find(s.id);
+                if (it == sidebarRows_.end() || !it->second) continue;
+                if (s.count > 0) {
+                    it->second->setCountText(std::to_string(s.count));
+                } else {
+                    it->second->setCountText("—");
+                }
+                if (s.readiness == 0) {
+                    it->second->setStatusDot(true, style::stateOk());
+                } else if (s.readiness == 1) {
+                    it->second->setStatusDot(true, style::stateWarn());
+                } else {
+                    it->second->setStatusDot(false);
+                }
+            }
+            if (auto itEmu = sidebarRows_.find(kEmulatorsRowId); itEmu != sidebarRows_.end() && itEmu->second) {
+                itEmu->second->setCountText(std::to_string(emuInstalled) + "/" + std::to_string(emuTotal));
+                if (missingBios > 0) {
+                    itEmu->second->setStatusDot(true, style::stateWarn());
+                } else if (emuInstalled == emuTotal && emuTotal > 0) {
+                    itEmu->second->setStatusDot(true, style::stateOk());
+                } else {
+                    itEmu->second->setStatusDot(false);
+                }
+            }
+            if (selectedId_ == kEmulatorsRowId || readinessCache_.count(selectedId_)) {
+                updateBanner(false);
+                if (selectedId_ == kEmulatorsRowId) {
+                    rebuildPreviewCards(false);
+                }
+            }
+            notifyMetaChanged();
+        });
+    });
+}
+
+void RetroPane::updateBanner(bool animateCrossfade) {
+    if (!banner_) return;
+
+    HubHeroBanner::Content content;
+    if (selectedId_ == kEmulatorsRowId) {
+        auto& emuMgr = catalog::RetroEmulatorManager::instance();
+        const auto& packages = emuMgr.getPackages();
+        int ticoModInstalled = 0, ticoModTotal = 0;
+        for (const auto& p : packages) {
+            if (p.category == "tico_module") {
+                ++ticoModTotal;
+                if (emuMgr.isInstalled(p.id)) ++ticoModInstalled;
+            }
+        }
+        const bool ticoInstalled = emuMgr.isInstalled("tico");
+        int sysMissingReq = 0;
+        for (const auto& f : catalog::checkAllSystemFiles()) {
+            if (!f.present && !f.optional) ++sysMissingReq;
+        }
+
+        content.iconId = "retro_emulators";
+        content.artResPath = retroBannerArtPathFor(kEmulatorsRowId);
+        content.title = "app/retro/emulators_title"_i18n;
+        content.desc = "app/retro/emu_summary_desc"_i18n;
+        content.baseColor = ThemeManager::instance().getAccentColor();
+        content.chips.push_back({ticoInstalled ? ("Tico · " + "app/retro/emulator_installed"_i18n) : "Tico", ChipTone::OnBanner});
+        content.chips.push_back({std::to_string(ticoModInstalled) + "/" + std::to_string(ticoModTotal) + " " + "app/retro/emu_modules_short"_i18n, ChipTone::OnBanner});
+        if (sysMissingReq > 0) {
+            content.chips.push_back({brls::getStr("app/retro/emu_missing_bios_chip", std::to_string(sysMissingReq)), ChipTone::OnBannerGold});
+        }
+        content.ctaText = "app/retro/open_manager_btn"_i18n + "  \u2192";
+        content.onCta = []() { brls::Application::pushActivity(new RetroEmulatorsView(EmulatorGroup::Tico)); };
+        content.onBack = [this]() { returnFocusToSidebar(); };
+    } else {
+        auto& mgr = catalog::RetroCatalogManager::instance();
+        const catalog::RetroConsoleInfo* info = mgr.findConsole(selectedId_);
+        if (!info) return;
+
+        const catalog::RetroConsoleInfo cInfo = *info;
+        const std::string cid = cInfo.id;
+
+        auto itPrev = previewCache_.find(cid);
+        int gameCount = mgr.getCachedGameCount(cid);
+        if (itPrev != previewCache_.end() && itPrev->second.gameCount > 0) {
+            gameCount = itPrev->second.gameCount;
+        }
+
+        content.iconId = cid;
+        content.artResPath = retroBannerArtPathFor(cid);
+        content.title = cInfo.name;
+        std::string targetDir = mgr.getTargetDir(cid);
+        content.desc = joinParts({
+            brls::getStr("app/retro/save_folder_fmt", targetDir),
+            cInfo.route == catalog::RetroRoute::Tico ? "app/retro/hero_tico_hint"_i18n : ""
+        });
+        content.baseColor = cInfo.color;
+        content.chips.push_back({
+            gameCount > 0 ? util::pluralize("app/plural/games", gameCount) : "app/retro/catalog_badge"_i18n,
+            ChipTone::OnBanner
+        });
+        if (!cInfo.release_year.empty()) {
+            content.chips.push_back({cInfo.release_year, ChipTone::OnBanner});
+        }
+        std::string runner = (cInfo.route == catalog::RetroRoute::Tico)
+            ? std::string("Tico") + (cInfo.tico_recommended_core.empty() ? "" : " · " + cInfo.tico_recommended_core)
+            : mgr.getRunnerLabel(cid);
+        if (!runner.empty()) {
+            content.chips.push_back({runner, ChipTone::OnBanner});
+        }
+        auto itReady = readinessCache_.find(cid);
+        if (itReady != readinessCache_.end()) {
+            if (itReady->second == 0) {
+                content.chips.push_back({"app/retro/card_ready"_i18n, ChipTone::OnBanner});
+            } else if (itReady->second == 1) {
+                content.chips.push_back({
+                    cid == "psvita" ? "app/retro/card_need_fw"_i18n : "app/retro/card_need_bios"_i18n,
+                    ChipTone::OnBannerGold
+                });
+            }
+        }
+        content.ctaText = "app/collections/open_all"_i18n + "  \u2192";
+        content.onCta = [cInfo]() { brls::Application::pushActivity(new RetroCatalogView(cInfo)); };
+        content.onBack = [this]() { returnFocusToSidebar(); };
+    }
+
+    banner_->setContent(content, animateCrossfade);
+    updateRightNavigationRoutes();
+}
+
+void RetroPane::buildEmulatorSummaryCards() {
+    auto& emuMgr = catalog::RetroEmulatorManager::instance();
+    const auto& packages = emuMgr.getPackages();
+
+    int ticoModInstalled = 0, ticoModTotal = 0;
+    for (const auto& p : packages) {
+        if (p.category == "tico_module") {
+            ++ticoModTotal;
+            if (emuMgr.isInstalled(p.id)) ++ticoModInstalled;
+        }
+    }
+    const bool ticoInstalled = emuMgr.isInstalled("tico");
+    const bool vitaInstalled = emuMgr.isInstalled("vita3k");
+    const bool cemuInstalled = emuMgr.isInstalled("cemu");
+    const int standaloneInstalled = (vitaInstalled ? 1 : 0) + (cemuInstalled ? 1 : 0);
+
+    int sysPresent = 0, sysMissingReq = 0, sysTotal = 0;
+    for (const auto& f : catalog::checkAllSystemFiles()) {
+        ++sysTotal;
+        if (f.present) ++sysPresent;
+        else if (!f.optional) ++sysMissingReq;
+    }
+
+    previewContentHost_->addView(makeHubSectionHeading("app/retro/emu_groups_heading"_i18n, ThemeManager::instance().getAccentColor()));
+
+    auto* row = new brls::Box();
+    row->setAxis(brls::Axis::ROW);
+    row->setJustifyContent(brls::JustifyContent::FLEX_START);
+    row->setAlignItems(brls::AlignItems::FLEX_START);
+    row->setWidthPercentage(100.0f);
+
+    auto* c0 = new EmulatorSummaryCard(
+        "retro_tico",
+        "app/retro/emu_group_tico"_i18n,
+        "app/retro/tico_emu_desc_modules"_i18n,
+        std::to_string(ticoModInstalled + (ticoInstalled ? 1 : 0)) + "/" + std::to_string(ticoModTotal + 1),
+        (ticoInstalled && ticoModInstalled == ticoModTotal) ? ChipTone::Ok : ChipTone::Accent,
+        nvgRGB(124, 58, 237),
+        []() { brls::Application::pushActivity(new RetroEmulatorsView(EmulatorGroup::Tico)); },
+        [this]() { returnFocusToSidebar(); }
+    );
+    c0->setMarginRight(14.0f);
+
+    auto* c1 = new EmulatorSummaryCard(
+        "retro_standalone",
+        "app/retro/emu_group_standalone"_i18n,
+        "PS Vita (Vita3K) · Wii U (Cemu)",
+        std::to_string(standaloneInstalled) + "/2",
+        standaloneInstalled == 2 ? ChipTone::Ok : ChipTone::Neutral,
+        nvgRGB(2, 132, 199),
+        []() { brls::Application::pushActivity(new RetroEmulatorsView(EmulatorGroup::Standalone)); },
+        [this]() { returnFocusToSidebar(); }
+    );
+    c1->setMarginRight(14.0f);
+
+    auto* c2 = new EmulatorSummaryCard(
+        "retro_bios",
+        "app/retro/emu_group_bios"_i18n,
+        "app/retro/tico_bios_desc"_i18n,
+        sysMissingReq > 0
+            ? brls::getStr("app/retro/emu_missing_bios_chip", std::to_string(sysMissingReq))
+            : (std::to_string(sysPresent) + "/" + std::to_string(sysTotal)),
+        sysMissingReq > 0 ? ChipTone::Warn : ChipTone::Ok,
+        nvgRGB(217, 70, 120),
+        []() { brls::Application::pushActivity(new RetroEmulatorsView(EmulatorGroup::SystemFiles)); },
+        [this]() { returnFocusToSidebar(); }
+    );
+
+    previewCards_.push_back(c0);
+    previewCards_.push_back(c1);
+    previewCards_.push_back(c2);
+    row->addView(c0);
+    row->addView(c1);
+    row->addView(c2);
+    previewContentHost_->addView(row);
+}
+
+void RetroPane::rebuildPreviewCards(bool animateFade) {
+    if (!previewContentHost_) return;
+
+    if (previewImageToken_) *previewImageToken_ = false;
+    previewImageToken_ = std::make_shared<bool>(true);
+
+    brls::View* curFocus = brls::Application::getCurrentFocus();
+    const bool focusWasInCards = hubIsDescendantOf(curFocus, previewContentHost_);
+    int focusedCardIdx = -1;
+    if (focusWasInCards) {
+        for (size_t i = 0; i < previewCards_.size(); ++i) {
+            if (curFocus == previewCards_[i]) {
+                focusedCardIdx = static_cast<int>(i);
+                break;
+            }
+        }
+        returnFocusToSidebar();
+    }
+
+    previewCards_.clear();
+    previewContentHost_->clearViews();
+
+    if (selectedId_ == kEmulatorsRowId) {
+        buildEmulatorSummaryCards();
+    } else {
+        auto& mgr = catalog::RetroCatalogManager::instance();
+        const catalog::RetroConsoleInfo* info = mgr.findConsole(selectedId_);
+        if (!info) return;
+
+        const catalog::RetroConsoleInfo cInfo = *info;
+        const std::string cid = cInfo.id;
+
+        auto itPrev = previewCache_.find(cid);
+        const bool isCached = mgr.isConsoleCatalogCached(cid);
+        if (isCached && (itPrev == previewCache_.end() || !itPrev->second.loaded)) {
+            loadConsolePreviewAsync(cid);
+        }
+
+        previewContentHost_->addView(makeHubSectionHeading("app/collections/preview_heading"_i18n, hubReadableAccent(cInfo.color)));
+
+        if (!isCached) {
+            auto* empty = new EmptyState();
+            empty->setPaddingBottom(8.0f);
+            empty->setContent(DashboardIcon::Kind::Download,
+                              "app/retro/not_cached_title"_i18n,
+                              "app/retro/not_cached_sub"_i18n,
+                              "app/retro/download_and_open"_i18n,
+                              [cInfo]() { brls::Application::pushActivity(new RetroCatalogView(cInfo)); });
+            empty->registerAction("hints/back"_i18n, brls::ControllerButton::BUTTON_B, [this](brls::View*) {
+                returnFocusToSidebar();
+                return true;
+            });
+            previewCards_.push_back(empty->actionView());
+            previewContentHost_->addView(empty);
+        } else if (itPrev == previewCache_.end() || !itPrev->second.loaded) {
+            auto* loadingBox = new brls::Box();
+            loadingBox->setGrow(1.0f);
+            loadingBox->setAlignItems(brls::AlignItems::CENTER);
+            loadingBox->setJustifyContent(brls::JustifyContent::CENTER);
+            auto* lbl = new brls::Label();
+            lbl->setFontSize(style::kFontBody);
+            lbl->setTextColor(style::textSecondary());
+            lbl->setText("app/common/loading"_i18n);
+            loadingBox->addView(lbl);
+            previewContentHost_->addView(loadingBox);
+        } else if (itPrev->second.topGames.empty()) {
+            auto* empty = new EmptyState();
+            empty->setPaddingBottom(8.0f);
+            empty->setContent(DashboardIcon::Kind::GameCards,
+                              "app/empty/collection_title"_i18n,
+                              "app/retro/not_cached_sub"_i18n);
+            empty->setFocusable(false);
+            previewContentHost_->addView(empty);
+        } else {
+            auto* row = new brls::Box();
+            row->setAxis(brls::Axis::ROW);
+            row->setJustifyContent(brls::JustifyContent::FLEX_START);
+            row->setAlignItems(brls::AlignItems::FLEX_START);
+            row->setWidthPercentage(100.0f);
+            row->setHeight(308.0f);
+
+            const auto& games = itPrev->second.topGames;
+            for (size_t i = 0; i < games.size(); ++i) {
+                const bool onSd = catalog::InstalledRetroGames::instance().isInstalled(games[i].topic_id);
+                auto* card = new HubGamePreviewCard(
+                    games[i],
+                    static_cast<int>(i),
+                    previewImageToken_,
+                    true, // FIT cover scaling for retro boxarts
+                    cid,
+                    onSd,
+                    nullptr,
+                    [this]() { returnFocusToSidebar(); }
+                );
+                if (i + 1 < kPreviewMaxGames) card->setMarginRight(14.0f);
+                previewCards_.push_back(card);
+                row->addView(card);
+            }
+            previewContentHost_->addView(row);
+        }
+    }
+
+    updateRightNavigationRoutes();
+
+    if (focusWasInCards) {
+        if (!previewCards_.empty()) {
+            int idx = (focusedCardIdx >= 0)
+                ? std::min(focusedCardIdx, static_cast<int>(previewCards_.size()) - 1)
+                : 0;
+            brls::Application::giveFocus(previewCards_[static_cast<size_t>(idx)]);
+        } else if (banner_ && banner_->button()) {
+            brls::Application::giveFocus(banner_->button());
+        }
+    }
+
+    if (animateFade && previewContentHost_) {
+        previewContentHost_->alpha.stop();
+        previewContentHost_->alpha.reset(0.0f);
+        previewContentHost_->alpha.addStep(1.0f, 90, brls::EasingFunction::quadraticOut);
+        previewContentHost_->alpha.start();
+    }
+}
+
+void RetroPane::updateRightNavigationRoutes() {
+    brls::View* activeRow = defaultFocusView();
+    brls::View* primaryActionBtn = banner_ ? banner_->button() : nullptr;
+
+    if (primaryActionBtn) {
+        primaryActionBtn->setCustomNavigationRoute(brls::FocusDirection::LEFT, activeRow);
+        primaryActionBtn->setCustomNavigationRoute(brls::FocusDirection::DOWN,
+            !previewCards_.empty() ? static_cast<brls::View*>(previewCards_[0]) : nullptr);
+        primaryActionBtn->setCustomNavigationRoute(brls::FocusDirection::UP, nullptr);
+        primaryActionBtn->setCustomNavigationRoute(brls::FocusDirection::RIGHT, nullptr);
+    }
+
+    for (size_t i = 0; i < previewCards_.size(); ++i) {
+        brls::View* card = previewCards_[i];
+        if (!card || !card->isFocusable()) continue;
+        card->setCustomNavigationRoute(brls::FocusDirection::UP, primaryActionBtn);
+        card->setCustomNavigationRoute(brls::FocusDirection::DOWN, nullptr);
+        card->setCustomNavigationRoute(brls::FocusDirection::LEFT,
+            (i > 0) ? static_cast<brls::View*>(previewCards_[i - 1]) : activeRow);
+        card->setCustomNavigationRoute(brls::FocusDirection::RIGHT,
+            (i + 1 < previewCards_.size()) ? static_cast<brls::View*>(previewCards_[i + 1]) : nullptr);
+    }
+}
+
+void RetroPane::showUpdateDialog() {
+    auto alive = alive_;
+    showRetroCatalogUpdateDialog([this, alive](int updatedCount) {
+        if (!alive || !alive->load()) return;
+        if (updatedCount > 0) {
+            previewCache_.clear();
+            refreshData();
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Compatibility Activity wrapper
+// ---------------------------------------------------------------------------
+
+brls::View* RetroConsolesView::createContentView() {
+    auto* root = new brls::Box();
+    root->setAxis(brls::Axis::COLUMN);
+    root->setPadding(20.0f, 32.0f, 12.0f, 32.0f);
+    root->setGrow(1.0f);
+
+    auto* topbar = new brls::Box();
+    topbar->setAxis(brls::Axis::ROW);
+    topbar->setAlignItems(brls::AlignItems::CENTER);
+    topbar->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
+    topbar->setWidthPercentage(100.0f);
+    topbar->setHeight(56.0f);
+    topbar->setMarginBottom(10.0f);
+
+    tabsBox_ = new brls::Box();
+    tabsBox_->setAxis(brls::Axis::ROW);
+    tabsBox_->setAlignItems(brls::AlignItems::CENTER);
+    tabsBox_->addView(new SectionTabBar(SectionTab::Retro));
+    topbar->addView(tabsBox_);
+
+    statsHint_ = new brls::Label();
+    statsHint_->setFontSize(15.0f);
+    statsHint_->setSingleLine(true);
+    statsHint_->setTextColor(style::textSecondary());
+    topbar->addView(statsHint_);
+    root->addView(topbar);
+
+    pane_ = new RetroPane({
+        [this]() { syncChrome(); },
+        nullptr
+    });
+    root->addView(pane_);
+
+    auto* frame = new brls::AppletFrame(root);
+    frame->setHeaderVisibility(brls::Visibility::GONE);
+    frame->setFooterVisibility(brls::Visibility::VISIBLE);
+    return frame;
+}
+
+void RetroConsolesView::onContentAvailable() {
+    registerAction("", brls::ControllerButton::BUTTON_LB, [](brls::View*) {
+        return true;
+    }, true);
+    registerAction("", brls::ControllerButton::BUTTON_RB, [](brls::View*) {
+        hb::showPcSection();
+        return true;
+    }, true);
+    registerAction("app/actions/search"_i18n, brls::ControllerButton::BUTTON_X, [this](brls::View*) {
+        if (pane_) pane_->handleSearch();
+        return true;
+    });
+    registerAction("app/retro/emulators_action"_i18n, brls::ControllerButton::BUTTON_Y, [this](brls::View*) {
+        if (pane_) pane_->handleSecondary();
+        return true;
+    });
+    registerAction("app/retro/action_update_bases"_i18n, brls::ControllerButton::BUTTON_BACK, [this](brls::View*) {
+        if (pane_) pane_->handleRefresh();
+        return true;
+    });
+
+    syncChrome();
+    if (pane_ && pane_->defaultFocusView()) {
+        brls::Application::giveFocus(pane_->defaultFocusView());
+    }
+}
+
+void RetroConsolesView::syncChrome() {
+    if (pane_ && statsHint_) statsHint_->setText(pane_->headerStats());
+}
+
+void RetroConsolesView::willAppear(bool resetState) {
+    brls::Activity::willAppear(resetState);
+    if (pane_) pane_->onActivated();
+}
+
+void RetroConsolesView::onResume() {
+    brls::Activity::onResume();
+    if (pane_) pane_->onResumePane();
 }
 
 } // namespace ui

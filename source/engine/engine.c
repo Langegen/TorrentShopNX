@@ -1212,6 +1212,11 @@ void tsnx_engine_set_nat_traversal(tsnx_engine *eng, int on) {
     torrentfs_set_nat_traversal(on);
 }
 
+void tsnx_engine_set_prefer_mse(tsnx_engine *eng, int on) {
+    (void)eng;
+    torrentfs_set_prefer_mse(on);
+}
+
 bool tsnx_engine_get_diag(tsnx_engine *eng, const char *hash, tsnx_engine_diag *out) {
     eng = active_engine(eng);
     if (!eng || !hash || !out) return false;

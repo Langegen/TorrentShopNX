@@ -2,6 +2,7 @@
 
 #include <string>
 #include <vector>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -26,6 +27,7 @@ public:
     void addDownload(const Game& game, const std::vector<int>& selected_files, int forced_file_index, const std::string& forced_stream_name, const std::string& retro_console_id = "",
                      const std::string& group_id = "", const std::string& group_title = "", const std::string& component_label = "", const std::string& component_name = "", int component_type = 0,
                      unsigned long long initial_file_size = 0, bool no_install = false,
+                     bool resume_enabled = false,
                      std::optional<download::hbp::Candidate> hbp_update = std::nullopt);
     
     // Adds a homebrew port automatic installation to the queue
@@ -52,7 +54,7 @@ public:
     bool hasActiveDownloads() const;
 
     // Load/Save state
-    void saveDownloads();
+    void saveDownloads(bool force = true);
     void loadDownloads();
 
     // Progress updates callback
@@ -83,6 +85,10 @@ private:
     download::DownloadManager impl_;
     std::mutex callback_mutex_;
     std::shared_ptr<ProgressCallback> progress_callback_;
+    std::mutex persistence_mutex_;
+    std::string last_saved_downloads_;
+    std::string last_saved_structural_;
+    std::chrono::steady_clock::time_point last_progress_save_at_{};
 };
 
 } // namespace ui

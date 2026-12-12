@@ -1,0 +1,225 @@
+#pragma once
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <vector>
+
+namespace net {
+
+inline int parseRetryAfterSeconds(const std::string& rawHeaders) {
+    size_t pos = 0;
+    while (pos < rawHeaders.size()) {
+        size_t lineEnd = rawHeaders.find('\n', pos);
+        if (lineEnd == std::string::npos) lineEnd = rawHeaders.size();
+
+        std::string line = rawHeaders.substr(pos, lineEnd - pos);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+
+        static constexpr char kHeader[] = "retry-after:";
+        if (line.size() >= sizeof(kHeader) - 1) {
+            bool match = true;
+            for (size_t i = 0; i < sizeof(kHeader) - 1; ++i) {
+                if (std::tolower(static_cast<unsigned char>(line[i])) != kHeader[i]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                size_t valStart = sizeof(kHeader) - 1;
+                while (valStart < line.size() &&
+                       (line[valStart] == ' ' || line[valStart] == '\t')) {
+                    ++valStart;
+                }
+                if (valStart < line.size() &&
+                    std::isdigit(static_cast<unsigned char>(line[valStart]))) {
+                    char* endp = nullptr;
+                    long val = std::strtol(line.c_str() + valStart, &endp, 10);
+                    if (endp && (*endp == '\0' || std::isspace(static_cast<unsigned char>(*endp))) &&
+                        val > 0) {
+                        return (val > 86400L) ? 86400 : static_cast<int>(val);
+                    }
+                }
+            }
+        }
+        pos = lineEnd + 1;
+    }
+    return 0;
+}
+
+inline int computeRateLimitCooldownSec(int consecutiveRateLimits, int retryAfterSec) {
+    int base = 15;
+    if (consecutiveRateLimits == 2) {
+        base = 30;
+    } else if (consecutiveRateLimits >= 3) {
+        base = 60;
+    }
+    if (retryAfterSec > 0) {
+        int clamped = std::clamp(retryAfterSec, 5, 120);
+        return std::max(base, clamped);
+    }
+    return base;
+}
+
+inline std::vector<std::string> catalogCoverFallbacks(const std::string& url, bool preferJsDelivr = false) {
+    struct CoverMirrors {
+        const char* gitlabPrefix;
+        const char* githubPrefix;
+        const char* fastlyPrefix;
+        const char* cdnPrefix;
+    };
+    static constexpr CoverMirrors kGroups[] = {
+        {
+            "https://gitlab.com/i3sey/catalog-data/-/raw/main/covers/switch/",
+            "https://raw.githubusercontent.com/Langegen/switch-game-collection/main/covers/",
+            "https://fastly.jsdelivr.net/gh/Langegen/switch-game-collection@main/covers/",
+            "https://cdn.jsdelivr.net/gh/Langegen/switch-game-collection@main/covers/"
+        },
+        {
+            "https://gitlab.com/i3sey/catalog-data/-/raw/main/retro/covers/",
+            "https://raw.githubusercontent.com/Langegen/console-games/main/covers/",
+            "https://fastly.jsdelivr.net/gh/Langegen/console-games@main/covers/",
+            "https://cdn.jsdelivr.net/gh/Langegen/console-games@main/covers/"
+        },
+    };
+
+    auto appendUnique = [](std::vector<std::string>& out, const std::string& candidate) {
+        if (!candidate.empty() && std::find(out.begin(), out.end(), candidate) == out.end()) {
+            out.push_back(candidate);
+        }
+    };
+
+    std::vector<std::string> out;
+    for (const auto& g : kGroups) {
+        const std::string gl(g.gitlabPrefix);
+        const std::string gh(g.githubPrefix);
+        const std::string fj(g.fastlyPrefix);
+        const std::string cj(g.cdnPrefix);
+        std::string rel;
+        if (url.rfind(gl, 0) == 0 && url.size() > gl.size()) rel = url.substr(gl.size());
+        else if (url.rfind(gh, 0) == 0 && url.size() > gh.size()) rel = url.substr(gh.size());
+        else if (url.rfind(fj, 0) == 0 && url.size() > fj.size()) rel = url.substr(fj.size());
+        else if (url.rfind(cj, 0) == 0 && url.size() > cj.size()) rel = url.substr(cj.size());
+        if (rel.empty()) continue;
+
+        if (preferJsDelivr) {
+            appendUnique(out, fj + rel);
+            appendUnique(out, cj + rel);
+            appendUnique(out, gh + rel);
+            appendUnique(out, gl + rel);
+        } else {
+            appendUnique(out, url);
+            if (url.rfind(gl, 0) == 0) {
+                appendUnique(out, gh + rel);
+                appendUnique(out, fj + rel);
+                appendUnique(out, cj + rel);
+            } else {
+                appendUnique(out, gl + rel);
+                appendUnique(out, fj + rel);
+                appendUnique(out, cj + rel);
+                appendUnique(out, gh + rel);
+            }
+        }
+        return out;
+    }
+
+    // Generic raw.githubusercontent.com image fallback via jsDelivr
+    constexpr std::string_view kRawPrefix = "https://raw.githubusercontent.com/";
+    if (url.rfind(kRawPrefix, 0) == 0) {
+        std::string rest = url.substr(kRawPrefix.size());
+        const size_t s1 = rest.find('/');
+        const size_t s2 = (s1 != std::string::npos) ? rest.find('/', s1 + 1) : std::string::npos;
+        if (s2 != std::string::npos) {
+            const std::string owner = rest.substr(0, s1);
+            const std::string repo = rest.substr(s1 + 1, s2 - (s1 + 1));
+            std::string tail = rest.substr(s2 + 1);
+            constexpr std::string_view kRefsHeads = "refs/heads/";
+            if (tail.rfind(kRefsHeads, 0) == 0) tail = tail.substr(kRefsHeads.size());
+            const size_t s3 = tail.find('/');
+            if (s3 != std::string::npos && s3 > 0 && s3 + 1 < tail.size()) {
+                const std::string slug = owner + "/" + repo + "@" + tail.substr(0, s3) + "/" + tail.substr(s3 + 1);
+                const std::string fj = "https://fastly.jsdelivr.net/gh/" + slug;
+                const std::string cj = "https://cdn.jsdelivr.net/gh/" + slug;
+                if (preferJsDelivr) {
+                    appendUnique(out, fj);
+                    appendUnique(out, cj);
+                    appendUnique(out, url);
+                } else {
+                    appendUnique(out, url);
+                    appendUnique(out, fj);
+                    appendUnique(out, cj);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+inline std::string catalogCoverFallback(const std::string& url) {
+    struct MirrorPair {
+        const char* a;
+        const char* b;
+    };
+    static constexpr MirrorPair kPairs[] = {
+        {
+            "https://gitlab.com/i3sey/catalog-data/-/raw/main/covers/switch/",
+            "https://raw.githubusercontent.com/Langegen/switch-game-collection/main/covers/"
+        },
+        {
+            "https://gitlab.com/i3sey/catalog-data/-/raw/main/retro/covers/",
+            "https://raw.githubusercontent.com/Langegen/console-games/main/covers/"
+        },
+    };
+
+    for (const auto& pair : kPairs) {
+        const std::string a(pair.a);
+        const std::string b(pair.b);
+        if (url.rfind(a, 0) == 0 && url.size() > a.size()) {
+            return b + url.substr(a.size());
+        }
+        if (url.rfind(b, 0) == 0 && url.size() > b.size()) {
+            return a + url.substr(b.size());
+        }
+    }
+    return "";
+}
+
+class NotFoundUrlCache {
+public:
+    static constexpr size_t kMaxEntries = 512;
+
+    bool contains(const std::string& url) const {
+        if (url.empty()) return false;
+        std::lock_guard<std::mutex> lock(mtx_);
+        return set_.find(url) != set_.end();
+    }
+
+    void insert(const std::string& url) {
+        if (url.empty()) return;
+        std::lock_guard<std::mutex> lock(mtx_);
+        if (set_.find(url) != set_.end()) return;
+        while (order_.size() >= kMaxEntries) {
+            set_.erase(order_.front());
+            order_.pop_front();
+        }
+        order_.push_back(url);
+        set_.insert(order_.back());
+    }
+
+    size_t size() const {
+        std::lock_guard<std::mutex> lock(mtx_);
+        return set_.size();
+    }
+
+private:
+    mutable std::mutex mtx_;
+    std::unordered_set<std::string> set_;
+    std::deque<std::string> order_;
+};
+
+} // namespace net

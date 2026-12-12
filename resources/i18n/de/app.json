@@ -15,7 +15,7 @@
         "settings": "Einstellungen",
         "footer": "TorrentShopNX v2.4 | Spiele im Katalog: {0}",
         "disclaimer": "Hinweis: Verwendet Torrent-Protokolle. Lokale Gesetze beachten. Die Autoren übernehmen keine Haftung.",
-        "retro_games": "Homebrew, Retro & PC",
+        "retro_games": "Retro, PC & Homebrew",
         "exit_confirm_active_download": "Möchten Sie die Anwendung wirklich beenden?\nEin Download ist noch aktiv."
     },
     "common": {
@@ -81,7 +81,7 @@
         "item_new_release_desc": "Neue Releases",
         "item_top_100_name": "Top 100",
         "item_top_100_desc": "Top bei Metacritic",
-        "item_ports_homebrew_name": "Ports und Homebrew",
+        "item_ports_homebrew_name": "Ports",
         "item_ports_homebrew_desc": "PC und Fanprojekte",
         "item_action_adventure_name": "Action & Abenteuer",
         "item_action_adventure_desc": "Kämpfe, Jagden, Schätze",
@@ -144,7 +144,24 @@
         "title": "Favoriten",
         "added": "Zu Favoriten hinzugefügt",
         "removed": "Aus Favoriten entfernt",
-        "remove_action": "Aus Favoriten entfernen"
+        "remove_action": "Aus Favoriten entfernen",
+        "tag_play_first": "Zuerst spielen",
+        "tag_backlog": "Später spielen",
+        "tag_coop": "Koop",
+        "tag_completed": "Abgeschlossen",
+        "action_tags": "Tags",
+        "action_filter_tag": "Nach Tag filtern",
+        "filter_tag_title": "Nach Tag filtern",
+        "all_tags": "Alle Tags",
+        "tags_dialog_title": "Tags",
+        "hint_toggle_tag": "Umschalten",
+        "create_tag": "Neuer Tag",
+        "create_tag_hint": "Tag-Namen eingeben",
+        "tag_create_failed": "Tag konnte nicht erstellt werden",
+        "manage_delete_tag": "Eigenen Tag löschen...",
+        "tag_deleted": "Tag „{0}“ gelöscht",
+        "remove_short": "Entfernen",
+        "tag_untagged": "Ohne Tag"
     },
     "downloads": {
         "title": "Downloads",
@@ -172,7 +189,10 @@
         "state_slow_skipped": "Verschoben: langsam",
         "action_download_next": "Als Nächstes laden",
         "action_skip": "Überspringen",
-        "pause_or_skip": "Andere Releases warten in der Warteschlange.\n\nAnhalten — die Warteschlange wartet, bis du dieses Release fortsetzt.\nÜberspringen — dieses Release kommt ans Ende der Warteschlange und beginnt später von vorn; das nächste startet jetzt.",
+        "pause_or_skip": "Andere Aufgaben warten in der Warteschlange.\n\nPausieren — behält den Fortschritt dieser Sitzung; die Warteschlange wartet bis zum Fortsetzen.\nÜberspringen — diese Aufgabe kommt ans Ende; die nächste startet jetzt. Fortsetzbare Downloads behalten die geladenen Paketdaten. Bei Streaming-Installationen wird der unfertige Installationsfortschritt gelöscht und später von vorn begonnen.",
+        "mode_resume": "Fortsetzbar",
+        "mode_stream": "Streaming-Installation",
+        "mode_mixed": "Verschiedene Modi",
         "state_completed": "Abgeschlossen ",
         "state_checking": "Prüfen",
         "state_error": "Fehler",
@@ -242,7 +262,10 @@
         "err_meta_failed": "Kein Peer hat die Torrent-Metadaten geliefert. Versuche es später erneut oder wähle ein anderes Release.",
         "err_add_torrent": "Torrent konnte nicht gestartet werden: Peers antworten nicht oder die Engine ist ausgelastet. Versuche es später erneut.",
         "err_engine_busy": "Zu viele aktive Torrent-Aufgaben. Warte, bis der aktuelle Download abgeschlossen ist, und versuche es erneut.",
-        "err_bad_file": "Die Datei ist beschädigt oder wird nicht unterstützt. Versuche ein anderes Release."
+        "err_bad_file": "Die Datei ist beschädigt oder wird nicht unterstützt. Versuche ein anderes Release.",
+        "battery_auto_paused": "Download pausiert: schwacher Akku ({0}%)",
+        "battery_auto_resumed": "Ladegerät verbunden — Download fortgesetzt",
+        "state_paused_battery": "Pausiert (schwacher Akku)"
     },
     "detail": {
         "unknown_publisher": "Unbekannter Publisher",
@@ -287,7 +310,7 @@
         "modcd_installed_btn": "Mods in ModCD (Installiert)",
         "modkit_warn_btn": "ModKitNX erforderlich",
         "modkit_installed_btn": "ModKitNX installiert",
-        "download_no_install_btn": "Herunterladen ohne Installation"
+        "download_no_install_btn": "Ohne Install."
     },
     "fileselect": {
         "title": "Torrent-Dateien",
@@ -371,6 +394,8 @@
         "section_save_folder": "ZIELORDNER",
         "chip_auto": "Auto",
         "no_install_toggle": "Nur speichern",
+        "resume_install_toggle": "Download fortsetzen",
+        "resume_install_desc": "Vor Installation auf SD laden — später fortsetzbar (2× Platz)",
         "unpacked_est": "Nach Installation: ~{0}",
         "unpacked_exact": "Nach Installation: {0}",
         "not_enough_space_short": "{0} zu wenig",
@@ -465,6 +490,10 @@
         "col_title": "Titel",
         "col_status": "Status",
         "badge_unknown": "UNBEKANNT",
+        "badge_catalog_unavailable": "KEIN KATALOG",
+        "badge_not_in_catalog": "NICHT IM KATALOG",
+        "badge_name_match_only": "NUR NAMENSMATCH",
+        "badge_version_unavailable": "KEINE VERSION",
         "badge_ignored": "IGNORIERT",
         "badge_mods": "MODS",
         "scan_failed": "Fehler beim Prüfen der installierten Spiele",
@@ -525,7 +554,8 @@
         "comp_total_size": "Gesamtgröße: {0}",
         "comp_none": "Keine Komponenten gefunden",
         "comp_confirm_delete_base": "Das Löschen des Basisspiels entfernt das Spiel vollständig von der Konsole.\nFortfahren?",
-        "comp_mods_label": "Mods"
+        "comp_mods_label": "Mods",
+        "badge_no_update_download": "Kein Update-Download"
     },
     "filter": {
         "sort_label": "Sortieren nach",
@@ -572,7 +602,9 @@
         "sort_downloads_asc": "Nach Downloads (aufsteigend)",
         "sort_date_desc": "Nach Datum (neueste)",
         "sort_date_asc": "Nach Datum (älteste)",
-        "lang_ara": "Arabisch enthalten (ARA)"
+        "lang_ara": "Arabisch enthalten (ARA)",
+        "lang_chs": "Vereinfachtes Chinesisch (CHS)",
+        "lang_cht": "Traditionelles Chinesisch (CHT)"
     },
     "settings": {
         "title": "Einstellungen",
@@ -817,7 +849,17 @@
         "retro_folder_auto": "Automatisch (Tico, Vita3K, Cemu)",
         "retro_folder_hint": "Automatisch: Spiele landen in den Tico-Ordnern (sdmc:/tico/roms/<Konsole>), PS Vita in Vita3K, Wii U in Cemu. Eigener Ordner: <Ordner>/<Konsole>/ — in Tico unter Einstellungen › Allgemein › Spielordner hinzufügen.",
         "use_builtin_keyboard": "Integrierte Tastatur",
-        "use_builtin_keyboard_hint": "Integrierte Bildschirmtastatur anstelle der Nintendo Switch-Systemtastatur verwenden (hilft bei Firmwares, auf denen die Systemtastatur die Konsole neu startet)."
+        "use_builtin_keyboard_hint": "Integrierte Bildschirmtastatur anstelle der Nintendo Switch-Systemtastatur verwenden (hilft bei Firmwares, auf denen die Systemtastatur die Konsole neu startet).",
+        "battery_auto_pause": "Auto-Pause bei schwachem Akku",
+        "battery_auto_pause_off": "Aus",
+        "download_complete_sound": "Ton bei abgeschlossenem Download",
+        "catalog_mirror": "Katalog- & Cover-Spiegel",
+        "catalog_mirror_auto": "Automatisch",
+        "catalog_mirror_github": "GitHub zuerst",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN (CN-freundlich)",
+        "catalog_mirror_gitlab": "GitLab / GitVerse zuerst",
+        "prefer_mse": "Verschlüsselung bevorzugen (MSE)",
+        "prefer_mse_hint": "BitTorrent-Protokollverschlüsselung (MSE/PE) zuerst verwenden, um ISP-Drosselung (z. B. in China) zu umgehen; fällt automatisch auf unverschlüsselt zurück."
     },
     "applet": {
         "title": "Applet-Modus erkannt",
@@ -1081,7 +1123,25 @@
         "removed_from_sd": "„{0}“ von der SD-Karte entfernt",
         "tico_bios_desc": "BIOS- und Systemdateien für die Tico-Kerne: DuckStation, Flycast, Genesis Plus GX, DraStic, mGBA, FCEUmm",
         "tico_bios_title": "Tico BIOS & System Pack",
-        "stage_packing": "{0} wird gepackt ({1}%)"
+        "stage_packing": "{0} wird gepackt ({1}%)",
+        "sec_manage": "VERWALTUNG",
+        "emulators_bios_row": "Emulatoren & BIOS",
+        "emu_modules_short": "Module",
+        "emu_missing_bios_chip": "BIOS fehlt ({0})",
+        "emu_summary_desc": "Tico-Launcher, Kernmodule, eigenständige Emulatoren & BIOS-Dateien",
+        "open_manager_btn": "Manager öffnen",
+        "emu_groups_heading": "MANAGER-BEREICHE",
+        "emu_group_tico": "Tico & Module",
+        "emu_group_standalone": "Eigenständige Emulatoren",
+        "emu_group_bios": "BIOS & Firmware",
+        "emu_group_other": "Weitere Emulatoren",
+        "save_folder_fmt": "Ordner: {0}",
+        "hero_tico_hint": "Emulator wird automatisch installiert",
+        "not_cached_title": "Konsolenkatalog noch nicht geladen",
+        "not_cached_sub": "Öffne den Katalog, um Spiele und Cover zu laden",
+        "download_and_open": "Laden & Öffnen",
+        "vita_fw_sony_failed_msg": "Vita3K wurde installiert! Die Firmware konnte nicht von den Sony-Servern geladen werden – du kannst sie direkt in Vita3K herunterladen.",
+        "emu_not_found": "Emulatorpaket nicht gefunden"
     },
     "dashboard": {
         "catalog_title": "NEU IM KATALOG",
@@ -1143,7 +1203,10 @@
         "port_fmt": "Port {0}",
         "keep_awake_on": "Keep-Awake an",
         "keep_awake_off": "Keep-Awake aus",
-        "tools_c3_sub_clean": "Keine Installationsreste"
+        "tools_c3_sub_clean": "Keine Installationsreste",
+        "pc_c3_title": "PC-SPIELE",
+        "pc_c3_sub": "Kategorien & Neuerscheinungen",
+        "pc_c3_val_empty": "Katalog"
     },
     "installer": {
         "sdk_mismatch_warning": "Warnung! Das Spiel erfordert SDK {0}, aber die Konsolen-Firmware ist {1}. Es startet möglicherweise nicht.",
@@ -1335,7 +1398,24 @@
         "variant_all": "Alle Versionen",
         "variant_default": "Standardinstallation",
         "variant_folder": "Version „{0}“",
-        "preview_data_note": "Port erfordert Original-Spieldateien auf der SD-Karte und sys-patch für Verknüpfungen"
+        "preview_data_note": "Port erfordert Original-Spieldateien auf der SD-Karte und sys-patch für Verknüpfungen",
+        "untracked_section": "Nicht erfasste Verknüpfungen und Ports ({0})",
+        "untracked_badge": "Nicht erfasst",
+        "release_changed_badge": "PAKET GEÄNDERT",
+        "catalog_older_badge": "KATALOG ÄLTER",
+        "release_version": "Katalogversion: {0}",
+        "installed_release": "Installierte Version: {0}",
+        "release_changed_hint": "Der Katalog enthält ein anderes Paket. Das bedeutet nicht unbedingt eine neuere Spielversion. Prüfe vor der Neuinstallation die Variante.",
+        "version_unavailable_hint": "Die Version oder Paketkennung der Installation fehlt möglicherweise. Ein zuverlässiger Vergleich ist nicht möglich.",
+        "catalog_older_hint": "Die Katalogversion ist älter als die installierte Version. Eine Neuinstallation kann die Portierung zurückstufen.",
+        "review_update_btn": "Update prüfen",
+        "release_changes": "Geänderte Portierungen: {0}",
+        "preview_variant": "Variante: {0}",
+        "variant_missing_hint": "Die installierte Variante „{0}“ wurde in diesem Paket nicht eindeutig gefunden. Prüfe vor der Installation die Ersatzvariante.",
+        "error_variant_unavailable": "Die ausgewählte Variante ist nicht mehr verfügbar. Öffne das Paket und wähle erneut eine Variante.",
+        "update_separately": "Öffne jede Portierung, um ihre Variante zu prüfen und sie zu aktualisieren.",
+        "forwarder_only_warning": "Dies ist ein Homebrew-Port! Sie haben nur den Forwarder (.nsp) ohne den Datenordner ausgewählt.\n\nOhne die Spieldaten stürzt der Forwarder beim Start ab. Trotzdem fortfahren?",
+        "forwarder_only_continue": "Trotzdem laden"
     },
     "plural": {
         "games_one": "{0} Spiel",
@@ -1367,7 +1447,8 @@
         "refresh": "Aktualisieren",
         "select": "Auswählen",
         "actions": "Aktionen",
-        "open": "Öffnen"
+        "open": "Öffnen",
+        "filter_tag": "Nach Tag"
     },
     "detail_meta": {
         "interface": "Oberflächen- und Textsprache",
@@ -1538,8 +1619,8 @@
         "autostart_on": "Autostart: an",
         "dash_card_title": "HOMEBREW",
         "dash_loading": "Katalog wird geladen",
-        "dash_meta": "Apps und ROMs für Emulatoren",
-        "dash_title": "HOMEBREW & RETRO",
+        "dash_meta": "Emulatoren, PC-Katalog und Apps",
+        "dash_title": "RETRO, PC & HOMEBREW",
         "dash_total_sub": "Apps, {} installiert",
         "dash_updates_sub": "Updates für installierte Apps",
         "later": "Später",
@@ -1565,7 +1646,14 @@
         "update_all_done": "{} von {} aktualisiert",
         "update_all_progress": "Aktualisiere {} von {}: {}",
         "tab_pc": "PC-Spiele",
-        "sort_size": "Nach Größe"
+        "sort_size": "Nach Größe",
+        "sec_catalog": "KATALOG",
+        "sec_on_console": "AUF KONSOLE",
+        "sysmodule_reboot_chip": "Neustart nötig",
+        "sysmodules_note_fmt": "{0} — jetzt starten oder stoppen, {1} — Autostart beim Booten",
+        "sysmodules_note_reboot_fmt": "{0} — Autostart beim Booten. Live-Steuerung nur auf der Konsole",
+        "btn_apply_store_release": "Store-Version installieren",
+        "confirm_store_release": "Aktuelle Programmdateien durch die Store-Version {} {} ersetzen? Dies funktioniert auch bei unbekannter installierter Version. Nicht aufgeführte alte Dateien bleiben erhalten."
     },
     "modcd": {
         "dialog_title": "Mods in ModCD",
@@ -1616,7 +1704,36 @@
         "badge_pc": "PC",
         "badge_portable": "Portable",
         "stats_hint": "Katalog: {} Spiele",
-        "stats_hint_update": "[-] Aktualisieren"
+        "stats_hint_update": "[-] Aktualisieren",
+        "not_cached_title": "PC-Katalog noch nicht geladen",
+        "not_cached_sub": "Einmal laden für sofortiges Stöbern und Vorschauen",
+        "download_catalog_btn": "PC-Katalog laden",
+        "retro_prefix": "Retro-PC · {0}",
+        "retro_hero_desc": "Klassische PC-Spiele vergangener Jahre · Gespeichert in sdmc:/pc_games/",
+        "badge_retro_pc": "Retro-PC",
+        "category_collections": "Spielesammlungen und Anthologien",
+        "category_early_access": "Demos und Early Access",
+        "category_online": "Online-Spiele",
+        "category_quests": "Abenteuer & Quests",
+        "category_strategies": "Strategie",
+        "category_strategy_tbs": "Rundenbasierte Strategie",
+        "category_strategy_rts": "Echtzeitstrategie",
+        "category_action_fps": "First-Person-Action",
+        "category_action_tps": "Third-Person-Action",
+        "category_erotic": "Erotikspiele",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — PC-Spiele-Laufzeit (Wine-NX)",
+        "autorun_desc": "Wine-NX-Laufzeitpaket (qret/autorun) zum Ausführen von Windows-Spielen auf Nintendo Switch. Installation nach sdmc:/switch/wine/.",
+        "autorun_card_title": "Windows-Spiele-Laufzeit (Wine-NX)",
+        "autorun_card_desc": "Lädt das aktuelle qret/autorun-Archiv und entpackt wine-nx-runtime.nro nach sdmc:/switch/wine/. Beim Deinstallieren bleiben drive_c und Spiele erhalten.",
+        "autorun_status_installed": "Installiert",
+        "autorun_status_update": "Update",
+        "autorun_status_install": "Fehlt",
+        "autorun_btn_install": "Autorun installieren",
+        "autorun_btn_update": "Autorun aktualisieren",
+        "autorun_btn_manage": "Autorun verwalten",
+        "autorun_dialog_msg": "Autorun (Wine-NX) ist in sdmc:/switch/wine/ installiert. Beim Entfernen werden nur Laufzeitdateien gelöscht, drive_c bleibt erhalten.",
+        "autorun_deleted_safe": "Autorun entfernt (drive_c behalten)"
     },
     "keyboard": {
         "space": "Leertaste",

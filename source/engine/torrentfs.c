@@ -356,6 +356,11 @@ static volatile int g_nat_traversal = 1;
 void torrentfs_set_nat_traversal(int on) { g_nat_traversal = on ? 1 : 0; }
 int  torrentfs_nat_traversal(void)       { return g_nat_traversal; }
 
+// Prefer MSE/PE encrypted handshakes first on outbound dials (with plaintext fallback).
+static volatile int g_prefer_mse = 0;
+void torrentfs_set_prefer_mse(int on) { g_prefer_mse = on ? 1 : 0; }
+int  torrentfs_prefer_mse(void)       { return g_prefer_mse; }
+
 static volatile int g_governor = 1;
 void torrentfs_set_governor(int on) { g_governor = on ? 1 : 0; }
 int  torrentfs_governor(void)       { return g_governor; }
@@ -1363,7 +1368,8 @@ static int add_peers_ex(torrentfs *t, const peer_addr *peers, const uint8_t *fla
                 // failure; a ban (corrupt data, next_try far ahead) is kept too.
                 if (src != PEER_SRC_DHT && t->st_live < STARVED_LIVE &&
                     t->peer_fails[j] > 0 && !t->peer_busy[j] &&
-                    !t->peer_banned[j]) {
+                    !t->peer_banned[j] &&
+                    (t->peer_ok[j] || t->peer_fails[j] < 4)) {
                     if (t->peer_fails[j] == 0xFF) t->peer_fails[j] = 0;   // condemned, but reported alive
                     t->peer_next_try[j] = 0;
                 }
@@ -1534,7 +1540,8 @@ static void release_peer(torrentfs *t, int pidx, bool failed, bool had_conn,
                          : (t->peer_src[pidx] == PEER_SRC_DHT ? 60 : 30);
         } else if (!had_conn &&
                    t->st_piece_ok < BOOTSTRAP_THRESH &&
-                   t->peer_src[pidx] == PEER_SRC_TRACKER) {
+                   t->peer_src[pidx] == PEER_SRC_TRACKER &&
+                   f < 3) {
             // During bootstrap, tracker-reported addresses are live seeders:
             // keep the DIAL cadence flat so a missed optimistic slot is
             // retried before the next one passes. A peer that DID complete
@@ -1556,8 +1563,9 @@ static void release_peer(torrentfs *t, int pidx, bool failed, bool had_conn,
         if (had_conn && fail_kind != PEER_FAIL_CHOKE_ROTATE &&
             t->peer_best_kbps[pidx] >= 1024.0f && t->peer_fails[pidx] <= 3)
             secs = BACKOFF_DROP_SECS;
-        const int cap = (fail_kind == PEER_FAIL_TIMEOUT && !had_conn) ? BACKOFF_DEAD_SECS
-                                                                       : BACKOFF_MAX_SECS;
+        const bool dead_unproven = !had_conn && !t->peer_ok[pidx] &&
+            (fail_kind == PEER_FAIL_TIMEOUT || (fail_kind == PEER_FAIL_OTHER && f >= 3));
+        const int cap = dead_unproven ? BACKOFF_DEAD_SECS : BACKOFF_MAX_SECS;
         if (secs > cap) secs = cap;
         t->peer_next_try[pidx] = armGetSystemTick() + (u64)secs * t->freq;
     } else {
@@ -2004,7 +2012,7 @@ static void sess_close(torrentfs *t, sess *s, bool failed) {
         bool immediate_plain = false;
         mutexLock(&t->lock);
         t->peer_mse_off[s->pidx] = 1;
-        immediate_plain = (!t->peer_mse_try[s->pidx] && was_mse_failed);
+        immediate_plain = (!t->peer_mse_try[s->pidx] && (was_mse_failed || g_prefer_mse));
         if (immediate_plain) {
             t->peer_fails[s->pidx]    = 0;
             t->peer_next_try[s->pidx] = armGetSystemTick();
@@ -2160,9 +2168,9 @@ static bool sess_dial_utp_ex(torrentfs *t, u64 now, int pidx, peer_addr pa, int 
         return true;
     }
     mutexLock(&t->lock);
-    // Plaintext first, MSE only for a peer that refused it: see sess_connected
+    // Plaintext first unless prefer_mse is enabled; MSE also used for peers that refused plaintext or advertise PEXF_ENCRYPT
     s->nb.mse_want = (pidx >= 0 && !t->peer_mse_off[pidx] &&
-                      (t->peer_mse_try[pidx] || (t->peer_pexf[pidx] & PEXF_ENCRYPT)));
+                      (g_prefer_mse || t->peer_mse_try[pidx] || (t->peer_pexf[pidx] & PEXF_ENCRYPT)));
     if (s->nb.mse_want) t->st_mse_tries++;
     s->src =t->peer_src[pidx] <= PEER_SRC_DHT ? t->peer_src[pidx] : PEER_SRC_DHT;
     mutexUnlock(&t->lock);
@@ -2216,7 +2224,7 @@ static void sess_connected(torrentfs *t, sess *s, u64 now) {
     // ever completed an MSE handshake -- 0 of ~300 in field logs. The old
     // "MSE on is slower" A/B (66 vs 39 KB/s) measured that broken version.
     s->nb.mse_want = (s->pidx >= 0 && !t->peer_mse_off[s->pidx] &&
-                      (t->peer_mse_try[s->pidx] || (t->peer_pexf[s->pidx] & PEXF_ENCRYPT)));
+                      (g_prefer_mse || t->peer_mse_try[s->pidx] || (t->peer_pexf[s->pidx] & PEXF_ENCRYPT)));
     if (s->nb.mse_want) t->st_mse_tries++;
     mutexUnlock(&t->lock);
     peer_nb_send_handshake(&s->nb, t->meta.info_hash, t->peer_id);
@@ -5012,12 +5020,16 @@ static void netloop_main(void *arg) {
             dht_bg_set_hungry((t->st_live < STARVED_LIVE || t->pool_exhausted) ? 1 : 0);
             drain_incoming(t, now); // sockets the shared listener accepted
 
-            int live = 0, connecting = 0, bf_empty = 0;
+            int live = 0, connecting = 0, utp_connecting = 0, bf_empty = 0;
             for (int i = 0; i < MAX_SESS; i++) {
                 NL_STEP(5, i);
                 sess *s = &t->S[i];
                 if (!s->active) continue;
-                if (s->connecting) { connecting++; continue; }
+                if (s->connecting) {
+                    connecting++;
+                    if (s->nb.utp) utp_connecting++;
+                    continue;
+                }
                 if (s->nb.handshaked) live++;
                 if (s->nb.handshaked && s->nb.bitfield) {
                     bool any = false;
@@ -5028,6 +5040,7 @@ static void netloop_main(void *arg) {
             }
             t->st_bf_empty = bf_empty;
             t->st_connecting = connecting;
+            t->pf_utp_connecting = utp_connecting;
             t->st_live = live;
             if (t->st_live > t->st_peak_live) t->st_peak_live = t->st_live;
             // Starvation recovery: if we have almost no live peers and progress is stalled,
@@ -5081,7 +5094,7 @@ static void netloop_main(void *arg) {
                     }
                     mutexUnlock(&t->lock);
 
-                    if (!t->paused && t->st_live == 0 && connecting == 0 &&
+                    if (!t->paused && t->st_live == 0 && connecting <= utp_connecting &&
                         t->pool_exhausted &&
                         (t->last_starve_reset == 0 ||
                          now - t->last_starve_reset > (u64)20 * t->freq)) {
@@ -5136,10 +5149,6 @@ static void netloop_main(void *arg) {
             // addresses) queued a uTP retry ahead of new dials, so the 24
             // slots sat on retries to dead peers while live=19 never grew.
             // Cap the uTP dials in flight.
-            int utp_connecting = 0;
-            for (int s = 0; s < MAX_SESS; s++)
-                if (t->S[s].active && t->S[s].connecting && t->S[s].nb.utp) utp_connecting++;
-            t->pf_utp_connecting = utp_connecting;
             if (dial_budget > 0 && utp_connecting < UTP_MAX_CONNECTING) {
                 peer_addr rpa;
                 int rp = take_utp_retry_peer(t, &rpa);
@@ -5148,6 +5157,7 @@ static void netloop_main(void *arg) {
                         connecting++;
                         dial_budget--;
                         utp_connecting++;
+                        t->pf_utp_connecting = utp_connecting;
                         t->st_utp_dials++;
                     }
                 }

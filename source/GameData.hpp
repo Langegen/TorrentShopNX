@@ -1,5 +1,6 @@
 #pragma once
 
+#include "catalog/switch_port_format.hpp"
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -19,6 +20,8 @@
 #include <borealis/core/cache_helper.hpp>
 #include "net/http_client.h"
 #include "net/image_downloader.h"
+#include "net/image_policy.hpp"
+#include "catalog/catalog_fallback.hpp"
 #include "config/config.h"
 #include "utils/atomic_file.h"
 #include "utils/log.h"
@@ -183,6 +186,7 @@ struct Game {
     std::string image_format;
     std::string interface_lang;
     std::string voice_lang;
+    std::string languages;
     std::string cover;
     std::vector<std::string> screenshots;
     std::string description;
@@ -341,6 +345,7 @@ inline void from_json(const nlohmann::json& j, Game& g) {
     g.image_format = safeGetStr(j, "image_format");
     g.interface_lang = safeGetStr(j, "interface_lang");
     g.voice_lang = safeGetStr(j, "voice_lang");
+    g.languages = safeGetStr(j, "languages");
     g.cover = safeGetStr(j, "cover");
     
     g.screenshots.clear();
@@ -402,6 +407,7 @@ inline void to_json(nlohmann::json& j, const Game& g) {
         {"version", g.version}
     };
     if (!g.titles.empty()) j["titles"] = releaseTitlesToString(g.titles);
+    if (!g.languages.empty()) j["languages"] = g.languages;
 }
 
 
@@ -430,15 +436,51 @@ struct GameLangBadge {
     NVGcolor color;
 };
 
-inline GameLangBadge getGameLangBadge(const std::string& interface_lang, const std::string& appLocale = "") {
-    if (util::isPlaceholderValue(interface_lang)) return {"", nvgRGBA(0, 0, 0, 0)};
+inline std::string resolveEffectiveBadgeLocale(const std::string& catalogLang,
+                                               const std::string& activeCatalogLangKey,
+                                               const std::string& uiLocale) {
+    if (!catalogLang.empty() && catalogLang != "auto") {
+        if (catalogLang.rfind("zh", 0) == 0) {
+            const std::string uiLow = util::toLowerUtf8(uiLocale);
+            if (uiLow == "zh-hant" || uiLow == "zh-tw" || uiLow == "zh-hk" || uiLow == "zh-mo") {
+                return uiLocale;
+            }
+        }
+        return catalogLang;
+    }
+    if (!uiLocale.empty()) return uiLocale;
+    return activeCatalogLangKey;
+}
 
-    const auto mask = util::metadataLanguageMask(util::toLowerUtf8(interface_lang));
-    const std::string locale = util::toLowerUtf8(appLocale);
+inline std::string getActiveBadgeLocale() {
+    const auto& cfg = config::ConfigManager::instance();
+    return resolveEffectiveBadgeLocale(
+        cfg.getCatalogLanguage(),
+        cfg.getActiveCatalogLangKey(),
+        brls::Application::getLocale());
+}
+
+inline util::LanguageMask badgeLanguageMask(const std::string& interface_lang,
+                                            const std::string& languages = "") {
+    util::LanguageMask mask = 0;
+    if (!util::isPlaceholderValue(interface_lang)) {
+        mask |= util::metadataLanguageMask(util::toLowerUtf8(interface_lang));
+    }
+    if (!util::isPlaceholderValue(languages)) {
+        mask |= util::metadataLanguageMask(util::toLowerUtf8(languages));
+    }
+    return mask;
+}
+
+inline GameLangBadge getGameLangBadgeForMask(util::LanguageMask mask,
+                                             const std::string& preferredLocale,
+                                             const std::string& uiLocale = "") {
+    const std::string effectiveUi = uiLocale.empty() ? preferredLocale : uiLocale;
+    const std::string locale = util::toLowerUtf8(effectiveUi);
     const bool chineseUi = locale.rfind("zh", 0) == 0;
     const bool traditionalUi = (locale == "zh-hant" || locale == "zh-tw" || locale == "zh-hk" || locale == "zh-mo");
     const char* multiText = chineseUi ? (traditionalUi ? "多語" : "多语") : "MULTI";
-    const auto colorRus = nvgRGBA(229, 57, 53, 225);
+    const auto colorPreferred = nvgRGBA(229, 57, 53, 225);
     const auto colorEng = nvgRGBA(30, 136, 229, 225);
     const auto colorMulti = nvgRGBA(123, 31, 162, 225);
     const auto colorDefault = nvgRGBA(55, 71, 79, 225);
@@ -446,28 +488,72 @@ inline GameLangBadge getGameLangBadge(const std::string& interface_lang, const s
     if (!mask) return {multiText, colorDefault};
 
     const bool multi = util::metadataIsMulti(mask);
-    std::string label;
-    if (chineseUi && (mask & util::LangChinese)) {
-        label = util::chineseLanguageLabel(mask, true, traditionalUi);
-        return {label + (multi ? std::string(" • ") + multiText : ""), multi ? colorMulti : colorDefault};
+    auto labelForBit = [mask, chineseUi, traditionalUi](util::LanguageMask bit) -> std::string {
+        if (bit & util::LangChinese) return util::chineseLanguageLabel(mask, chineseUi, traditionalUi);
+        if (bit & util::LangRus) return "RUS";
+        if (bit & util::LangEng) return "ENG";
+        if (bit & util::LangSpa) return "SPA";
+        if (bit & util::LangFra) return "FRA";
+        if (bit & util::LangGer) return "GER";
+        if (bit & util::LangIta) return "ITA";
+        if (bit & util::LangJpn) return "JPN";
+        if (bit & util::LangPor) return "POR";
+        if (bit & util::LangAra) return "ARA";
+        if (bit & util::LangKor) return "KOR";
+        if (bit & util::LangHun) return "HUN";
+        if (bit & util::LangUkr) return "UKR";
+        return "";
+    };
+
+    const auto prefMask = util::localeToPreferredLanguageMask(preferredLocale);
+    if (prefMask != 0 && (mask & prefMask) != 0) {
+        if (prefMask == util::LangEng) {
+            return {multi ? (std::string("ENG • ") + multiText) : std::string("ENG"), colorEng};
+        }
+        const std::string label = labelForBit(prefMask);
+        if (!label.empty()) {
+            const auto other = mask & ~prefMask;
+            if (other == util::LangEng) {
+                return {label + " • ENG", colorPreferred};
+            }
+            return {multi ? (label + std::string(" • ") + multiText) : label, colorPreferred};
+        }
     }
-    if (mask & util::LangRus) {
-        if (multi && mask == (util::LangRus | util::LangEng)) return {"RUS • ENG", colorRus};
-        return {multi ? "RUS • MULTI" : "RUS", colorRus};
+
+    if (mask & util::LangEng) {
+        return {multi ? (std::string("ENG • ") + multiText) : std::string("ENG"), colorEng};
     }
-    if (mask & util::LangEng) return {multi ? "ENG • MULTI" : "ENG", colorEng};
-    if (mask & util::LangChinese) label = util::chineseLanguageLabel(mask, false);
-    else if (mask & util::LangSpa) label = "SPA";
-    else if (mask & util::LangFra) label = "FRA";
-    else if (mask & util::LangGer) label = "GER";
-    else if (mask & util::LangIta) label = "ITA";
-    else if (mask & util::LangJpn) label = "JPN";
-    else if (mask & util::LangPor) label = "POR";
-    else if (mask & util::LangAra) label = "ARA";
-    else if (mask & util::LangKor) label = "KOR";
-    else if (mask & util::LangHun) label = "HUN";
-    if (label.empty()) return {multiText, colorMulti};
-    return {label + (multi ? std::string(" • ") + multiText : ""), multi ? colorMulti : colorDefault};
+
+    static constexpr util::LanguageMask kFallbackOrder[] = {
+        util::LangChinese, util::LangJpn, util::LangRus, util::LangSpa,
+        util::LangFra, util::LangGer, util::LangIta, util::LangPor,
+        util::LangAra, util::LangKor, util::LangHun, util::LangUkr
+    };
+    for (util::LanguageMask bit : kFallbackOrder) {
+        if (mask & bit) {
+            const std::string label = labelForBit(bit);
+            if (!label.empty()) {
+                return {label + (multi ? std::string(" • ") + multiText : ""), multi ? colorMulti : colorDefault};
+            }
+        }
+    }
+    return {multiText, colorMulti};
+}
+
+inline GameLangBadge getGameLangBadge(const Game& game,
+                                      const std::string& preferredLocale,
+                                      const std::string& uiLocale = "") {
+    const bool hasIface = !util::isPlaceholderValue(game.interface_lang);
+    const bool hasLangs = !util::isPlaceholderValue(game.languages);
+    if (!hasIface && !hasLangs) return {"", nvgRGBA(0, 0, 0, 0)};
+    return getGameLangBadgeForMask(badgeLanguageMask(game.interface_lang, game.languages),
+                                   preferredLocale, uiLocale);
+}
+
+inline GameLangBadge getGameLangBadge(const std::string& interface_lang, const std::string& appLocale = "") {
+    if (util::isPlaceholderValue(interface_lang)) return {"", nvgRGBA(0, 0, 0, 0)};
+    const auto mask = util::metadataLanguageMask(util::toLowerUtf8(interface_lang));
+    return getGameLangBadgeForMask(mask, appLocale, appLocale);
 }
 
 // Extract language badge: gets the portion inside the brackets of interface_lang (e.g. "[RUS / ENG]" -> "RUS / ENG")
@@ -649,6 +735,7 @@ private:
         else if (currentKey == "image_format") currentGame.image_format = std::move(val);
         else if (currentKey == "interface_lang") currentGame.interface_lang = std::move(val);
         else if (currentKey == "voice_lang") currentGame.voice_lang = std::move(val);
+        else if (currentKey == "languages") currentGame.languages = std::move(val);
         else if (currentKey == "cover") currentGame.cover = std::move(val);
         else if (currentKey == "description") currentGame.description = std::move(val);
         else if (currentKey == "multiplayer") currentGame.multiplayer = std::move(val);
@@ -756,7 +843,7 @@ inline bool saveGamesToBinaryFile(const std::string& binPath, const std::vector<
 
     const char magic[8] = {'T', 'S', 'N', 'X', 'B', 'I', 'N', '2'};
     writeRaw(magic, 8);
-    uint32_t version = 7;
+    uint32_t version = 8;
     writeRaw(&version, sizeof(version));
     uint32_t count = static_cast<uint32_t>(games.size());
     writeRaw(&count, sizeof(count));
@@ -812,6 +899,8 @@ inline bool saveGamesToBinaryFile(const std::string& binPath, const std::vector<
             writeRaw(&known, sizeof(known));
             writeStr(t.version);
         }
+        // v8: normalized TitleDB languages string
+        writeStr(g.languages);
     }
 
     if (fflush(f) != 0) writeError = true;
@@ -852,12 +941,12 @@ inline bool loadGamesFromBinaryFile(const std::string& binPath, std::vector<Game
     uint32_t version = 0;
     std::memcpy(&version, ptr, sizeof(version));
     ptr += sizeof(version);
-    if (version < 1 || version > 7) {
+    if (version < 1 || version > 8) {
         util::logLine("GameData: bin cache unsupported version " + std::to_string(version));
         return false;
     }
     if (out_needs_upgrade) {
-        *out_needs_upgrade = (version < 7);
+        *out_needs_upgrade = (version < 8);
     }
 
     uint32_t count = 0;
@@ -958,6 +1047,9 @@ inline bool loadGamesFromBinaryFile(const std::string& binPath, std::vector<Game
                 if (!readStr(rt.version)) return false;
                 g.titles.push_back(std::move(rt));
             }
+        }
+        if (version >= 8) {
+            if (!readStr(g.languages)) return false;
         }
         if (g.sort_key.empty()) {
             g.sort_key = computeSortKey(g.title);
@@ -1426,6 +1518,49 @@ inline void migrateStorageLayout() {
 }
 
 // Age-based stale-cache sweep executed asynchronously in background to ensure instant startup
+inline void enforceDirSizeCap(const std::string& dirPath, uint64_t maxBytes) {
+    if (maxBytes == 0 || g_cleanupCancelled.load()) return;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dirPath, ec)) return;
+
+    struct FileEntry {
+        std::filesystem::path path;
+        uint64_t size = 0;
+        std::filesystem::file_time_type mtime{};
+    };
+    std::vector<FileEntry> entries;
+    uint64_t total = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(dirPath, ec)) {
+        if (g_cleanupCancelled.load()) return;
+        std::error_code sec;
+        if (!entry.is_regular_file(sec) || sec) continue;
+        const uint64_t sz = entry.file_size(sec);
+        if (sec) continue;
+        const auto mt = entry.last_write_time(sec);
+        total += sz;
+        entries.push_back({entry.path(), sz, sec ? std::filesystem::file_time_type{} : mt});
+    }
+    if (total <= maxBytes) return;
+
+    std::sort(entries.begin(), entries.end(), [](const FileEntry& a, const FileEntry& b) {
+        return a.mtime < b.mtime;
+    });
+    const uint64_t target = (maxBytes * 85ULL) / 100ULL;
+    size_t deleted = 0;
+    for (const auto& fe : entries) {
+        if (g_cleanupCancelled.load() || total <= target) break;
+        std::error_code rec;
+        if (std::filesystem::remove(fe.path, rec) && !rec) {
+            total = (total >= fe.size) ? (total - fe.size) : 0;
+            ++deleted;
+        }
+    }
+    if (deleted > 0) {
+        util::logLine("GameData: thumbnail cache cap trimmed " + std::to_string(deleted) +
+                      " oldest files under " + dirPath);
+    }
+}
+
 inline void sweepStaleCaches() {
     // Ages are counted in days: once a day is enough. The sweep walks every
     // cached cover and icon and used to run on every start.
@@ -1448,6 +1583,8 @@ inline void sweepStaleCaches() {
     sweepExpiredFiles(TSNX_CACHE_ICONS, 90 * 86400);       // NACP icons: 90 days
     if (g_cleanupCancelled.load()) return;
     sweepExpiredFiles(TSNX_CACHE_THUMBNAILS, 30 * 86400);  // cover thumbnails: 30 days
+    if (g_cleanupCancelled.load()) return;
+    enforceDirSizeCap(TSNX_CACHE_THUMBNAILS, 150ULL * 1024 * 1024); // cap thumbnails at 150 MB
     if (g_cleanupCancelled.load()) return;
     if (FILE* mf = fopen(marker.c_str(), "wb")) fclose(mf);   // mtime = this run
     util::logLine("GameData: background stale cache sweep done");
@@ -1701,23 +1838,13 @@ inline bool isHomebrewPort(const Game& g) {
     // Homebrew ports ALWAYS have NRO components (image_format contains "nro" or title contains "[nro]"/"(nro)")
     // or come from the known Rutracker ports catalog topic (5799905).
     // Official Switch games are strictly NSP/XCI/NSZ and do NOT have NRO.
-    bool hasNroFormat = false;
-    if (!g.image_format.empty()) {
-        std::string lowerFormat = util::toLowerUtf8(g.image_format);
-        if (lowerFormat.find("nro") != std::string::npos) {
-            hasNroFormat = true;
-        }
-    }
-    if (!hasNroFormat && !g.title.empty()) {
-        std::string lowerTitle = util::toLowerUtf8(g.title);
-        if (lowerTitle.find("[nro]") != std::string::npos || lowerTitle.find("(nro)") != std::string::npos) {
-            hasNroFormat = true;
-        }
-    }
+    const bool hasNroFormat = catalog::hasSwitchNroFormat(g.title, g.image_format);
 
     if (!hasNroFormat && g.topic_id != "5799905") {
         return false;
     }
+
+    if (hasNroFormat && catalog::hasLocalizedSwitchPortTag(g.title, g.genre)) return true;
 
     // Must have port or homebrew tags/words (bounded, not part of "sport", "transport", etc.)
     std::string lowerTitle = util::toLowerUtf8(g.title);
@@ -1819,8 +1946,28 @@ inline void setImageFromHTTPS(brls::Image* img, const std::string& url, std::sha
             }
         }
     }
+    // Catalog covers: mirror chain between GitHub, jsDelivr CDN, and GitLab
+    std::string primaryUrl = normUrl;
+    std::vector<std::string> fallbackChain;
+    if (effectiveFallback.empty()) {
+        auto coverMirrors = net::catalogCoverFallbacks(normUrl, catalog::shouldPreferJsDelivr());
+        if (!coverMirrors.empty()) {
+            primaryUrl = std::move(coverMirrors.front());
+            for (size_t i = 1; i < coverMirrors.size(); ++i) {
+                fallbackChain.push_back(std::move(coverMirrors[i]));
+            }
+        }
+    } else {
+        fallbackChain.push_back(effectiveFallback);
+        auto coverMirrors = net::catalogCoverFallbacks(normUrl, catalog::shouldPreferJsDelivr());
+        for (const auto& m : coverMirrors) {
+            if (m != primaryUrl && m != effectiveFallback) fallbackChain.push_back(m);
+        }
+    }
 
-    net::ImageDownloader::instance().enqueue(img, normUrl, cacheKey, token, actualPlaceholder, bypassCache, effectiveFallback, row, col, priorityOverride, fullSize);
+    net::ImageDownloader::instance().enqueueWithFallbacks(
+        img, primaryUrl, cacheKey, normUrl, token, actualPlaceholder, bypassCache,
+        std::move(fallbackChain), row, col, priorityOverride, fullSize);
 }
 
 #include <sstream>

@@ -26,7 +26,8 @@ public:
     void updateDownloads(const std::vector<download::DownloadItem>& items);
     void setCatalogSample(const std::vector<Game>& games);
     void setRemoteInfo(const std::string& ip_str, int port);
-    void setLibraryStats(int installed_count, int updates_count);
+    void setLibraryStats(int installed_count, int updates_count,
+                         int changed_ports_count = 0, int unknown_ports_count = 0);
     void setSettingsStats(const std::string& engine_mode, uint64_t cache_size_bytes, uint64_t leftover_size_bytes);
     void setStorageStats(int64_t sd_free, int64_t sd_total, int64_t nand_free, int64_t nand_total);
     void setOnDefocusCallback(std::function<void()> cb) { on_defocus_ = std::move(cb); }
@@ -62,6 +63,8 @@ private:
 
     int installed_count_ = 0;
     int updates_count_ = 0;
+    int changed_ports_count_ = 0;
+    int unknown_ports_count_ = 0;
 
     std::string engine_mode_ = "Custom Engine";
     uint64_t cache_size_bytes_ = 0;

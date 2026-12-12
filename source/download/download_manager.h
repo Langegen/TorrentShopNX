@@ -105,6 +105,10 @@ struct DownloadItem {
     // Skipping a release or moving it up changes only this, never the item's
     // index in the queue (the UI and the progress thread keep indices).
     int64_t queue_seq = 0;
+    bool restored_from_persistence = false;
+    bool resume_requested = false;
+    bool paused_by_battery = false;
+    bool battery_pause_overridden = false;
     // The release was moved to the end of the queue because it was too slow.
     // A release is moved this way only once.
     bool slow_skipped = false;
@@ -139,6 +143,16 @@ struct DownloadItem {
     bool sdk_mismatch = false;
     util::SdkVersion game_sdk;
     util::SdkVersion console_sdk;
+    bool game_staged = false;
+    bool game_stage_dispatched = false;
+    int game_stage_file_index = -1;
+    std::string game_stage_file_name;
+    std::string game_stage_path;
+    std::shared_ptr<FileDownloadState> game_stage_state;
+    std::shared_ptr<std::future<void>> game_stage_worker;
+    std::shared_ptr<datasource::IDataSource> game_stage_source;
+    std::shared_ptr<datasource::IDataSource> game_install_source;
+    std::chrono::steady_clock::time_point game_metadata_wait_started{};
 
     // Асинхронный зонд списка файлов (локальный движок). probeFiles() получает
     // метаданные (анонс + DHT, до десятков секунд), поэтому идёт в своём
@@ -194,26 +208,35 @@ struct DownloadItem {
     bool priorities_set = false;
     std::string cover_url;
 
-    // Скачивание не-игрового файла (простое копирование файла в downloads/,
-    // только локальный движок). Состояние живёт в фоновом воркере; progress-тред
+    // Скачивание не-игрового файла (простое копирование файла в downloads/).
+    // Состояние живёт в фоновом воркере; progress-тред
     // только опрашивает будущее и атомарный прогресс.
     bool file_dl_dispatched = false;
     std::shared_ptr<std::future<void>> file_dl_worker;
     std::shared_ptr<std::atomic<bool>> file_dl_cancel = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<std::atomic<bool>> file_dl_pause = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<FileDownloadState> file_dl_state;
+    std::shared_ptr<datasource::IDataSource> file_dl_source;
     std::string file_dl_dest;   // итоговый путь (для логов/UI)
+    unsigned long long dl_speed_last_bytes = 0;
+    std::chrono::steady_clock::time_point dl_speed_last_at{};
     bool is_homebrew = false;   // Homebrew/порт: скачивается как файл(ы) в downloads/ без установки
     bool is_pc = false;         // ПК игра: скачивается в sdmc:/pc_games/<раздача>/
     bool no_install = false;    // Режим «Скачать без установки»: сохранение NSPs/NSZs на SD-карту
     std::optional<hbp::Candidate> hbp_update;
     std::string hbp_ready_token;
+    bool resume_enabled = false; // Opt-in: save a complete package before install so the download can resume after exit
     std::string retro_console_id;
     std::string retro_result_key;   // i18n key of the finished retro download
 
     // Автоматическая установка портов хоумбрю
     bool is_port_auto_install = false;
     bool port_include_optional = false;   // also install the release's optional extras
+    // Snapshot of the queued release, not the catalog at completion/resume time.
+    std::string port_release_version;
+    std::string port_release_hash;
+    std::string port_variant_id;          // stable across recipe/variant reordering
+    bool port_variant_requires_review = false; // restored queue lacks a stable choice
     std::shared_ptr<installer::PortInstallPlan> port_plan;
     int selected_variant_index = 0;
     std::string install_stage_label;
@@ -223,6 +246,7 @@ struct DownloadItem {
     std::shared_ptr<std::atomic<bool>> port_install_cancel = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<std::atomic<bool>> port_install_pause = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<PortInstallProgressState> port_install_state;
+    std::shared_ptr<datasource::IDataSource> port_install_source;
     std::shared_ptr<PortInstallResume> port_resume = std::make_shared<PortInstallResume>();
 
     // Группировка и классификация компонентов раздачи
@@ -255,7 +279,7 @@ public:
     void startNextDownload();
     void trackProgress();
     void shutdown();
-    bool cancelDownload(size_t index);
+    bool cancelDownload(size_t index, bool preserve_game_stage = false);
     bool retryDownload(size_t index);
     bool deleteFromQueue(size_t index);
     bool pauseDownload(size_t index);
@@ -276,6 +300,8 @@ public:
     bool probeTorrentFiles(const std::string& magnet,
                            std::vector<torrent::TorrentFileInfo>& out_files,
                            std::string* out_error = nullptr);
+    void cancelProbe();
+    void refreshRemoteServer();
     bool hasActiveTransfers() const;
 
     /// Начать гибридную установку для указанного элемента очереди
@@ -303,6 +329,7 @@ private:
     void trackProgressLocked(bool list_refreshed);
     // Starts the background probeFiles() for a local-engine item.
     void startLocalProbe(DownloadItem& item);
+    bool startGameStage(size_t index, int file_index, const std::string& file_name, uint64_t file_size);
 
     void ensureStreamConsumer(DownloadItem& item);
     void stopStreamConsumer(int torrent_id);
@@ -319,11 +346,13 @@ private:
     // Moves the release of `index` behind every waiting item. Active items of
     // the release are stopped. `slow`: done by the slow-release check.
     bool requeueRelease(size_t index, bool slow);
+    bool hasOtherActiveWork(size_t index = static_cast<size_t>(-1)) const;
     // Clears what a run left on the item so it can start again from the queue.
     void resetItemForQueue(DownloadItem& item);
     // Moves the active item's release to the end of the queue when the time
     // left is too long and another release waits.
     void checkSlowDownload(size_t index, std::chrono::steady_clock::time_point now);
+    void checkBatteryAutoPause(std::chrono::steady_clock::time_point now);
 
     mutable std::recursive_mutex queue_mutex_;
     std::vector<DownloadItem> queue_;
@@ -333,6 +362,9 @@ private:
     datasource::DataSourceManager ds_manager_;
     std::vector<torrent::TorrentInfo> last_torrent_list_;
     std::chrono::steady_clock::time_point last_torrent_list_poll_{};
+    bool last_remote_server_reachable_ = true;
+    std::chrono::steady_clock::time_point last_battery_check_{};
+    std::chrono::steady_clock::time_point charger_connected_since_{};
     std::mutex stream_consumers_mtx_;
     std::vector<StreamConsumer> stream_consumers_;
 
@@ -349,6 +381,7 @@ private:
 
     torrent::TorrentManager* getTorrent();
     bool isLocalBackend() const;
+    void releaseRemoteTorrentIfUnneeded(size_t self_index, DownloadItem& item);
 
     std::thread progress_thread_;
     std::atomic<bool> progress_thread_running_{false};
@@ -358,6 +391,9 @@ private:
     std::mutex progress_cv_mutex_;
     std::condition_variable progress_cv_;
     std::atomic<bool> has_open_pending_{false};  // true while any item is in StreamPreparing
+    std::atomic<uint64_t> remote_probe_cancel_seq_{0};
+    std::mutex remote_probe_mtx_;
+    std::vector<std::weak_ptr<std::atomic<bool>>> remote_probe_cancels_;
 };
 
 int installFilePriority(const std::string& name);

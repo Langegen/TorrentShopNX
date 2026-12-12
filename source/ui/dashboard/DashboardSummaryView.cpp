@@ -10,6 +10,7 @@
 #include "../../utils/app_paths.h"
 #include "../../config/config.h"
 #include "../../catalog/retro_catalog_manager.h"
+#include "../../catalog/pc_catalog_manager.h"
 #include "../../catalog/homebrew_catalog.hpp"
 #include "../../catalog/genre_taxonomy.hpp"
 #include "../../utils/log.h"
@@ -263,7 +264,7 @@ public:
         }
 
         // Interface language, pinned to the bottom of the column
-        GameLangBadge badge = getGameLangBadge(game.interface_lang, brls::Application::getLocale());
+        GameLangBadge badge = getGameLangBadge(game, getActiveBadgeLocale(), brls::Application::getLocale());
         if (!badge.text.empty()) {
             brls::Box* spacer = new brls::Box();
             spacer->setGrow(1.0f);
@@ -561,10 +562,14 @@ void DashboardSummaryView::setRemoteInfo(const std::string& ip_str, int port) {
     remote_port_ = port;
 }
 
-void DashboardSummaryView::setLibraryStats(int installed_count, int updates_count) {
-    if (installed_count_ == installed_count && updates_count_ == updates_count) return;
+void DashboardSummaryView::setLibraryStats(int installed_count, int updates_count,
+                                         int changed_ports_count, int unknown_ports_count) {
+    if (installed_count_ == installed_count && updates_count_ == updates_count &&
+        changed_ports_count_ == changed_ports_count && unknown_ports_count_ == unknown_ports_count) return;
     installed_count_ = installed_count;
     updates_count_ = updates_count;
+    changed_ports_count_ = changed_ports_count;
+    unknown_ports_count_ = unknown_ports_count;
     if (active_index_ == 2) rebuildContent();
 }
 
@@ -727,17 +732,21 @@ void DashboardSummaryView::buildCatalogSection() {
 }
 
 // -------------------------------------------------------------
-// SECTION 1: RETRO GAMES
+// SECTION 1: HOMEBREW, RETRO & PC — one card per hub tab
 // -------------------------------------------------------------
 void DashboardSummaryView::buildRetroGamesSection() {
-    // The tile is "Homebrew and retro": each card opens its own tab.
+    auto openHomebrew = [this](brls::View*) {
+        config::ConfigManager::instance().setHomebrewSection("homebrew");
+        if (on_open_section_) on_open_section_(1);
+        return true;
+    };
     auto openRetro = [this](brls::View*) {
         config::ConfigManager::instance().setHomebrewSection("retro");
         if (on_open_section_) on_open_section_(1);
         return true;
     };
-    auto openHomebrew = [this](brls::View*) {
-        config::ConfigManager::instance().setHomebrewSection("homebrew");
+    auto openPc = [this](brls::View*) {
+        config::ConfigManager::instance().setHomebrewSection("pc");
         if (on_open_section_) on_open_section_(1);
         return true;
     };
@@ -757,48 +766,62 @@ void DashboardSummaryView::buildRetroGamesSection() {
             });
         });
     }
-    int ticoSystems = 0;
-    for (const auto& c : retroCatalog.consoles()) {
-        if (c.route == catalog::RetroRoute::Tico) ++ticoSystems;
+
+    auto& pcCatalog = catalog::PcCatalogManager::instance();
+    size_t pcGames = pcCatalog.getTotalKnownGamesCount();
+    if (pcGames == 0) {
+        static bool s_triedPcSubforums = false;
+        if (!s_triedPcSubforums) {
+            s_triedPcSubforums = true;
+            auto alive = alive_;
+            brls::async([this, alive]() {
+                catalog::PcCatalogManager::instance().loadSubforums(false);
+                if (catalog::PcCatalogManager::instance().getTotalKnownGamesCount() > 0) {
+                    brls::sync([this, alive]() {
+                        if (!*alive || g_appExiting.load()) return;
+                        if (active_index_ == 1) rebuildContent();
+                    });
+                }
+            });
+        }
     }
 
     addHeader("app/homebrew/dash_title"_i18n, "app/homebrew/dash_meta"_i18n);
     brls::Box* cardsRow = addCardsRow();
 
-    // Homebrew store: updates first, else what is there.
+    // Card 0: Retro games & emulators
+    brls::Box* c0 = makeCard(kCardWidth, openRetro);
+    addCaption(c0, "app/dashboard/retro_c1_title"_i18n);
+    if (retroGames > 0) addIconValue(c0, Icon::Gamepad, std::to_string(retroGames), style::textPrimary());
+    else addIconValue(c0, Icon::Gamepad, util::pluralize("app/plural/systems", systems), style::textSecondary(), kValueFontMid);
+    addSub(c0, util::pluralize("app/plural/systems", systems) + " · Tico", style::textSecondary());
+    cardsRow->addView(c0);
+
+    // Card 1: PC games catalog
+    brls::Box* c1 = makeCard(kCardWidth, openPc);
+    addCaption(c1, "app/dashboard/pc_c3_title"_i18n);
+    if (pcGames > 0) addIconValue(c1, Icon::Database, std::to_string(pcGames), style::textPrimary());
+    else addIconValue(c1, Icon::Database, "app/dashboard/pc_c3_val_empty"_i18n, style::textSecondary(), kValueFontMid);
+    addSub(c1, "app/dashboard/pc_c3_sub"_i18n, style::textSecondary());
+    cardsRow->addView(c1);
+
+    // Card 2: Homebrew store
     auto& store = homebrew::Catalog::instance();
-    brls::Box* c0 = makeCard(kCardWidth, openHomebrew);
-    addCaption(c0, "app/homebrew/dash_card_title"_i18n);
+    brls::Box* c2 = makeCard(kCardWidth, openHomebrew);
+    addCaption(c2, "app/homebrew/dash_card_title"_i18n);
     if (!store.loaded()) {
-        addIconValue(c0, Icon::Download, "…", style::textSecondary(), kValueFontMid);
-        addSub(c0, "app/homebrew/dash_loading"_i18n, style::textSecondary());
+        addIconValue(c2, Icon::Download, "…", style::textSecondary(), kValueFontMid);
+        addSub(c2, "app/homebrew/dash_loading"_i18n, style::textSecondary());
     } else if (const int updates = store.updatesAvailable(); updates > 0) {
-        addIconValue(c0, Icon::Update, std::to_string(updates), style::stateWarn());
-        addSub(c0, "app/homebrew/dash_updates_sub"_i18n, style::textSecondary());
+        addIconValue(c2, Icon::Update, std::to_string(updates), style::stateWarn());
+        addSub(c2, "app/homebrew/dash_updates_sub"_i18n, style::textSecondary());
     } else {
         int installed = 0;
         for (const auto& kv : *store.installedSnapshot())
             if (kv.second.present) ++installed;
-        addIconValue(c0, Icon::Puzzle, std::to_string(store.snapshot()->size()), style::textPrimary());
-        addSub(c0, brls::getStr("app/homebrew/dash_total_sub", std::to_string(installed)), style::textSecondary());
+        addIconValue(c2, Icon::Puzzle, std::to_string(store.snapshot()->size()), style::textPrimary());
+        addSub(c2, brls::getStr("app/homebrew/dash_total_sub", std::to_string(installed)), style::textSecondary());
     }
-    cardsRow->addView(c0);
-
-    // Games in the database
-    brls::Box* c1 = makeCard(kCardWidth, openRetro);
-    brls::Box* b1 = c1;
-    addCaption(b1, "app/dashboard/retro_c1_title"_i18n);
-    if (retroGames > 0) addIconValue(b1, Icon::Gamepad, std::to_string(retroGames), style::textPrimary());
-    else addIconValue(b1, Icon::Gamepad, "app/dashboard/retro_c1_val_empty"_i18n, style::textSecondary(), kValueFontMid);
-    addSub(b1, util::pluralize("app/plural/systems", systems), style::textSecondary());
-    cardsRow->addView(c1);
-
-    // Platforms handled by Tico
-    brls::Box* c2 = makeCard(kCardWidth, openRetro);
-    brls::Box* b2 = c2;
-    addCaption(b2, "app/dashboard/retro_c2_title"_i18n);
-    addIconValue(b2, Icon::Puzzle, ofStr(std::to_string(ticoSystems), std::to_string(systems)), style::textPrimary());
-    addSub(b2, "app/dashboard/retro_c2_sub"_i18n, style::textSecondary());
     cardsRow->addView(c2);
 
     wireCard(c0);
@@ -822,7 +845,10 @@ void DashboardSummaryView::buildLibrarySection() {
     brls::Box* b1 = c1;
     addCaption(b1, "app/dashboard/library_inst_title"_i18n);
     addIconValue(b1, Icon::GameCards, util::pluralize("app/plural/games", installed_count_), style::textPrimary());
-    addSub(b1, "app/dashboard/library_inst_sub"_i18n, style::textSecondary());
+    addSub(b1, unknown_ports_count_ > 0
+                   ? "app/library/badge_version_unavailable"_i18n + ": " + std::to_string(unknown_ports_count_)
+                   : "app/dashboard/library_inst_sub"_i18n,
+           style::textSecondary());
     cardsRow->addView(c1);
 
     brls::Box* c2 = makeCard(kCardWidth, openLib);
@@ -831,7 +857,21 @@ void DashboardSummaryView::buildLibrarySection() {
         brls::Box* b2 = c2;
         addCaption(b2, "app/dashboard/library_upd_title"_i18n);
         addIconValue(b2, Icon::Update, util::pluralize("app/plural/updates", updates_count_), style::stateWarn());
-        addSub(b2, "app/dashboard/library_upd_sub"_i18n, style::textSecondary());
+        addSub(b2, changed_ports_count_ > 0
+                       ? brls::getStr("app/ports/release_changes", std::to_string(changed_ports_count_))
+                       : "app/dashboard/library_upd_sub"_i18n,
+               style::textSecondary());
+    } else if (changed_ports_count_ > 0) {
+        c2->setBorderColor(style::stateWarnBorder());
+        addCaption(c2, "app/dashboard/library_upd_title"_i18n);
+        addIconValue(c2, Icon::Update, "app/ports/release_changed_badge"_i18n, style::stateWarn(), kValueFontMid);
+        addSub(c2, brls::getStr("app/ports/release_changes", std::to_string(changed_ports_count_)),
+               style::textSecondary());
+    } else if (unknown_ports_count_ > 0) {
+        addCaption(c2, "app/dashboard/library_upd_title"_i18n);
+        addIconValue(c2, Icon::Update, "app/library/badge_version_unavailable"_i18n,
+                     style::textSecondary(), kValueFontMid);
+        addSub(c2, util::pluralize("app/plural/games", unknown_ports_count_), style::textSecondary());
     } else {
         brls::Box* b2 = c2;
         addCaption(b2, "app/dashboard/library_upd_title"_i18n);

@@ -1,6 +1,9 @@
 #include <cstring>
+#include <cctype>
+#include <cstdint>
 #include "../utils/atomic_file.h"
 #include "retro_emulator_manager.h"
+#include "catalog_fallback.hpp"
 #include "../utils/app_paths.h"
 #include "../utils/file_ops.h"
 #include "../utils/log.h"
@@ -66,7 +69,7 @@ bool isManagedEmulatorPath(const std::string& path) {
 bool isSharedEmulatorDir(std::string dir) {
     while (dir.size() > 6 && dir.back() == '/') dir.pop_back();
     static const char* const kShared[] = {
-        "sdmc:", "sdmc:/switch", "sdmc:/tico", "sdmc:/retroarch",
+        "sdmc:", "sdmc:/switch", "sdmc:/switch/wine", "sdmc:/tico", "sdmc:/retroarch",
         "sdmc:/tico/modules", "sdmc:/tico/system", "sdmc:/tico/roms",
         "sdmc:/retroarch/cores", "sdmc:/retroarch/system", "sdmc:/switch/TorrentShopNX",
     };
@@ -74,6 +77,62 @@ bool isSharedEmulatorDir(std::string dir) {
         if (dir == s) return true;
     }
     return !isManagedEmulatorPath(dir);
+}
+
+std::string asciiLower(std::string s) {
+    for (char& ch : s) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return s;
+}
+
+bool endsWithIgnoreCase(const std::string& s, const std::string& suffix) {
+    if (s.size() < suffix.size()) return false;
+    return asciiLower(s.substr(s.size() - suffix.size())) == asciiLower(suffix);
+}
+
+std::vector<std::string> candidateInstallPaths(const EmulatorPackage& p) {
+    std::vector<std::string> out;
+    auto pushUnique = [&](const std::string& path) {
+        if (path.empty()) return;
+        if (std::find(out.begin(), out.end(), path) == out.end()) {
+            out.push_back(path);
+        }
+    };
+
+    pushUnique(p.install_path);
+
+    // Non-archive .nro placed in sdmc:/switch/<subdir>/<file>.nro may also live directly
+    // under sdmc:/switch/<file>.nro or use lowercase casing.
+    const std::string switchPrefix = "sdmc:/switch/";
+    if (!p.is_archive && p.install_path.rfind(switchPrefix, 0) == 0 && endsWithIgnoreCase(p.install_path, ".nro")) {
+        std::string rel = p.install_path.substr(switchPrefix.size());
+        size_t slash = rel.rfind('/');
+        if (slash != std::string::npos) {
+            std::string fname = rel.substr(slash + 1);
+            pushUnique(switchPrefix + fname);
+            pushUnique(switchPrefix + asciiLower(fname));
+            pushUnique(switchPrefix + asciiLower(rel));
+        }
+    }
+
+    if (p.id == "tico") {
+        pushUnique("sdmc:/switch/tico.nro");
+        pushUnique("sdmc:/switch/Tico/tico.nro");
+        pushUnique("sdmc:/switch/Tico/Tico.nro");
+        pushUnique("sdmc:/switch/Tico.nro");
+    } else if (p.id == "duckstation") {
+        pushUnique("sdmc:/switch/duckstation/switch/duckstation/duckstation.nro");
+    } else if (p.id == "ppsspp") {
+        pushUnique("sdmc:/switch/ppsspp/PPSSPP.nro");
+        pushUnique("sdmc:/switch/ppsspp/PPSSPP_GL.nro");
+        pushUnique("sdmc:/switch/ppsspp/switch/ppsspp/PPSSPP.nro");
+    } else if (p.id == "mgba") {
+        pushUnique("sdmc:/switch/mGBA/mgba.nro");
+        pushUnique("sdmc:/switch/mGBA/mGBA.nro");
+    }
+
+    return out;
 }
 
 } // namespace
@@ -103,7 +162,7 @@ void RetroEmulatorManager::initPackages() {
             "tico",
             "Tico Frontend",
             "ticohq",
-            "0.8.0",
+            "0.8.2",
             "Ретро-лаунчер: запускает игры всех консолей каталога, кроме PS Vita и Wii U, через модули эмуляторов",
             "tico",
             "https://github.com/ticohq/tico/releases/latest/download/tico.nro",
@@ -111,7 +170,7 @@ void RetroEmulatorManager::initPackages() {
             "sdmc:/switch/tico/tico.nro",
             "",
             false,
-            42588986,
+            42803022,
             {"nes", "snes", "n64", "gbc", "gba", "nds", "3ds", "gamecube", "wii", "ps1", "psp", "sega_ms", "sega_gg", "sega_md", "sega_cd", "sega_32x", "dreamcast"},
             nvgRGBA(124, 77, 255, 255),
             "tico_bios"
@@ -176,17 +235,21 @@ void RetroEmulatorManager::initPackages() {
             "vita3k",
             "Vita3K Standalone",
             "NaGaa95",
-            "1.2.0",
+            "1.5.1",
             "Экспериментальный эмулятор PS Vita с поддержкой архивов ZIP, VPK и PKG",
             "sony",
-            "https://github.com/NaGaa95/Vita3K-nx/releases/download/1.2.0/Vita3K.nro",
+            "https://github.com/NaGaa95/Vita3K-nx/releases/download/1.5.1/Vita3K.nro",
             "Vita3K.nro",
             "sdmc:/switch/Vita3K/Vita3K.nro",
             "",
             false,
-            70 * 1024 * 1024,
+            89100960,
             {"psvita"},
-            nvgRGBA(0, 150, 214, 255)
+            nvgRGBA(0, 150, 214, 255),
+            "vita_fw",
+            {},
+            "NaGaa95/Vita3K-nx",
+            "Vita3K.nro"
         },
 
         // --- 5. Nintendo Wii U ---
@@ -194,17 +257,21 @@ void RetroEmulatorManager::initPackages() {
             "cemu",
             "Cemu Standalone",
             "NaGaa95",
-            "1.1.3",
+            "1.3.4",
             "Нативный порт эмулятора Wii U с поддержкой OpenGL NVC0 и Zink",
             "nintendo",
-            "https://github.com/NaGaa95/Cemu-nx/releases/download/1.1.3/cemu.nro",
+            "https://github.com/NaGaa95/Cemu-nx/releases/download/1.3.4/cemu.nro",
             "cemu.nro",
             "sdmc:/switch/cemu/cemu.nro",
             "",
             false,
-            82 * 1024 * 1024,
+            134706274,
             {"wiiu"},
-            nvgRGBA(0, 172, 237, 255)
+            nvgRGBA(0, 172, 237, 255),
+            "",
+            {},
+            "NaGaa95/Cemu-nx",
+            "cemu.nro"
         },
 
         // --- 6. Nintendo DS ---
@@ -422,6 +489,28 @@ void RetroEmulatorManager::initPackages() {
             4 * 1024 * 1024,
             {"sega_32x"},
             nvgRGBA(255, 152, 0, 255)
+        },
+
+        // --- 18. Autorun (Wine-NX PC Games Runtime) ---
+        {
+            "autorun",
+            "Autorun (Wine-NX)",
+            "qret",
+            "3.2026.10.16",
+            "Среда запуска PC-игр (Wine-NX) для Nintendo Switch — устанавливается в sdmc:/switch/wine",
+            "pc",
+            "https://github.com/qret/autorun/releases/download/autorun_release_V3_2026-10-16/autorun_release_V3_2026-10-16.zip",
+            "autorun_release_V3_2026-10-16.zip",
+            "sdmc:/switch/wine/wine-nx-runtime.nro",
+            "sdmc:/",
+            true,
+            17455766,
+            {},
+            nvgRGBA(14, 165, 233, 255),
+            "",
+            {},
+            "qret/autorun",
+            "*.zip"
         }
     };
 
@@ -834,7 +923,104 @@ const EmulatorPackage* RetroEmulatorManager::getPackageForConsole(const std::str
     return nullptr;
 }
 
+std::string RetroEmulatorManager::readNroDisplayVersion(const std::string& resolved_path) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolved_path, ec)) return "";
+    uintmax_t raw_size = std::filesystem::file_size(resolved_path, ec);
+    if (ec || raw_size < 0x80) return "";
+    const uint64_t file_size = static_cast<uint64_t>(raw_size);
+
+    std::ifstream in(resolved_path, std::ios::binary);
+    if (!in.is_open()) return "";
+
+    auto readLe32 = [](const uint8_t* p) -> uint32_t {
+        return static_cast<uint32_t>(p[0]) |
+               (static_cast<uint32_t>(p[1]) << 8) |
+               (static_cast<uint32_t>(p[2]) << 16) |
+               (static_cast<uint32_t>(p[3]) << 24);
+    };
+    auto readLe64 = [&](const uint8_t* p) -> uint64_t {
+        return static_cast<uint64_t>(readLe32(p)) |
+               (static_cast<uint64_t>(readLe32(p + 4)) << 32);
+    };
+
+    uint8_t hdr[0x20] = {};
+    in.read(reinterpret_cast<char*>(hdr), sizeof(hdr));
+    if (in.gcount() != static_cast<std::streamsize>(sizeof(hdr))) return "";
+    if (std::memcmp(hdr + 0x10, "NRO0", 4) != 0) return "";
+
+    const uint32_t nro_size = readLe32(hdr + 0x18);
+    if (nro_size < 0x80 || static_cast<uint64_t>(nro_size) + 0x38 > file_size) return "";
+
+    in.seekg(static_cast<std::streamoff>(nro_size), std::ios::beg);
+    if (!in) return "";
+
+    uint8_t aset[0x38] = {};
+    in.read(reinterpret_cast<char*>(aset), sizeof(aset));
+    if (in.gcount() != static_cast<std::streamsize>(sizeof(aset))) return "";
+    if (std::memcmp(aset, "ASET", 4) != 0) return "";
+
+    const uint64_t nacp_off = readLe64(aset + 0x18);
+    const uint64_t nacp_size = readLe64(aset + 0x20);
+    if (nacp_size < 0x3070) return "";
+    if (nacp_off > file_size - nro_size) return "";
+    if (0x3070 > file_size - nro_size - nacp_off) return "";
+
+    in.seekg(static_cast<std::streamoff>(static_cast<uint64_t>(nro_size) + nacp_off + 0x3060), std::ios::beg);
+    if (!in) return "";
+
+    char verBuf[0x10] = {};
+    in.read(verBuf, sizeof(verBuf));
+    if (in.gcount() != static_cast<std::streamsize>(sizeof(verBuf))) return "";
+
+    size_t len = 0;
+    while (len < sizeof(verBuf) && verBuf[len] != '\0') ++len;
+    std::string ver(verBuf, len);
+
+    while (!ver.empty() && std::isspace(static_cast<unsigned char>(ver.front()))) ver.erase(ver.begin());
+    while (!ver.empty() && std::isspace(static_cast<unsigned char>(ver.back()))) ver.pop_back();
+
+    if (ver.size() >= 2 && (ver[0] == 'v' || ver[0] == 'V') && std::isdigit(static_cast<unsigned char>(ver[1]))) {
+        ver.erase(ver.begin());
+    }
+
+    if (ver.empty() || !std::isdigit(static_cast<unsigned char>(ver.front()))) return "";
+    for (char ch : ver) {
+        unsigned char uc = static_cast<unsigned char>(ch);
+        if (uc < 0x21 || uc > 0x7E) return "";
+    }
+    return ver;
+}
+
+std::string RetroEmulatorManager::findInstalledPath(const std::string& emu_id) const {
+    std::lock_guard<std::recursive_mutex> lock(packages_mutex_);
+    const auto* p = findPackage(emu_id);
+    if (!p || !p->companion_downloads.empty()) return "";
+
+    std::error_code ec;
+    for (const auto& candidate : candidateInstallPaths(*p)) {
+        std::string resolved = resolvePlatformPath(candidate);
+        if (std::filesystem::is_regular_file(resolved, ec) && std::filesystem::file_size(resolved, ec) > 0) {
+            return candidate;
+        }
+        ec.clear();
+    }
+    return "";
+}
+
+std::string RetroEmulatorManager::getTargetInstallPath(const std::string& emu_id) const {
+    std::lock_guard<std::recursive_mutex> lock(packages_mutex_);
+    const auto* p = findPackage(emu_id);
+    if (!p) return "";
+    if (!p->is_archive && p->companion_downloads.empty()) {
+        std::string existing = findInstalledPath(emu_id);
+        if (!existing.empty()) return existing;
+    }
+    return p->install_path;
+}
+
 bool RetroEmulatorManager::isInstalled(const std::string& emu_id) const {
+    std::lock_guard<std::recursive_mutex> lock(packages_mutex_);
     const auto* p = findPackage(emu_id);
     if (!p) return false;
 
@@ -849,28 +1035,7 @@ bool RetroEmulatorManager::isInstalled(const std::string& emu_id) const {
         return true;
     }
 
-    std::string path = resolvePlatformPath(p->install_path);
-    struct stat st;
-    if (stat(path.c_str(), &st) == 0 && st.st_size > 0) return true;
-
-    // Check alternative casing and nested subfolder locations
-    if (emu_id == "duckstation") {
-        std::string nested = resolvePlatformPath("sdmc:/switch/duckstation/switch/duckstation/duckstation.nro");
-        if (stat(nested.c_str(), &st) == 0 && st.st_size > 0) return true;
-    } else if (emu_id == "ppsspp") {
-        std::string alt1 = resolvePlatformPath("sdmc:/switch/ppsspp/PPSSPP.nro");
-        std::string alt2 = resolvePlatformPath("sdmc:/switch/ppsspp/PPSSPP_GL.nro");
-        std::string nested = resolvePlatformPath("sdmc:/switch/ppsspp/switch/ppsspp/PPSSPP.nro");
-        if (stat(alt1.c_str(), &st) == 0 && st.st_size > 0) return true;
-        if (stat(alt2.c_str(), &st) == 0 && st.st_size > 0) return true;
-        if (stat(nested.c_str(), &st) == 0 && st.st_size > 0) return true;
-    } else if (emu_id == "mgba") {
-        std::string alt1 = resolvePlatformPath("sdmc:/switch/mGBA/mgba.nro");
-        std::string alt2 = resolvePlatformPath("sdmc:/switch/mGBA/mGBA.nro");
-        if (stat(alt1.c_str(), &st) == 0 && st.st_size > 0) return true;
-        if (stat(alt2.c_str(), &st) == 0 && st.st_size > 0) return true;
-    }
-    return false;
+    return !findInstalledPath(emu_id).empty();
 }
 
 std::string RetroEmulatorManager::getInstalledVersion(const std::string& emu_id) const {
@@ -883,6 +1048,7 @@ std::string RetroEmulatorManager::getInstalledVersion(const std::string& emu_id)
 }
 
 EmulatorInstallStatus RetroEmulatorManager::getInstallStatus(const std::string& emu_id) const {
+    std::lock_guard<std::recursive_mutex> lock(packages_mutex_);
     if (!isInstalled(emu_id)) {
         return EmulatorInstallStatus::NOT_INSTALLED;
     }
@@ -957,6 +1123,7 @@ void RetroEmulatorManager::saveInstalledVersions() {
 }
 
 bool RetroEmulatorManager::uninstallEmulator(const std::string& emu_id, std::string& out_err) {
+    std::lock_guard<std::recursive_mutex> pkgLock(packages_mutex_);
     const auto* p = findPackage(emu_id);
     if (!p) {
         out_err = "Пакет не найден в базе";
@@ -973,19 +1140,61 @@ bool RetroEmulatorManager::uninstallEmulator(const std::string& emu_id, std::str
                 std::filesystem::remove(cpath, ec);
             }
         }
-    }
-
-    std::string mainFile = resolvePlatformPath(p->install_path);
-    if (std::filesystem::exists(mainFile, ec)) {
-        std::filesystem::remove(mainFile, ec);
-        if (ec) {
-            out_err = "Ошибка удаления файла: " + ec.message();
-            return false;
+        std::string mainFile = resolvePlatformPath(p->install_path);
+        if (std::filesystem::exists(mainFile, ec)) {
+            std::filesystem::remove(mainFile, ec);
+            if (ec) {
+                out_err = "Ошибка удаления файла: " + ec.message();
+                return false;
+            }
+        }
+    } else {
+        for (const auto& candidate : candidateInstallPaths(*p)) {
+            std::string resolved = resolvePlatformPath(candidate);
+            if (!std::filesystem::is_regular_file(resolved, ec)) {
+                ec.clear();
+                continue;
+            }
+            std::filesystem::remove(resolved, ec);
+            if (ec) {
+                out_err = "Ошибка удаления файла: " + ec.message();
+                return false;
+            }
+            if (!p->is_archive) {
+                const size_t slash = candidate.rfind('/');
+                std::string parentSdmc = slash == std::string::npos ? std::string() : candidate.substr(0, slash);
+                if (!parentSdmc.empty() && !isSharedEmulatorDir(parentSdmc)) {
+                    std::string resolvedParent = resolvePlatformPath(parentSdmc);
+                    if (std::filesystem::is_empty(resolvedParent, ec)) {
+                        std::filesystem::remove(resolvedParent, ec);
+                    }
+                }
+            }
         }
     }
 
-    // If there is an extract_dir, remove it only if package was an archive
-    if (p->is_archive && !p->extract_dir.empty()) {
+    // Autorun extracts into sdmc:/switch/wine alongside the user's drive_c games:
+    // remove only the runtime files we installed and leave drive_c/saves untouched.
+    if (emu_id == "autorun") {
+        static const char* const kAutorunRuntimeFiles[] = {
+            "sdmc:/switch/wine/wine-nx-runtime.nro",
+            "sdmc:/switch/wine/build-manifest.json",
+            "sdmc:/switch/wine/target.txt",
+            "sdmc:/switch/wine/README.txt",
+        };
+        for (const char* f : kAutorunRuntimeFiles) {
+            std::string rp = resolvePlatformPath(f);
+            if (std::filesystem::is_regular_file(rp, ec)) {
+                std::filesystem::remove(rp, ec);
+            }
+            ec.clear();
+        }
+        std::string shareDir = resolvePlatformPath("sdmc:/switch/wine/share");
+        if (std::filesystem::exists(shareDir, ec)) {
+            std::filesystem::remove_all(shareDir, ec);
+        }
+        ec.clear();
+    } else if (p->is_archive && !p->extract_dir.empty()) {
         std::string target = p->extract_dir;
         if (isSharedEmulatorDir(target)) {
             // Several packages extract here (every Tico module goes to
@@ -1001,15 +1210,6 @@ bool RetroEmulatorManager::uninstallEmulator(const std::string& emu_id, std::str
             }
         } else {
             util::logLine("emulators: uninstall " + emu_id + ": not removing shared folder " + p->extract_dir);
-        }
-    } else {
-        // For standalone nro: check if parent folder is in switch/ and now empty
-        std::filesystem::path fp(mainFile);
-        if (fp.has_parent_path()) {
-            std::filesystem::path parent = fp.parent_path();
-            if (std::filesystem::is_empty(parent, ec)) {
-                std::filesystem::remove(parent, ec);
-            }
         }
     }
 
@@ -1287,11 +1487,24 @@ bool RetroEmulatorManager::refreshManifest(std::function<void(float progress, co
     net::HttpClient client;
     client.setTimeout(60);
 
-    bool dlOk = client.downloadToFile(url, tmpPath, nullptr, 60);
+    bool dlOk = false;
+    auto urls = catalog::getRetroDataFallbackUrls(url);
+    for (const auto& candidate : urls) {
+        if (g_appExiting.load()) break;
+        util::logLine("RetroEmulatorManager: trying manifest from " + candidate);
+        dlOk = client.downloadToFile(candidate, tmpPath, &g_appExiting, 60);
+        if (dlOk && !g_appExiting.load()) {
+            catalog::recordMirrorSuccess(candidate);
+            break;
+        }
+        std::error_code ec;
+        std::filesystem::remove(tmpPath, ec);
+    }
     if (!dlOk) {
         util::logLine("RetroEmulatorManager: failed to download manifest from " + url);
         std::error_code ec;
         std::filesystem::remove(tmpPath, ec);
+        if (g_appExiting.load()) return false;
         return refreshGithubReleases();
     }
 
@@ -1328,17 +1541,56 @@ bool RetroEmulatorManager::refreshManifest(std::function<void(float progress, co
     return true;
 }
 
+namespace {
+
+std::string normalizeReleaseTag(const std::string& id, std::string tag) {
+    if (tag.empty()) return tag;
+    if (id == "autorun") {
+        // e.g. "autorun_release_V3_2026-10-16" -> "3.2026.10.16"
+        size_t start = 0;
+        for (size_t i = 0; i + 1 < tag.size(); ++i) {
+            if ((tag[i] == 'v' || tag[i] == 'V') && std::isdigit(static_cast<unsigned char>(tag[i + 1]))) {
+                start = i + 1;
+                break;
+            }
+        }
+        std::string out;
+        std::string num;
+        for (size_t i = start; i <= tag.size(); ++i) {
+            if (i < tag.size() && std::isdigit(static_cast<unsigned char>(tag[i]))) {
+                num += tag[i];
+            } else if (!num.empty()) {
+                if (!out.empty()) out += '.';
+                out += num;
+                num.clear();
+            }
+        }
+        if (!out.empty()) return out;
+    }
+    if (tag[0] == 'v' || tag[0] == 'V') tag = tag.substr(1);
+    return tag;
+}
+
+} // namespace
+
 bool RetroEmulatorManager::refreshGithubReleases() {
     struct Target {
         std::string id, repo, asset;
+        bool low_priority = false;
     };
     std::vector<Target> targets;
     {
         std::lock_guard<std::recursive_mutex> lock(packages_mutex_);
         for (const auto& p : packages_) {
-            if (!p.github_repo.empty()) targets.push_back({p.id, p.github_repo, p.github_asset});
+            if (!p.github_repo.empty()) {
+                targets.push_back({p.id, p.github_repo, p.github_asset, p.category == "tico_module"});
+            }
         }
     }
+    // Check primary apps (e.g. tico, autorun) before module bundles in case GitHub rate-limits mid-run.
+    std::stable_sort(targets.begin(), targets.end(), [](const Target& a, const Target& b) {
+        return !a.low_priority && b.low_priority;
+    });
 
     int updated = 0;
     for (const auto& t : targets) {
@@ -1346,7 +1598,7 @@ bool RetroEmulatorManager::refreshGithubReleases() {
         net::HttpClient client;
         client.setTimeout(20);
         net::HttpResponse r = client.httpGet("https://api.github.com/repos/" + t.repo + "/releases/latest",
-                                             {"Accept: application/vnd.github+json"});
+                                             {"Accept: application/vnd.github+json", "User-Agent: TorrentShopNX"});
         if (r.status_code != 200 || r.body.empty()) {
             util::logLine("RetroEmulatorManager: GitHub release check failed for " + t.repo +
                           " (HTTP " + std::to_string(r.status_code) + ")");
@@ -1355,13 +1607,18 @@ bool RetroEmulatorManager::refreshGithubReleases() {
         }
         try {
             auto j = nlohmann::json::parse(r.body);
-            std::string tag = j.value("tag_name", "");
-            if (!tag.empty() && (tag[0] == 'v' || tag[0] == 'V')) tag = tag.substr(1);
+            std::string tag = normalizeReleaseTag(t.id, j.value("tag_name", ""));
             int64_t size = 0;
             std::string url;
+            const bool wildcardSuffix = (t.asset.size() > 2 && t.asset.rfind("*.", 0) == 0);
+            const std::string suffix = wildcardSuffix ? t.asset.substr(1) : std::string();
             if (j.contains("assets") && j["assets"].is_array()) {
                 for (const auto& a : j["assets"]) {
-                    if (a.value("name", "") == t.asset) {
+                    const std::string assetName = a.value("name", "");
+                    const bool match = wildcardSuffix
+                        ? endsWithIgnoreCase(assetName, suffix)
+                        : (assetName == t.asset);
+                    if (match) {
                         size = a.value("size", (int64_t)0);
                         url = a.value("browser_download_url", "");
                         break;
@@ -1467,18 +1724,51 @@ void RetroEmulatorManager::healInstalledEmulators() {
     }
 
     // 4. Tico: ensure base directories exist if tico is present
-    std::string ticoPath1 = resolvePlatformPath("sdmc:/switch/tico/tico.nro");
-    std::string ticoPath2 = resolvePlatformPath("sdmc:/switch/tico.nro");
+    std::string ticoNroSdmc = findInstalledPath("tico");
     std::string ticoDir = resolvePlatformPath(TSNX_TICO_BASE_DIR);
-    if (std::filesystem::exists(ticoPath1, ec) || std::filesystem::exists(ticoPath2, ec) || std::filesystem::exists(ticoDir, ec)) {
+    if (!ticoNroSdmc.empty() || std::filesystem::exists(ticoDir, ec)) {
         tsnx_ensure_dir(TSNX_TICO_ROMS_DIR);
         tsnx_ensure_dir(TSNX_TICO_COVERS_DIR);
         tsnx_ensure_dir(TSNX_TICO_SYSTEM_DIR);
-        // Tico 0.8 keeps its settings in tico/data/tico.vault; older ones need an update for modules.
+    }
+
+    // Only infer or heal Tico's version when an actual tico.nro binary is on disk.
+    if (!ticoNroSdmc.empty()) {
+        std::string nroVer = readNroDisplayVersion(resolvePlatformPath(ticoNroSdmc));
+        bool hasV08Layout = std::filesystem::exists(resolvePlatformPath("sdmc:/tico/data/tico.vault"), ec);
+        if (!hasV08Layout) {
+            std::string modulesDir = resolvePlatformPath(TSNX_TICO_MODULES_DIR);
+            if (std::filesystem::is_directory(modulesDir, ec)) {
+                for (const auto& entry : std::filesystem::directory_iterator(modulesDir, ec)) {
+                    std::error_code ec2;
+                    if (entry.is_directory(ec2) && std::filesystem::exists(entry.path() / "module.json", ec2)) {
+                        hasV08Layout = true;
+                        break;
+                    }
+                }
+            }
+        }
+
         std::lock_guard<std::mutex> lock(versions_mutex_);
-        if (installed_versions_.find("tico") == installed_versions_.end()) {
-            bool v08 = std::filesystem::exists(resolvePlatformPath("sdmc:/tico/data/tico.vault"), ec);
-            installed_versions_["tico"] = v08 ? "0.8.0" : "0.7.2";
+        auto it = installed_versions_.find("tico");
+        if (it == installed_versions_.end()) {
+            if (!nroVer.empty()) {
+                installed_versions_["tico"] = nroVer;
+                saveInstalledVersions();
+            } else if (hasV08Layout) {
+                installed_versions_["tico"] = "0.8.0";
+                saveInstalledVersions();
+            }
+        } else if (versionLess(it->second, "0.8.0")) {
+            if (!nroVer.empty() && !versionLess(nroVer, "0.8.0")) {
+                it->second = nroVer;
+                saveInstalledVersions();
+            } else if (hasV08Layout) {
+                it->second = "0.8.0";
+                saveInstalledVersions();
+            }
+        } else if (!nroVer.empty() && versionLess(it->second, nroVer)) {
+            it->second = nroVer;
             saveInstalledVersions();
         }
     }

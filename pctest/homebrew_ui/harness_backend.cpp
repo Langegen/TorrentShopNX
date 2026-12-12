@@ -183,6 +183,8 @@ void rememberSection(const std::string& tab) { g_section = tab; }
 
 void showRetroSection() { brls::Application::notify("Retro tab: not part of the PC window"); }
 void showHomebrewSection() { brls::Application::notify("Homebrew tab: already active in PC window"); }
+void showPcSection() { brls::Application::notify("PC tab: not part of the PC window"); }
+void openScreenshot(const std::string&) {}
 
 std::string today() {
     const std::time_t t = std::time(nullptr);

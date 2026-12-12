@@ -17,7 +17,8 @@ LANGUAGES = {
     'JA': 'resources/i18n/ja/app.json',
     'AR': 'resources/i18n/ar/app.json',
     'HU': 'resources/i18n/hu/app.json',
-    'VI': 'resources/i18n/vi/app.json'
+    'VI': 'resources/i18n/vi/app.json',
+    'UA': 'resources/i18n/ua/app.json'
 }
 
 def get_all_keys(d, prefix='app'):

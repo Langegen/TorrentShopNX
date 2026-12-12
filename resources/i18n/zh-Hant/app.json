@@ -15,7 +15,7 @@
         "settings": "設定",
         "footer": "TorrentShopNX v2.4 | 目錄中遊戲總數: {0}",
         "disclaimer": "免責聲明: 使用 BT 協定。請在使用前確認當地法律法規。開發者對濫用概不負責。",
-        "retro_games": "自製軟體、復古與 PC",
+        "retro_games": "復古、PC與自製軟體",
         "exit_confirm_active_download": "確定要離開嗎？\n目前有正在進行的下載任務。"
     },
     "common": {
@@ -81,7 +81,7 @@
         "item_new_release_desc": "最近加入的遊戲",
         "item_top_100_name": "Top 100 佳作",
         "item_top_100_desc": "Metacritic 高分作品",
-        "item_ports_homebrew_name": "移植與自製軟體",
+        "item_ports_homebrew_name": "移植遊戲",
         "item_ports_homebrew_desc": "PC 移植與同人遊戲",
         "item_action_adventure_name": "動作與冒險",
         "item_action_adventure_desc": "戰鬥、追逐與尋寶",
@@ -144,7 +144,24 @@
         "title": "我的收藏",
         "added": "已加入收藏",
         "removed": "已從收藏移除",
-        "remove_action": "移除收藏"
+        "remove_action": "移除收藏",
+        "tag_play_first": "優先遊玩",
+        "tag_backlog": "待玩清單",
+        "tag_coop": "多人合作",
+        "tag_completed": "已通關",
+        "action_tags": "標籤",
+        "action_filter_tag": "依標籤篩選",
+        "filter_tag_title": "依標籤篩選",
+        "all_tags": "全部標籤",
+        "tags_dialog_title": "標籤",
+        "hint_toggle_tag": "切換",
+        "create_tag": "新增標籤",
+        "create_tag_hint": "輸入標籤名稱",
+        "tag_create_failed": "無法建立標籤",
+        "manage_delete_tag": "刪除自訂標籤...",
+        "tag_deleted": "標籤「{0}」已刪除",
+        "remove_short": "移除",
+        "tag_untagged": "無標籤"
     },
     "downloads": {
         "title": "下載任務",
@@ -172,7 +189,10 @@
         "state_slow_skipped": "已延後：速度過慢",
         "action_download_next": "下一個下載",
         "action_skip": "略過",
-        "pause_or_skip": "佇列中還有其他發佈在等待。\n\n暫停 — 佇列會等待，直到你繼續此發佈。\n略過 — 此發佈移至佇列尾端並稍後重新開始；下一個立即開始。",
+        "pause_or_skip": "佇列中還有其他任務在等待。\n\n暫停 — 保留本次執行期間的進度；恢復此任務前，佇列會等待。\n略過 — 將此任務移到佇列末尾並立即開始下一個。啟用續傳的下載會保留已下載的套件資料；邊下載邊安裝會清除未完成的安裝進度，稍後從頭開始。",
+        "mode_resume": "下載續傳",
+        "mode_stream": "邊下邊裝",
+        "mode_mixed": "各檔案模式不同",
         "state_completed": "已完成 ",
         "state_checking": "驗證中",
         "state_error": "錯誤",
@@ -242,7 +262,10 @@
         "err_meta_failed": "沒有節點提供種子中繼資料。請稍後重試或選擇其他發佈版本。",
         "err_add_torrent": "無法啟動種子任務：節點無回應或引擎忙碌中。請稍後重試。",
         "err_engine_busy": "引擎活動任務過多。請等待目前下載完成後重試。",
-        "err_bad_file": "檔案已損毀或不支援。請嘗試其他發佈版本。"
+        "err_bad_file": "檔案已損毀或不支援。請嘗試其他發佈版本。",
+        "battery_auto_paused": "下載已暫停：電量不足 ({0}%)",
+        "battery_auto_resumed": "已連接充電器 — 下載已恢復",
+        "state_paused_battery": "已暫停（電量低）"
     },
     "detail": {
         "unknown_publisher": "未知發行商",
@@ -287,7 +310,7 @@
         "modcd_installed_btn": "ModCD 中的模組 (已安裝)",
         "modkit_warn_btn": "需要 ModKitNX",
         "modkit_installed_btn": "ModKitNX 已安裝",
-        "download_no_install_btn": "下載但不安裝"
+        "download_no_install_btn": "僅下載"
     },
     "fileselect": {
         "title": "選擇檔案",
@@ -371,6 +394,8 @@
         "section_save_folder": "儲存資料夾",
         "chip_auto": "自動",
         "no_install_toggle": "僅下載不安裝",
+        "resume_install_toggle": "下載續傳",
+        "resume_install_desc": "先完整下載到 SD 再安裝，退出後可續傳（需雙倍空間）",
         "unpacked_est": "安裝後約: ~{0}",
         "unpacked_exact": "安裝後: {0}",
         "not_enough_space_short": "還差 {0}",
@@ -465,6 +490,10 @@
         "col_title": "遊戲名稱",
         "col_status": "狀態",
         "badge_unknown": "無資料",
+        "badge_catalog_unavailable": "目錄未載入",
+        "badge_not_in_catalog": "目錄未收錄",
+        "badge_name_match_only": "僅名稱相符",
+        "badge_version_unavailable": "版本無法比較",
         "badge_ignored": "已忽略",
         "badge_mods": "MOD",
         "scan_failed": "掃描已安裝遊戲時發生錯誤",
@@ -525,7 +554,8 @@
         "comp_total_size": "總大小：{0}",
         "comp_none": "找不到元件",
         "comp_confirm_delete_base": "刪除遊戲本體將從主機中完全移除該遊戲。\n是否繼續？",
-        "comp_mods_label": "模組"
+        "comp_mods_label": "模組",
+        "badge_no_update_download": "暫無可下載更新"
     },
     "filter": {
         "sort_label": "排序方式",
@@ -572,7 +602,9 @@
         "sort_downloads_asc": "依下載量 (由少到多)",
         "sort_date_desc": "依加入日期 (由新到舊)",
         "sort_date_asc": "依加入日期 (由舊到新)",
-        "lang_ara": "包含阿拉伯語 (ARA)"
+        "lang_ara": "包含阿拉伯語 (ARA)",
+        "lang_chs": "簡體中文 (CHS)",
+        "lang_cht": "繁體中文 (CHT)"
     },
     "settings": {
         "title": "設定",
@@ -817,7 +849,17 @@
         "retro_folder_auto": "自動（Tico、Vita3K、Cemu）",
         "retro_folder_hint": "自動：遊戲會儲存至 Tico 資料夾（sdmc:/tico/roms/<主機>），PS Vita 至 Vita3K，Wii U 至 Cemu。自訂資料夾：<資料夾>/<主機>/ — 請在 Tico 的 設定 › 一般 › 遊戲資料夾 中加入。",
         "use_builtin_keyboard": "內建螢幕鍵盤",
-        "use_builtin_keyboard_hint": "使用應用程式內建的螢幕鍵盤代替 Nintendo Switch 系統鍵盤（適用於呼叫系統鍵盤會導致主機重新啟動的系統韌體）。"
+        "use_builtin_keyboard_hint": "使用應用程式內建的螢幕鍵盤代替 Nintendo Switch 系統鍵盤（適用於呼叫系統鍵盤會導致主機重新啟動的系統韌體）。",
+        "battery_auto_pause": "低電量自動暫停",
+        "battery_auto_pause_off": "關閉",
+        "download_complete_sound": "下載完成提示音",
+        "catalog_mirror": "目錄與封面鏡像來源",
+        "catalog_mirror_auto": "自動（優先可用來源）",
+        "catalog_mirror_github": "GitHub 優先",
+        "catalog_mirror_jsdelivr": "jsDelivr CDN（中國大陸推薦）",
+        "catalog_mirror_gitlab": "GitLab / GitVerse 優先",
+        "prefer_mse": "優先使用協定加密 (MSE)",
+        "prefer_mse_hint": "優先嘗試 BitTorrent 協定加密 (MSE/PE) 連線，可緩解網路限速；若對方不支援會自動回退為一般連線。"
     },
     "applet": {
         "title": "目前執行於 Applet 模式",
@@ -1081,7 +1123,25 @@
         "removed_from_sd": "已從 SD 卡移除「{0}」",
         "tico_bios_desc": "Tico 核心所需的 BIOS 與系統檔案：DuckStation、Flycast、Genesis Plus GX、DraStic、mGBA、FCEUmm",
         "tico_bios_title": "Tico BIOS & System Pack",
-        "stage_packing": "正在打包 {0}（{1}%）"
+        "stage_packing": "正在打包 {0}（{1}%）",
+        "sec_manage": "管理",
+        "emulators_bios_row": "模擬器與 BIOS",
+        "emu_modules_short": "個模組",
+        "emu_missing_bios_chip": "缺少 BIOS ({0})",
+        "emu_summary_desc": "Tico 啟動器、核心模組、Vita3K/Cemu 獨立模擬器與 BIOS 檔案",
+        "open_manager_btn": "開啟管理器",
+        "emu_groups_heading": "管理分類",
+        "emu_group_tico": "Tico 與模組",
+        "emu_group_standalone": "獨立模擬器",
+        "emu_group_bios": "BIOS 與韌體",
+        "emu_group_other": "其他模擬器",
+        "save_folder_fmt": "資料夾: {0}",
+        "hero_tico_hint": "模擬器將自動安裝",
+        "not_cached_title": "尚未下載該主機目錄",
+        "not_cached_sub": "開啟目錄即可下載遊戲列表與封面",
+        "download_and_open": "下載並開啟",
+        "vita_fw_sony_failed_msg": "Vita3K 已安裝！無法從 Sony 伺服器下載韌體，您可以直接在 Vita3K 內部下載並安裝韌體。",
+        "emu_not_found": "找不到模擬器套件"
     },
     "dashboard": {
         "catalog_title": "目錄新品",
@@ -1143,7 +1203,10 @@
         "port_fmt": "連接埠 {0}",
         "keep_awake_on": "防休眠 開",
         "keep_awake_off": "防休眠 關",
-        "tools_c3_sub_clean": "沒有殘留的安裝檔案"
+        "tools_c3_sub_clean": "沒有殘留的安裝檔案",
+        "pc_c3_title": "PC 遊戲",
+        "pc_c3_sub": "分類與新作",
+        "pc_c3_val_empty": "目錄"
     },
     "installer": {
         "sdk_mismatch_warning": "警告！遊戲需要 SDK {0}，但主機韌體版本為 {1}。可能無法啟動。",
@@ -1335,7 +1398,24 @@
         "variant_all": "全部版本",
         "variant_default": "標準安裝",
         "variant_folder": "版本「{0}」",
-        "preview_data_note": "移植版需要 SD 卡上的原始遊戲資料檔案以及用於捷徑的 sys-patch"
+        "preview_data_note": "移植版需要 SD 卡上的原始遊戲資料檔案以及用於捷徑的 sys-patch",
+        "untracked_section": "未登記的捷徑與移植 ({0})",
+        "untracked_badge": "未登記",
+        "release_changed_badge": "發佈內容已變更",
+        "catalog_older_badge": "目錄版本較舊",
+        "release_version": "目錄版本：{0}",
+        "installed_release": "已安裝版本：{0}",
+        "release_changed_hint": "目錄中的發佈內容與已安裝內容不同，但無法據此確定遊戲版本更新。重新安裝前請確認所選變體。",
+        "version_unavailable_hint": "無法可靠比較已安裝內容與目錄版本；安裝記錄可能缺少版本號或發佈識別碼。",
+        "catalog_older_hint": "目錄版本低於已安裝版本，重新安裝可能導致移植遊戲降級。",
+        "review_update_btn": "檢視更新",
+        "release_changes": "移植發佈變更：{0}",
+        "preview_variant": "變體：{0}",
+        "variant_missing_hint": "無法在此發佈中匹配已安裝的變體「{0}」。安裝前請確認替換的變體。",
+        "error_variant_unavailable": "所選變體已無法使用，請開啟發佈頁面並重新選擇變體。",
+        "update_separately": "請逐一開啟移植遊戲，確認變體後更新。",
+        "forwarder_only_warning": "這是自製移植版遊戲！您僅選取了捷徑 (.nsp)，未包含遊戲資料夾。\n\n缺少資料檔案時直接啟動將會發生錯誤。仍要下載嗎？",
+        "forwarder_only_continue": "仍然下載"
     },
     "plural": {
         "games_one": "{0} 款遊戲",
@@ -1367,7 +1447,8 @@
         "refresh": "重新整理",
         "select": "選取",
         "actions": "操作",
-        "open": "開啟"
+        "open": "開啟",
+        "filter_tag": "按標籤"
     },
     "detail_meta": {
         "interface": "介面及文字語言",
@@ -1538,8 +1619,8 @@
         "autostart_on": "自動啟動: 開",
         "dash_card_title": "自製軟體",
         "dash_loading": "正在載入目錄",
-        "dash_meta": "應用與模擬器 ROM",
-        "dash_title": "自製軟體與復古",
+        "dash_meta": "模擬器、PC 遊戲目錄與應用",
+        "dash_title": "復古、PC 與自製軟體",
         "dash_total_sub": "個應用，已安裝 {} 個",
         "dash_updates_sub": "個可更新",
         "later": "稍後",
@@ -1565,7 +1646,14 @@
         "update_all_done": "已更新 {}/{}",
         "update_all_progress": "正在更新 {}/{}: {}",
         "tab_pc": "PC 遊戲",
-        "sort_size": "依大小"
+        "sort_size": "依大小",
+        "sec_catalog": "目錄",
+        "sec_on_console": "主機管理",
+        "sysmodule_reboot_chip": "需重啟生效",
+        "sysmodules_note_fmt": "{0} 立即啟停，{1} 切換開機自啟",
+        "sysmodules_note_reboot_fmt": "{0} 切換開機自啟。即時啟停僅在主機上可用",
+        "btn_apply_store_release": "安裝商店版本",
+        "confirm_store_release": "將用商店提供的 {} {} 替換目前程式檔案。即使目前版本不明也可繼續，不會清理舊檔案。確定安裝？"
     },
     "modcd": {
         "dialog_title": "ModCD 中的模組",
@@ -1616,7 +1704,36 @@
         "badge_pc": "PC",
         "badge_portable": "免安裝版",
         "stats_hint": "總計：{} 款遊戲",
-        "stats_hint_update": "[-] 更新"
+        "stats_hint_update": "[-] 更新",
+        "not_cached_title": "PC 遊戲目錄尚未下載",
+        "not_cached_sub": "下載一次目錄後即可即時瀏覽與預覽",
+        "download_catalog_btn": "下載 PC 目錄",
+        "retro_prefix": "復古 PC · {0}",
+        "retro_hero_desc": "經典懷舊 PC 遊戲 · 儲存至 sdmc:/pc_games/",
+        "badge_retro_pc": "復古 PC",
+        "category_collections": "遊戲選集與合輯",
+        "category_early_access": "試玩版與搶先體驗",
+        "category_online": "線上遊戲",
+        "category_quests": "冒險與解謎",
+        "category_strategies": "策略",
+        "category_strategy_tbs": "回合制策略",
+        "category_strategy_rts": "即時戰略",
+        "category_action_fps": "第一人稱動作遊戲",
+        "category_action_tps": "第三人稱動作遊戲",
+        "category_erotic": "成人遊戲",
+        "autorun_title": "Autorun (Wine-NX)",
+        "autorun_hero_title": "Autorun — PC 遊戲執行環境 (Wine-NX)",
+        "autorun_desc": "用於在 Nintendo Switch 上執行 Windows 遊戲的 Wine-NX 環境 (qret/autorun)，安裝至 sdmc:/switch/wine/。",
+        "autorun_card_title": "Windows 遊戲執行環境 (Wine-NX)",
+        "autorun_card_desc": "下載最新版 qret/autorun 並解壓至 sdmc:/switch/wine/。移除時會自動保留 drive_c 中的遊戲。",
+        "autorun_status_installed": "已安裝",
+        "autorun_status_update": "更新",
+        "autorun_status_install": "未安裝",
+        "autorun_btn_install": "安裝 Autorun",
+        "autorun_btn_update": "更新 Autorun",
+        "autorun_btn_manage": "管理 Autorun",
+        "autorun_dialog_msg": "Autorun (Wine-NX) 已安裝至 sdmc:/switch/wine/。移除只會刪除執行環境檔案，drive_c 會保留。",
+        "autorun_deleted_safe": "已移除 Autorun 執行環境（已保留 drive_c）"
     },
     "keyboard": {
         "space": "空白鍵",
