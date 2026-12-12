@@ -680,9 +680,21 @@ void ImageDownloader::workerLoop() {
                 }
 
                 // Limit concurrent HTTP cover fetches to 2 while a game download is active.
-                if (isDownloadActive() && activeHttpFetches_.load(std::memory_order_relaxed) >= 2) {
-                    cv_.wait_for(lock, std::chrono::milliseconds(100));
-                    continue;
+                if (activeHttpFetches_.load(std::memory_order_relaxed) >= 2) {
+                    // The callback can lock the download queue. The Downloads
+                    // view holds that queue when it enqueues cover requests, so
+                    // do not hold the image queue while calling back into it.
+                    lock.unlock();
+                    const bool downloadActive = isDownloadActive();
+                    lock.lock();
+
+                    // The queue and worker state may have changed while unlocked.
+                    if (!running_.load() || g_appExiting.load()) break;
+                    if (paused_.load() || tasks_.empty()) continue;
+                    if (downloadActive && activeHttpFetches_.load(std::memory_order_relaxed) >= 2) {
+                        cv_.wait_for(lock, std::chrono::milliseconds(100));
+                        continue;
+                    }
                 }
 
                 if (needsSort_.exchange(false, std::memory_order_acq_rel)) {
