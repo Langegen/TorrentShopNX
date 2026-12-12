@@ -63,6 +63,18 @@ inline bool canonicalAppId(std::string_view s) {
             || s[12] == '8' || s[12] == 'a' || s[12] == 'c' || s[12] == 'e');
 }
 
+// Zero or multiple candidates require a user selection; never guess between releases.
+template<class Eligible>
+inline size_t uniqueSelection(size_t count, Eligible eligible) {
+    size_t found = count;
+    for (size_t i = 0; i < count; ++i) {
+        if (!eligible(i)) continue;
+        if (found != count) return count;
+        found = i;
+    }
+    return found;
+}
+
 struct Candidate {
     std::string app_id;
     uint32_t version = 0;

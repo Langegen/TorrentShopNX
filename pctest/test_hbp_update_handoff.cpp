@@ -20,6 +20,10 @@ int main(int argc, char** argv) {
         << std::string(8188, 'x') << "--hbp-update" << std::string(8200, 'x') << "HBP-UPDATE-1";
     assert(hbp::receiverSupportsHandoff(receiver)); // marker straddles chunk boundary
     if (argc == 3) assert(!hbp::receiverSupportsHandoff(argv[2])); // real standalone release
+    assert(hbp::uniqueSelection(0, [](size_t) { return true; }) == 0);
+    assert(hbp::uniqueSelection(3, [](size_t) { return false; }) == 3);
+    assert(hbp::uniqueSelection(3, [](size_t i) { return i == 1; }) == 1);
+    assert(hbp::uniqueSelection(3, [](size_t i) { return i != 1; }) == 3);
     constexpr auto app = "010059c002ac2000";
     constexpr auto path = "nested/Test [010059C002AC2800] [v65536].NSP";
     const auto patch = candidate(app, path, 3);

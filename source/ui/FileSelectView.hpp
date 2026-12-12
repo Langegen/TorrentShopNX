@@ -31,7 +31,7 @@ class FileSelectView : public brls::Activity {
 public:
     CONTENT_FROM_XML_RES("file_select_view.xml");
 
-    FileSelectView(const Game& game, const std::string& retro_console_id = "", bool no_install = false);
+    FileSelectView(const Game& game, const std::string& retro_console_id = "", bool no_install = false, bool prefer_handoff = false);
     ~FileSelectView();
     void onContentAvailable() override;
     static brls::View* create(); // XML support stub
@@ -48,8 +48,10 @@ private:
     Game game_;
     std::string retro_console_id_;
     bool noInstall_ = false;
+    bool preferHandoff_ = false;
     size_t hbpSelection() const;
     void queueHbpUpdate();
+    void updateHandoffActionRoutes();
     bool resumeEnabled_ = false;
     bool isFolderHierarchyMode() const { return !retro_console_id_.empty() || isHomebrewGame(game_); }
     std::vector<torrent::TorrentFileInfo> files_;

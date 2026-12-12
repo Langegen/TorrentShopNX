@@ -689,10 +689,11 @@ void showOldUpdateWarning(const ReleaseUpdateCheck& r) {
 
 std::atomic<bool> g_file_select_view_active{false};
 
-FileSelectView::FileSelectView(const Game& game, const std::string& retro_console_id, bool no_install)
+FileSelectView::FileSelectView(const Game& game, const std::string& retro_console_id, bool no_install, bool prefer_handoff)
     : game_(game),
       retro_console_id_(retro_console_id),
       noInstall_(no_install),
+      preferHandoff_(prefer_handoff),
       alive_flag_(std::make_shared<std::atomic<bool>>(true)) {
     g_file_select_view_active = true;
     // Background cover downloads compete for BSD sockets/sessions with the
@@ -1088,7 +1089,14 @@ void FileSelectView::startProbe() {
                 installedCache_.clear();
                 installedExpanded_ = false;
                 selected_.assign(files_.size(), false);
-                if (isFolderHierarchyMode()) {
+                if (preferHandoff_) {
+                    const auto pick = download::hbp::uniqueSelection(files_.size(), [&](size_t i) {
+                        const auto& f = files_[i];
+                        return f.index >= 0 && f.size > 0 &&
+                            download::hbp::candidate(game_.title_id, f.name, static_cast<uint64_t>(f.size)).has_value();
+                    });
+                    if (pick < files_.size()) selected_[pick] = true;
+                } else if (isFolderHierarchyMode()) {
                     baseFolder_ = computeBaseFolder(files_);
                     currentFolder_ = baseFolder_;
                     bool anySelected = false;
@@ -2433,8 +2441,11 @@ void FileSelectView::updateSummaryUi() {
     }
 
     if (btnHbpUpdate) {
-        btnHbpUpdate->setVisibility(hbpSelection() < files_.size()
+        const bool eligible = hbpSelection() < files_.size();
+        btnHbpUpdate->setVisibility(eligible || (preferHandoff_ && leftState_ == LeftState::List)
             ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        btnHbpUpdate->setAlpha(eligible ? 1.0f : 0.55f);
+        updateHandoffActionRoutes();
     }
 
     bool anySelected = (selCount > 0);
@@ -2575,6 +2586,18 @@ void FileSelectView::bindRightPanelLeftRoute(brls::View* target) {
     if (resumeToggleRow) resumeToggleRow->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
     if (btnDownload) btnDownload->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
     if (btnToggleAll) btnToggleAll->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
+    if (btnHbpUpdate) btnHbpUpdate->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
+}
+
+void FileSelectView::updateHandoffActionRoutes() {
+    if (!btnDownload || !btnToggleAll || !btnHbpUpdate) return;
+    const bool show = btnHbpUpdate->getVisibility() == brls::Visibility::VISIBLE;
+    btnDownload->setCustomNavigationRoute(brls::FocusDirection::DOWN, show ? btnHbpUpdate : btnToggleAll);
+    btnToggleAll->setCustomNavigationRoute(brls::FocusDirection::UP, show ? btnHbpUpdate : btnDownload);
+    if (show) {
+        btnHbpUpdate->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
+        btnHbpUpdate->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnToggleAll);
+    }
 }
 
 void FileSelectView::updateCrossColumnRoutes() {
@@ -2661,6 +2684,7 @@ void FileSelectView::updateCrossColumnRoutes() {
 
     brls::View* leftTarget = lastFocusedListRow_ ? lastFocusedListRow_ : getLeftPanelFallbackView();
     bindRightPanelLeftRoute(leftTarget);
+    updateHandoffActionRoutes();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

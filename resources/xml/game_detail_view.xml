@@ -11,6 +11,8 @@
             <!-- Action: Download -->
             <brls:Button id="btnDownload" text="@i18n/app/detail/download_btn" width="280px" height="48px" marginTop="15" style="primary" />
 
+            <brls:Button id="btnHbpDetail" text="@i18n/app/hbp_handoff/stage" width="280px" height="42px" marginTop="8" visibility="gone" />
+
             <!-- Secondary Actions: Favorite & QR -->
             <brls:Box width="280px" height="auto" axis="row" justifyContent="spaceBetween" marginTop="10">
                 <brls:Button id="btnFavorite" text="@i18n/app/detail/add_favorite_btn" width="135px" height="42px" paddingLeft="8" paddingRight="8" singleLine="true" fontSize="13" />

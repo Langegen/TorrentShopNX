@@ -617,6 +617,21 @@ void GameDetailView::onContentAvailable() {
     const bool isPortRelease = retro_console_id_.empty() && (isHomebrewGame(game_) || isHomebrewPort(game_));
     isPcRelease_ = isPcGame(game_) && !isPortRelease;
     isSwitchRelease_ = retro_console_id_.empty() && !isPortRelease && !isPcRelease_ && catalog::releaseAppId(game_) != 0;
+#ifdef __SWITCH__
+    // Add a discoverable entry without changing the existing Download action.
+    const auto handoffApps = isSwitchRelease_ ? catalog::releaseAppIds(game_) : std::vector<uint64_t>{};
+    if (btnHbpDetail && !game_.magnet.empty() && handoffApps.size() == 1) {
+        Game handoffGame = game_;
+        char appId[17];
+        std::snprintf(appId, sizeof(appId), "%016llx", static_cast<unsigned long long>(handoffApps.front()));
+        handoffGame.title_id = appId;
+        btnHbpDetail->setVisibility(brls::Visibility::VISIBLE);
+        btnHbpDetail->registerClickAction([handoffGame](brls::View*) {
+            brls::Application::pushActivity(new FileSelectView(handoffGame, "", true, true));
+            return true;
+        });
+    }
+#endif
     if (isPortRelease || !retro_console_id_.empty() || isPcRelease_) {
         // Ports, retro games, and PC games: picking files by hand is on X
         btnDownload->registerAction("app/detail/select_files_btn"_i18n, brls::ControllerButton::BUTTON_X,
@@ -1088,11 +1103,19 @@ void GameDetailView::confirmRetroRemoval() {
 void GameDetailView::updateNavigationRoutes() {
     brls::View* rightTarget = static_cast<brls::View*>(scroll);
 
-    btnDownload->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnFavorite);
-    btnFavorite->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
+    const bool showHandoff = btnHbpDetail && btnHbpDetail->getVisibility() == brls::Visibility::VISIBLE;
+    brls::View* aboveSecondary = showHandoff ? static_cast<brls::View*>(btnHbpDetail)
+                                              : static_cast<brls::View*>(btnDownload);
+    btnDownload->setCustomNavigationRoute(brls::FocusDirection::DOWN, showHandoff ? btnHbpDetail : btnFavorite);
+    if (showHandoff) {
+        btnHbpDetail->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
+        btnHbpDetail->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnFavorite);
+        btnHbpDetail->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightTarget);
+    }
+    btnFavorite->setCustomNavigationRoute(brls::FocusDirection::UP, aboveSecondary);
     btnFavorite->setCustomNavigationRoute(brls::FocusDirection::RIGHT, btnQr);
     btnQr->setCustomNavigationRoute(brls::FocusDirection::LEFT, btnFavorite);
-    btnQr->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
+    btnQr->setCustomNavigationRoute(brls::FocusDirection::UP, aboveSecondary);
     btnDownload->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightTarget);
     btnQr->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightTarget);
 
