@@ -15,7 +15,7 @@ class GameDetailView : public brls::Activity {
 public:
     CONTENT_FROM_XML_RES("game_detail_view.xml");
 
-    GameDetailView(const Game& game, const std::string& retro_console_id = "");
+    GameDetailView(const Game& game, const std::string& retro_console_id = "", uint64_t handoff_context = 0);
     ~GameDetailView();
     void onContentAvailable() override;
     void willAppear(bool resetState = false) override;
@@ -40,6 +40,7 @@ private:
     void openFilteredCatalog(const catalog::FilterSortState& state, const std::string& filterLabel);
 
     Game game_;
+    uint64_t handoffContext_ = 0;
     std::string retro_console_id_;
     std::shared_ptr<bool> imageToken;
     std::shared_ptr<bool> alive_;

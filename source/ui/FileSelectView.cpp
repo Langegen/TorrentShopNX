@@ -689,12 +689,19 @@ void showOldUpdateWarning(const ReleaseUpdateCheck& r) {
 
 std::atomic<bool> g_file_select_view_active{false};
 
-FileSelectView::FileSelectView(const Game& game, const std::string& retro_console_id, bool no_install, bool prefer_handoff)
+FileSelectView::FileSelectView(const Game& game, const std::string& retro_console_id, bool no_install, bool prefer_handoff, uint64_t handoff_context)
     : game_(game),
       retro_console_id_(retro_console_id),
       noInstall_(no_install),
       preferHandoff_(prefer_handoff),
       alive_flag_(std::make_shared<std::atomic<bool>>(true)) {
+    auto formatId = [](uint64_t app) {
+        char buf[17];
+        std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(app));
+        return std::string(buf);
+    };
+    for (uint64_t id : catalog::releaseAppIds(game_)) handoffAppIds_.push_back(formatId(id));
+    if (handoff_context) handoffContextId_ = formatId(handoff_context);
     g_file_select_view_active = true;
     // Background cover downloads compete for BSD sockets/sessions with the
     // custom engine probe. Pause them while this view is open.
@@ -1091,9 +1098,7 @@ void FileSelectView::startProbe() {
                 selected_.assign(files_.size(), false);
                 if (preferHandoff_) {
                     const auto pick = download::hbp::uniqueSelection(files_.size(), [&](size_t i) {
-                        const auto& f = files_[i];
-                        return f.index >= 0 && f.size > 0 &&
-                            download::hbp::candidate(game_.title_id, f.name, static_cast<uint64_t>(f.size)).has_value();
+                        return !hbpMatchedAppId(i).empty();
                     });
                     if (pick < files_.size()) selected_[pick] = true;
                 } else if (isFolderHierarchyMode()) {
@@ -2442,8 +2447,12 @@ void FileSelectView::updateSummaryUi() {
 
     if (btnHbpUpdate) {
         const bool eligible = hbpSelection() < files_.size();
-        btnHbpUpdate->setVisibility(eligible || (preferHandoff_ && leftState_ == LeftState::List)
-            ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        bool showHandoff = false;
+#ifdef __SWITCH__
+        showHandoff = leftState_ == LeftState::List && !isFolderHierarchyMode() &&
+            !isPcGame(game_) && !handoffAppIds_.empty();
+#endif
+        btnHbpUpdate->setVisibility(showHandoff ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
         btnHbpUpdate->setAlpha(eligible ? 1.0f : 0.55f);
         updateHandoffActionRoutes();
     }
@@ -2459,6 +2468,12 @@ void FileSelectView::updateSummaryUi() {
     }
 }
 
+std::string FileSelectView::hbpMatchedAppId(size_t i) const {
+    if (i >= files_.size() || files_[i].index < 0 || files_[i].size <= 0) return {};
+    return download::hbp::matchedCatalogueApp(handoffAppIds_, handoffContextId_,
+        files_[i].name, static_cast<uint64_t>(files_[i].size));
+}
+
 size_t FileSelectView::hbpSelection() const {
 #ifdef __SWITCH__
     if (isFolderHierarchyMode() || isPcGame(game_) || leftState_ != LeftState::List) return files_.size();
@@ -2468,12 +2483,7 @@ size_t FileSelectView::hbpSelection() const {
         if (selected < files_.size()) return files_.size();
         selected = i;
     }
-    if (selected < files_.size()) {
-        const auto& file = files_[selected];
-        if (file.index >= 0 && file.size > 0 &&
-            download::hbp::candidate(game_.title_id, file.name, static_cast<uint64_t>(file.size)))
-            return selected;
-    }
+    if (selected < files_.size() && !hbpMatchedAppId(selected).empty()) return selected;
 #endif
     return files_.size();
 }
@@ -2485,7 +2495,7 @@ void FileSelectView::queueHbpUpdate() {
         return;
     }
     const auto& file = files_[i];
-    auto patch = download::hbp::candidate(game_.title_id, file.name, static_cast<uint64_t>(file.size));
+    auto patch = download::hbp::candidate(hbpMatchedAppId(i), file.name, static_cast<uint64_t>(file.size));
     if (!patch) return;
     if (sdOk_ && sdFree_ >= 0 && patch->size > static_cast<uint64_t>(sdFree_)) {
         brls::Application::notify("app/hbp_handoff/no_space"_i18n);
@@ -2496,6 +2506,7 @@ void FileSelectView::queueHbpUpdate() {
         return;
     }
     Game requestGame = game_;
+    requestGame.title_id = patch->app_id;
     requestGame.title = cleanTitle(game_.title);
     requestGame.topic_id += "_hbp_" + std::to_string(file.index);
     const std::string group = requestGame.topic_id; // Independent completed row, never bundled with installs.

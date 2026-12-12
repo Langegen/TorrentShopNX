@@ -24,6 +24,13 @@ int main(int argc, char** argv) {
     assert(hbp::uniqueSelection(3, [](size_t) { return false; }) == 3);
     assert(hbp::uniqueSelection(3, [](size_t i) { return i == 1; }) == 1);
     assert(hbp::uniqueSelection(3, [](size_t i) { return i != 1; }) == 3);
+    const std::vector<std::string> bundle{"010042000a986000", "010008900705c000"};
+    const std::vector<std::string> fifa{"01001c8016b4e000"};
+    assert(hbp::matchedCatalogueApp(bundle, bundle[1], "Game [010008900705c800] [v65536].nsp", 5) == bundle[1]);
+    assert(hbp::matchedCatalogueApp(bundle, bundle[0], "Game [010008900705c800] [v65536].nsp", 5).empty());
+    assert(hbp::matchedCatalogueApp(bundle, {}, "Game [010008900705c800] [v65536].nsp", 5) == bundle[1]);
+    assert(hbp::matchedCatalogueApp(fifa, {}, "Game [01001c8016b4e800] [v196608].nsz", 5) == fifa[0]);
+    assert(hbp::matchedCatalogueApp(fifa, {}, "Game [01001c8016b4e000] [v196608].nsz", 5).empty());
     constexpr auto app = "010059c002ac2000";
     constexpr auto path = "nested/Test [010059C002AC2800] [v65536].NSP";
     const auto patch = candidate(app, path, 3);

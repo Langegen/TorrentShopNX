@@ -120,6 +120,15 @@ inline std::optional<Candidate> candidate(std::string_view catalogId,
     return Candidate{app, version, size, "update" + ext};
 }
 
+inline std::string matchedCatalogueApp(const std::vector<std::string>& apps, std::string_view context,
+                                       std::string_view filename, uint64_t size) {
+    for (const auto& app : apps) {
+        if ((!context.empty() && app != context) || !candidate(app, filename, size)) continue;
+        return app;
+    }
+    return {};
+}
+
 inline std::string manifest(const Candidate& patch, std::string_view sha) {
     if (!canonicalAppId(patch.app_id) || !patch.version || !patch.size ||
         (patch.payload != "update.nsp" && patch.payload != "update.nsz") || !lowerHex(sha, 64))

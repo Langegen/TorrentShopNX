@@ -191,8 +191,8 @@ private:
     brls::Button* btnModKit_;
 };
 
-GameDetailView::GameDetailView(const Game& game, const std::string& retro_console_id)
-    : game_(game), retro_console_id_(retro_console_id) {
+GameDetailView::GameDetailView(const Game& game, const std::string& retro_console_id, uint64_t handoff_context)
+    : game_(game), handoffContext_(handoff_context), retro_console_id_(retro_console_id) {
 }
 
 GameDetailView::~GameDetailView() {
@@ -619,15 +619,12 @@ void GameDetailView::onContentAvailable() {
     isSwitchRelease_ = retro_console_id_.empty() && !isPortRelease && !isPcRelease_ && catalog::releaseAppId(game_) != 0;
 #ifdef __SWITCH__
     // Add a discoverable entry without changing the existing Download action.
-    const auto handoffApps = isSwitchRelease_ ? catalog::releaseAppIds(game_) : std::vector<uint64_t>{};
-    if (btnHbpDetail && !game_.magnet.empty() && handoffApps.size() == 1) {
-        Game handoffGame = game_;
-        char appId[17];
-        std::snprintf(appId, sizeof(appId), "%016llx", static_cast<unsigned long long>(handoffApps.front()));
-        handoffGame.title_id = appId;
+    const bool handoffAvailable = retro_console_id_.empty() && !isPortRelease && !isPcRelease_ &&
+        !catalog::releaseAppIds(game_).empty();
+    if (btnHbpDetail && !game_.magnet.empty() && handoffAvailable) {
         btnHbpDetail->setVisibility(brls::Visibility::VISIBLE);
-        btnHbpDetail->registerClickAction([handoffGame](brls::View*) {
-            brls::Application::pushActivity(new FileSelectView(handoffGame, "", true, true));
+        btnHbpDetail->registerClickAction([this](brls::View*) {
+            brls::Application::pushActivity(new FileSelectView(game_, "", true, true, handoffContext_));
             return true;
         });
     }
@@ -647,7 +644,7 @@ void GameDetailView::onContentAvailable() {
         // Switch games: X is "Download without installing" (saves raw NSPs/NSZs to SD card)
         btnDownload->registerAction("app/detail/download_no_install_btn"_i18n, brls::ControllerButton::BUTTON_X,
                                     [this](brls::View*) {
-            brls::Application::pushActivity(new FileSelectView(game_, "", true /* no_install */));
+            brls::Application::pushActivity(new FileSelectView(game_, "", true /* no_install */, false, handoffContext_));
             return true;
         });
     }
@@ -743,7 +740,7 @@ void GameDetailView::onContentAvailable() {
             return true;
         }
 
-        brls::Application::pushActivity(new FileSelectView(game_));
+        brls::Application::pushActivity(new FileSelectView(game_, "", false, false, handoffContext_));
         return true;
     });
     
