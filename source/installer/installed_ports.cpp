@@ -1,4 +1,5 @@
 #include "installed_ports.h"
+#include "shared_settings_ownership.hpp"
 
 #include "utils/app_paths.h"
 #include "utils/log.h"
@@ -308,7 +309,9 @@ std::vector<std::string> InstalledPorts::withoutFilesOfOtherPorts(const std::str
     }
     std::vector<std::string> out;
     for (const auto& f : files) {
-        if (!shared.count(lowerAscii(f))) out.push_back(f);
+        if (!shared.count(lowerAscii(f)) && !homebrewOwnsOunceSettings(f, TSNX_SD_ROOT)) {
+            out.push_back(f);
+        }
     }
     return out;
 }
