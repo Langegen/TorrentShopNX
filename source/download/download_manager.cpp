@@ -847,16 +847,16 @@ static void fileCopyWorker(std::shared_ptr<datasource::IDataSource> source,
     std::string hbp_token;
     if (hbp_update) {
         if (!no_install || is_homebrew || is_pc || !retro_console_id.empty() ||
-            target_indices.size() != 1 || target_indices.front() < 0 || target_indices.front() >= n) {
+            target_indices.size() != 1 || target_indices.front() < 0) {
             st->error = "invalid hacBrewPackLZ handoff mode";
             st->failed = true;
             return;
         }
-        const auto& selected = files[target_indices.front()];
-        const auto actual = selected.size > 0
-            ? hbp::candidate(title_id, selected.path, static_cast<uint64_t>(selected.size))
+        const auto* selected = findFile(target_indices.front());
+        const auto actual = selected && selected->size > 0
+            ? hbp::candidate(title_id, selected->name, static_cast<uint64_t>(selected->size))
             : std::nullopt;
-        if (selected.index != target_indices.front() || !actual || !(*actual == *hbp_update)) {
+        if (!actual || !(*actual == *hbp_update)) {
             st->error = "download metadata no longer matches the selected update";
             st->failed = true;
             return;
