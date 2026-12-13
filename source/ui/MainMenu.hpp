@@ -2,6 +2,8 @@
 
 #include <borealis.hpp>
 #include <vector>
+#include <cstdint>
+#include <memory>
 #include "dashboard/DashboardHeader.hpp"
 #include "dashboard/DashboardTile.hpp"
 #include "dashboard/DashboardSummaryView.hpp"
@@ -25,6 +27,14 @@ private:
     void updateDashboardVisibility();
     void onTileFocused(int index);
     void onTileClicked(int index);
+    void refreshLibraryStats();
+    std::shared_ptr<bool> libraryStatsAlive_ = std::make_shared<bool>(true);
+    uint64_t libraryStatsGeneration_ = 1;
+    uint64_t libraryStatsApplied_ = 0;
+    bool libraryStatsInFlight_ = false;
+    uint64_t homebrewGeneration_ = static_cast<uint64_t>(-1);
+    int homebrewUpdates_ = 0;
+    std::chrono::steady_clock::time_point lastLibraryInstall_{};
 
     brls::Box* rootContainer_ = nullptr;
     brls::AppletFrame* appletFrame_ = nullptr;

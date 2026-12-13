@@ -110,6 +110,7 @@ MainMenu::MainMenu() {
 }
 
 MainMenu::~MainMenu() {
+    *libraryStatsAlive_ = false;
     if (refreshTimer_) {
         refreshTimer_->stop();
         delete refreshTimer_;
@@ -271,7 +272,8 @@ void MainMenu::updateDashboardVisibility() {
 void MainMenu::onResume() {
     brls::Activity::onResume();
     last_resume_time_ = std::chrono::steady_clock::now();
-    if (current_focused_index_ == 2) onTileFocused(2);
+    ++libraryStatsGeneration_;
+    if (current_focused_index_ == 2) refreshLibraryStats();
     updateDashboardVisibility();
 
     std::string newLocale = brls::Application::getLocale();
@@ -310,8 +312,6 @@ static int s_cachedInstalledCount = 0;
 static int s_cachedUpdatesCount = 0;
 static int s_cachedChangedPortsCount = 0;
 static int s_cachedUnknownPortsCount = 0;
-static bool s_installedCountCalculated = false;
-static std::atomic<bool> s_calculatingInstalledCount{false};
 
 static uint64_t s_totalCacheSize = 0;
 static uint64_t s_totalLeftoverSize = 0;
@@ -344,7 +344,7 @@ void MainMenu::willAppear(bool resetState) {
         summaryView_->refreshLocale();
     }
 
-    s_installedCountCalculated = false;
+    ++libraryStatsGeneration_;
     s_settingsStatsCalculated = false;
     refreshDashboardState();
     if (resetState) {
@@ -358,6 +358,177 @@ void MainMenu::willAppear(bool resetState) {
     }
 }
 
+void MainMenu::refreshLibraryStats() {
+    if (!summaryView_ || current_focused_index_ != 2 ||
+        !config::ConfigManager::instance().getShowBottomDashboard()) return;
+
+    auto& hb = homebrew::Catalog::instance();
+    const auto homebrewGeneration = hb.generation();
+    if (homebrewGeneration_ != homebrewGeneration) {
+        homebrewUpdates_ = hb.libraryUpdatesAvailable();
+        homebrewGeneration_ = homebrewGeneration;
+    }
+    summaryView_->setLibraryStats(s_cachedInstalledCount, s_cachedUpdatesCount + homebrewUpdates_,
+                                 s_cachedChangedPortsCount, s_cachedUnknownPortsCount);
+
+    // Changes while a scan is in flight invalidate its result. Only the UI
+    // thread owns the scan state and publishes counts.
+    if (libraryStatsInFlight_ || libraryStatsApplied_ == libraryStatsGeneration_) return;
+    libraryStatsInFlight_ = true;
+    const auto generation = libraryStatsGeneration_;
+    auto alive = libraryStatsAlive_;
+    brls::async([this, alive, generation]() {
+        int installedCount = 0;
+        int updatesCount = 0;
+        int changedPortsCount = 0;
+        int unknownPortsCount = 0;
+        // Read manifests on the worker. Count each port once, including
+        // ports without a forwarder, and exclude their shortcuts below.
+        const auto ports = installer::InstalledPorts::instance().list();
+        std::unordered_set<uint64_t> portForwarders;
+        for (const auto& port : ports) {
+            portForwarders.insert(port.forwarder_tids.begin(), port.forwarder_tids.end());
+        }
+        std::vector<uint64_t> baseTids;
+#ifdef __SWITCH__
+        {
+            std::lock_guard<std::recursive_mutex> service_lock(g_switch_service_mutex);
+            if (R_SUCCEEDED(nsInitialize())) {
+                s32 offset = 0;
+                s32 entry_count = 0;
+                do {
+                    std::vector<NsApplicationRecord> batch(50);
+                    if (R_FAILED(nsListApplicationRecord(batch.data(), 50, offset, &entry_count))) break;
+                    for (s32 i = 0; i < entry_count; ++i) {
+                        if (!portForwarders.count(batch[i].application_id))
+                            baseTids.push_back(batch[i].application_id);
+                    }
+                    offset += entry_count;
+                } while (entry_count == 50);
+                nsExit();
+            }
+        }
+
+        // Patch title IDs of the installed games: the only rows of
+        // the ncm database we care about.
+        std::unordered_set<uint64_t> wantedPatchTids;
+        for (uint64_t baseTid : baseTids) wantedPatchTids.insert(baseTid | 0x800ULL);
+
+        // Installed patch versions (patch tid -> highest version).
+        // One List call per storage instead of one
+        // GetLatestContentMetaKey per game: per-title queries flood
+        // ncm, which shares the system core with the compositor,
+        // and the UI thread then stalls in eglSwapBuffers (0.5 s
+        // [uistall] samples on hovering this tile). Both SD and NAND
+        // are read; the old code skipped NAND whenever SD opened.
+        std::unordered_map<uint64_t, uint32_t> installedPatchVersions;
+        if (!baseTids.empty()) {
+            std::lock_guard<std::recursive_mutex> service_lock(g_switch_service_mutex);
+            if (R_SUCCEEDED(ncmInitialize())) {
+                for (NcmStorageId sid : {NcmStorageId_SdCard, NcmStorageId_BuiltInUser}) {
+                    NcmContentMetaDatabase db;
+                    if (R_FAILED(ncmOpenContentMetaDatabase(&db, sid))) continue;
+                    std::vector<NcmContentMetaKey> keys(256);
+                    s32 total = 0, written = 0;
+                    Result rc = ncmContentMetaDatabaseList(&db, &total, &written, keys.data(),
+                                                           static_cast<s32>(keys.size()), NcmContentMetaType_Patch,
+                                                           0, 0, UINT64_MAX, NcmContentInstallType_Full);
+                    if (R_SUCCEEDED(rc) && total > written) {
+                        keys.resize(static_cast<size_t>(total));
+                        rc = ncmContentMetaDatabaseList(&db, &total, &written, keys.data(),
+                                                        static_cast<s32>(keys.size()), NcmContentMetaType_Patch,
+                                                        0, 0, UINT64_MAX, NcmContentInstallType_Full);
+                    }
+                    if (R_SUCCEEDED(rc)) {
+                        for (s32 i = 0; i < written; ++i) {
+                            const NcmContentMetaKey& k = keys[static_cast<size_t>(i)];
+                            if (!wantedPatchTids.count(k.id)) continue;
+                            uint32_t& v = installedPatchVersions[k.id];
+                            if (k.version > v) v = k.version;
+                        }
+                    }
+                    ncmContentMetaDatabaseClose(&db);
+                }
+                ncmExit();
+            }
+        }
+
+        // Count updates by the game manager's rule: the catalog has
+        // a newer version. The NACP version comes from the manager's
+        // scan cache, trusted only while the installed update is
+        // still the one it was read with; otherwise update numbers
+        // alone decide.
+        auto cached = ui::cachedInstalledGames();
+        for (uint64_t baseTid : baseTids) {
+            if (catalog::IgnoredUpdatesManager::instance().isIgnored(baseTid)) {
+                continue;
+            }
+            uint32_t currentVer = 0;
+            auto iv = installedPatchVersions.find(baseTid | 0x800ULL);
+            if (iv != installedPatchVersions.end()) currentVer = iv->second;
+            std::string name, displayVer;
+            auto cit = cached.find(baseTid);
+            if (cit != cached.end()) {
+                name = cit->second.name;
+                if (cit->second.patchVersion == currentVer) displayVer = cit->second.displayVersion;
+            }
+            if (ui::catalogHasNewerVersion(baseTid, name, displayVer, currentVer)) {
+                updatesCount++;
+            }
+        }
+#else
+        updatesCount = 0;
+        std::vector<uint64_t> mockTids = {0x0100000000010000ULL, 0x01007ef00011e000ULL, 0x0100000000020000ULL};
+        for (uint64_t tid : mockTids) {
+            if (portForwarders.count(tid)) continue;
+            baseTids.push_back(tid);
+            if (tid != 0x0100000000020000ULL && !catalog::IgnoredUpdatesManager::instance().isIgnored(tid)) {
+                updatesCount++;
+            }
+        }
+#endif
+        installedCount = static_cast<int>(baseTids.size() + ports.size());
+        const auto catalog = getCatalogSnapshot();
+        std::unordered_map<std::string, const Game*> portsByTopic;
+        if (!ports.empty()) {
+            portsByTopic.reserve(catalog->size());
+            for (const auto& game : *catalog) {
+                if (!game.topic_id.empty()) portsByTopic.emplace(game.topic_id, &game);
+            }
+        }
+        const Game missingRelease;
+        for (const auto& port : ports) {
+            const auto it = portsByTopic.find(port.topic_id);
+            const Game& release = it == portsByTopic.end() ? missingRelease : *it->second;
+            switch (catalog::compareInstallablePortRelease(port, release, !catalog->empty())) {
+                case catalog::PortUpdateStatus::UpdateAvailable: ++updatesCount; break;
+                case catalog::PortUpdateStatus::ReleaseChanged: ++changedPortsCount; break;
+                case catalog::PortUpdateStatus::CatalogUnavailable:
+                case catalog::PortUpdateStatus::NotInCatalog:
+                case catalog::PortUpdateStatus::NoDownload:
+                case catalog::PortUpdateStatus::VersionUnavailable: ++unknownPortsCount; break;
+                case catalog::PortUpdateStatus::UpToDate:
+                case catalog::PortUpdateStatus::Older: break;
+            }
+        }
+        auto& homebrewCatalog = homebrew::Catalog::instance();
+        if (!homebrewCatalog.loaded()) homebrewCatalog.loadCached();
+        brls::sync([this, alive, generation, installedCount, updatesCount, changedPortsCount, unknownPortsCount]() {
+            if (!*alive) return;
+            libraryStatsInFlight_ = false;
+            if (generation == libraryStatsGeneration_) {
+                s_cachedInstalledCount = installedCount;
+                s_cachedUpdatesCount = updatesCount;
+                s_cachedChangedPortsCount = changedPortsCount;
+                s_cachedUnknownPortsCount = unknownPortsCount;
+                libraryStatsApplied_ = generation;
+            }
+            const auto& stack = brls::Application::getActivitiesStack();
+            if (stack.empty() || stack.back() == this) refreshLibraryStats();
+        });
+    });
+}
+
 void MainMenu::onTileFocused(int index) {
     current_focused_index_ = index;
     if (tilesBox_ && index >= 0 && index < static_cast<int>(tiles_.size())) {
@@ -368,165 +539,7 @@ void MainMenu::onTileFocused(int index) {
     }
     if (summaryView_) {
         if (index == 2) {
-            // Instantly display cached installed count and updates count (0ms, 60 FPS)
-            summaryView_->setLibraryStats(s_cachedInstalledCount, s_cachedUpdatesCount +
-                                         homebrew::Catalog::instance().libraryUpdatesAvailable(),
-                                         s_cachedChangedPortsCount, s_cachedUnknownPortsCount);
-
-            // Asynchronously query installed count and available updates in background
-            if (!s_installedCountCalculated && !s_calculatingInstalledCount.exchange(true)) {
-                brls::async([this]() {
-                    int installedCount = 0;
-                    int updatesCount = 0;
-                    int changedPortsCount = 0;
-                    int unknownPortsCount = 0;
-                    // Read manifests on the worker. Count each port once, including
-                    // ports without a forwarder, and exclude their shortcuts below.
-                    const auto ports = installer::InstalledPorts::instance().list();
-                    std::unordered_set<uint64_t> portForwarders;
-                    for (const auto& port : ports) {
-                        portForwarders.insert(port.forwarder_tids.begin(), port.forwarder_tids.end());
-                    }
-                    std::vector<uint64_t> baseTids;
-#ifdef __SWITCH__
-                    {
-                        std::lock_guard<std::recursive_mutex> service_lock(g_switch_service_mutex);
-                        if (R_SUCCEEDED(nsInitialize())) {
-                            s32 offset = 0;
-                            s32 entry_count = 0;
-                            do {
-                                std::vector<NsApplicationRecord> batch(50);
-                                if (R_FAILED(nsListApplicationRecord(batch.data(), 50, offset, &entry_count))) break;
-                                for (s32 i = 0; i < entry_count; ++i) {
-                                    if (!portForwarders.count(batch[i].application_id))
-                                        baseTids.push_back(batch[i].application_id);
-                                }
-                                offset += entry_count;
-                            } while (entry_count == 50);
-                            nsExit();
-                        }
-                    }
-
-                    // Patch title IDs of the installed games: the only rows of
-                    // the ncm database we care about.
-                    std::unordered_set<uint64_t> wantedPatchTids;
-                    for (uint64_t baseTid : baseTids) wantedPatchTids.insert(baseTid | 0x800ULL);
-
-                    // Installed patch versions (patch tid -> highest version).
-                    // One List call per storage instead of one
-                    // GetLatestContentMetaKey per game: per-title queries flood
-                    // ncm, which shares the system core with the compositor,
-                    // and the UI thread then stalls in eglSwapBuffers (0.5 s
-                    // [uistall] samples on hovering this tile). Both SD and NAND
-                    // are read; the old code skipped NAND whenever SD opened.
-                    std::unordered_map<uint64_t, uint32_t> installedPatchVersions;
-                    if (!baseTids.empty()) {
-                        std::lock_guard<std::recursive_mutex> service_lock(g_switch_service_mutex);
-                        if (R_SUCCEEDED(ncmInitialize())) {
-                            for (NcmStorageId sid : {NcmStorageId_SdCard, NcmStorageId_BuiltInUser}) {
-                                NcmContentMetaDatabase db;
-                                if (R_FAILED(ncmOpenContentMetaDatabase(&db, sid))) continue;
-                                std::vector<NcmContentMetaKey> keys(256);
-                                s32 total = 0, written = 0;
-                                Result rc = ncmContentMetaDatabaseList(&db, &total, &written, keys.data(),
-                                                                       static_cast<s32>(keys.size()), NcmContentMetaType_Patch,
-                                                                       0, 0, UINT64_MAX, NcmContentInstallType_Full);
-                                if (R_SUCCEEDED(rc) && total > written) {
-                                    keys.resize(static_cast<size_t>(total));
-                                    rc = ncmContentMetaDatabaseList(&db, &total, &written, keys.data(),
-                                                                    static_cast<s32>(keys.size()), NcmContentMetaType_Patch,
-                                                                    0, 0, UINT64_MAX, NcmContentInstallType_Full);
-                                }
-                                if (R_SUCCEEDED(rc)) {
-                                    for (s32 i = 0; i < written; ++i) {
-                                        const NcmContentMetaKey& k = keys[static_cast<size_t>(i)];
-                                        if (!wantedPatchTids.count(k.id)) continue;
-                                        uint32_t& v = installedPatchVersions[k.id];
-                                        if (k.version > v) v = k.version;
-                                    }
-                                }
-                                ncmContentMetaDatabaseClose(&db);
-                            }
-                            ncmExit();
-                        }
-                    }
-
-                    // Count updates by the game manager's rule: the catalog has
-                    // a newer version. The NACP version comes from the manager's
-                    // scan cache, trusted only while the installed update is
-                    // still the one it was read with; otherwise update numbers
-                    // alone decide.
-                    auto cached = ui::cachedInstalledGames();
-                    for (uint64_t baseTid : baseTids) {
-                        if (catalog::IgnoredUpdatesManager::instance().isIgnored(baseTid)) {
-                            continue;
-                        }
-                        uint32_t currentVer = 0;
-                        auto iv = installedPatchVersions.find(baseTid | 0x800ULL);
-                        if (iv != installedPatchVersions.end()) currentVer = iv->second;
-                        std::string name, displayVer;
-                        auto cit = cached.find(baseTid);
-                        if (cit != cached.end()) {
-                            name = cit->second.name;
-                            if (cit->second.patchVersion == currentVer) displayVer = cit->second.displayVersion;
-                        }
-                        if (ui::catalogHasNewerVersion(baseTid, name, displayVer, currentVer)) {
-                            updatesCount++;
-                        }
-                    }
-#else
-                    updatesCount = 0;
-                    std::vector<uint64_t> mockTids = {0x0100000000010000ULL, 0x01007ef00011e000ULL, 0x0100000000020000ULL};
-                    for (uint64_t tid : mockTids) {
-                        if (portForwarders.count(tid)) continue;
-                        baseTids.push_back(tid);
-                        if (tid != 0x0100000000020000ULL && !catalog::IgnoredUpdatesManager::instance().isIgnored(tid)) {
-                            updatesCount++;
-                        }
-                    }
-#endif
-                    installedCount = static_cast<int>(baseTids.size() + ports.size());
-                    const auto catalog = getCatalogSnapshot();
-                    std::unordered_map<std::string, const Game*> portsByTopic;
-                    if (!ports.empty()) {
-                        portsByTopic.reserve(catalog->size());
-                        for (const auto& game : *catalog) {
-                            if (!game.topic_id.empty()) portsByTopic.emplace(game.topic_id, &game);
-                        }
-                    }
-                    const Game missingRelease;
-                    for (const auto& port : ports) {
-                        const auto it = portsByTopic.find(port.topic_id);
-                        const Game& release = it == portsByTopic.end() ? missingRelease : *it->second;
-                        switch (catalog::compareInstallablePortRelease(port, release, !catalog->empty())) {
-                            case catalog::PortUpdateStatus::UpdateAvailable: ++updatesCount; break;
-                            case catalog::PortUpdateStatus::ReleaseChanged: ++changedPortsCount; break;
-                            case catalog::PortUpdateStatus::CatalogUnavailable:
-                            case catalog::PortUpdateStatus::NotInCatalog:
-                            case catalog::PortUpdateStatus::NoDownload:
-                            case catalog::PortUpdateStatus::VersionUnavailable: ++unknownPortsCount; break;
-                            case catalog::PortUpdateStatus::UpToDate:
-                            case catalog::PortUpdateStatus::Older: break;
-                        }
-                    }
-                    auto& homebrewCatalog = homebrew::Catalog::instance();
-                    if (!homebrewCatalog.loaded()) homebrewCatalog.loadCached();
-                    s_cachedInstalledCount = installedCount;
-                    s_cachedUpdatesCount = updatesCount;
-                    s_cachedChangedPortsCount = changedPortsCount;
-                    s_cachedUnknownPortsCount = unknownPortsCount;
-                    s_installedCountCalculated = true;
-                    s_calculatingInstalledCount = false;
-
-                    brls::sync([this, installedCount, updatesCount, changedPortsCount, unknownPortsCount]() {
-                        if (summaryView_) {
-                            summaryView_->setLibraryStats(installedCount, updatesCount +
-                                                         homebrew::Catalog::instance().libraryUpdatesAvailable(),
-                                                         changedPortsCount, unknownPortsCount);
-                        }
-                    });
-                });
-            }
+            refreshLibraryStats();
         } else if (index == 4) {
             auto& cfg = config::ConfigManager::instance();
             std::string modeStr = (cfg.getDataMode() == "local_client") ? "app/settings/mode_engine"_i18n : "TorrServer";
@@ -666,7 +679,12 @@ void MainMenu::refreshDashboardState() {
     }
 
     int activeCount = 0;
+    auto mostRecentInstall = lastLibraryInstall_;
     for (const auto& it : items) {
+        const bool libraryInstall = it.is_port_auto_install ||
+            (!it.no_install && !it.is_homebrew && !it.is_pc && it.retro_console_id.empty());
+        if (libraryInstall && it.state == download::DownloadState::Completed)
+            mostRecentInstall = std::max(mostRecentInstall, it.finish_time);
         if (it.state == download::DownloadState::Downloading || 
             it.state == download::DownloadState::StreamPreparing ||
             it.state == download::DownloadState::StreamInstalling ||
@@ -674,6 +692,12 @@ void MainMenu::refreshDashboardState() {
             activeCount++;
         }
     }
+
+    if (mostRecentInstall != lastLibraryInstall_) {
+        lastLibraryInstall_ = mostRecentInstall;
+        ++libraryStatsGeneration_;
+    }
+    refreshLibraryStats();
 
     // 2. Storage Stats (SD & NAND) and IP: last values from the worker
     std::string sdStr = "...", nandStr = "...", ipStr;
