@@ -1899,7 +1899,13 @@ inline void setImageFromHTTPS(brls::Image* img, const std::string& url, std::sha
 #endif
 
     if (url.empty() || !img || !token || !*token) {
-        if (img && token && *token) img->setImageFromFile(actualPlaceholder);
+        if (img && token && *token) {
+            if (actualPlaceholder.empty()) {
+                img->clear();
+            } else {
+                img->setImageFromFile(actualPlaceholder);
+            }
+        }
         return;
     }
     

@@ -1553,6 +1553,7 @@
         "installed_empty_sub": "从本商店或 Homebrew App Store 安装的应用会显示在这里",
         "refreshing": "正在刷新自制软件目录…",
         "refreshed": "自制软件目录已刷新",
+        "refreshed_partial": "自制软件目录已部分刷新（部分源不可用）",
         "refresh_failed": "无法刷新目录",
         "btn_install": "安装",
         "btn_update": "更新",

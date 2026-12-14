@@ -19,6 +19,7 @@
 namespace homebrew {
 
 constexpr const char* kFortheusersCdn = "https://switch.cdn.fortheusers.org";
+constexpr const char* kSwitchbruCdn = "https://switchbru.com/appstore";
 
 // ---------------------------------------------------------------------------
 // Manifest (manifest.install): one "<op>: <path from SD root>" per line.

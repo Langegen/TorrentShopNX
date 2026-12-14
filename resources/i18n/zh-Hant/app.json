@@ -1553,6 +1553,7 @@
         "installed_empty_sub": "從本商店或 Homebrew App Store 安裝的應用會顯示在這裡",
         "refreshing": "正在重新整理自製軟體目錄…",
         "refreshed": "自製軟體目錄已更新",
+        "refreshed_partial": "自製軟體目錄已部分更新（部分來源無法使用）",
         "refresh_failed": "無法重新整理目錄",
         "btn_install": "安裝",
         "btn_update": "更新",

@@ -74,7 +74,7 @@ void DownloadManager::init() {
     });
 
     net::ImageDownloader::instance().setActiveCheckFn([this]() {
-        return getActiveDownloadsCount() > 0;
+        return impl_.activeTransfersCountFast() > 0;
     });
 
     // Load and restore previous downloads
@@ -366,17 +366,7 @@ bool DownloadManager::deleteDownload(const std::string& topic_id) {
 }
 
 int DownloadManager::getActiveDownloadsCount() const {
-    std::lock_guard<std::recursive_mutex> lock(impl_.queueMutex());
-    int count = 0;
-    for (const auto& item : impl_.queue()) {
-        if (item.state == download::DownloadState::Downloading ||
-            item.state == download::DownloadState::StreamPreparing ||
-            item.state == download::DownloadState::StreamInstalling ||
-            item.state == download::DownloadState::Installing) {
-            count++;
-        }
-    }
-    return count;
+    return impl_.activeTransfersCountFast();
 }
 
 bool DownloadManager::hasActiveDownloads() const {
@@ -673,6 +663,7 @@ void DownloadManager::loadDownloads() {
             }
             ++restored;
         }
+        impl_.syncActiveTransfersCountLocked();
     }
 
     if (restored > 0) {

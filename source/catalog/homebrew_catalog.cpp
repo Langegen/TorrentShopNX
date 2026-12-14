@@ -129,13 +129,19 @@ RefreshResult Catalog::refresh(bool force) {
         res.ok = true;
         return res;
     }
+    if (!force && loaded_.load() && cfg_.retry_backoff_sec > 0 && last_attempt_sec_ > 0 &&
+        now >= last_attempt_sec_ && (now - last_attempt_sec_) < cfg_.retry_backoff_sec) {
+        return res;
+    }
     res.attempted = true;
+    last_attempt_sec_ = now;
     ensureDir(cfg_.cache_dir);
 
     bool changed = false;
     const bool ok_ft = fetchOne(cfg_.fortheusers_url, kRepoFile, validRepo, res.fortheusers_status, changed, res.error);
     const bool ok_own = fetchOne(cfg_.index_url, kIndexFile, validIndex, res.index_status, changed, res.error);
     res.ok = ok_ft && ok_own;
+    res.partial = !res.ok && (ok_ft || ok_own);
 
     if (changed || !loaded_.load()) {
         std::string err;

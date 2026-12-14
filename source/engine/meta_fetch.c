@@ -1249,7 +1249,7 @@ int meta_fetch_run(const meta_fetch_opts *opts,
         bool has_udp  = stub_has_proto(ctx->announce_stub, true);
         bool has_http = stub_has_proto(ctx->announce_stub, false);
         if (has_udp) {
-            if (threadCreate(&ctx->disc_thread, udp_disc_main, ctx, NULL, 0x8000,
+            if (threadCreate(&ctx->disc_thread, udp_disc_main, ctx, NULL, 0x10000,
                              TSNX_THREAD_ARGS(TSNX_CORE_NET, TSNX_PRIO_NET_BG)) == 0) {
                 if (threadStart(&ctx->disc_thread) == 0) {
                     ctx->disc_started = true;
@@ -1259,7 +1259,7 @@ int meta_fetch_run(const meta_fetch_opts *opts,
             }
         }
         if (has_http) {
-            if (threadCreate(&ctx->http_disc_thread, http_disc_main, ctx, NULL, 0x8000,
+            if (threadCreate(&ctx->http_disc_thread, http_disc_main, ctx, NULL, 0x20000,
                              TSNX_THREAD_ARGS(TSNX_CORE_NET, TSNX_PRIO_NET_BG)) == 0) {
                 if (threadStart(&ctx->http_disc_thread) == 0) {
                     ctx->http_disc_started = true;

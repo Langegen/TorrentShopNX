@@ -424,6 +424,49 @@ int main(int argc, char** argv) {
         CHECK_EQ(parseTitleId("xyz"), 0ull);
     }
 
+    // 13. Partial refresh flag and retry backoff window:
+    {
+        Env env(tmp);
+        env.cfg.retry_backoff_sec = 300;
+        Catalog c = env.make();
+
+        // Only index succeeds -> partial=true, ok=false, catalog loaded.
+        env.answer(kFtUrl, 0);
+        env.answer(kIdxUrl, 200, own, "b");
+        RefreshResult r = c.refresh();
+        CHECK(r.attempted && !r.ok && r.partial && r.changed);
+        CHECK(c.loaded());
+        CHECK(hasPackage(c, "Fizeau") && !hasPackage(c, "Checkpoint"));
+
+        // Non-forced retry within retry_backoff_sec (300s) is skipped.
+        const size_t beforeBackoff = env.net.requests.size();
+        env.now += 100;
+        r = c.refresh(false);
+        CHECK(!r.attempted && !r.ok && !r.partial);
+        CHECK_EQ(env.net.requests.size(), beforeBackoff);
+
+        // Forced refresh bypasses retry_backoff_sec immediately.
+        env.answer(kFtUrl, 200, ft, "a");
+        env.answer(kIdxUrl, 304);
+        r = c.refresh(true);
+        CHECK(r.attempted && r.ok && !r.partial && r.changed);
+        CHECK(hasPackage(c, "Checkpoint"));
+
+        // Next failure after expiry (>=300s from last attempt) attempts again.
+        env.now += 6 * 3600 + 1;
+        env.answer(kFtUrl, 503);
+        env.answer(kIdxUrl, 304);
+        r = c.refresh(false);
+        CHECK(r.attempted && !r.ok && r.partial);
+
+        // Once 300s elapses, automatic retry runs even without force=true.
+        env.now += 300;
+        env.answer(kFtUrl, 200, ft, "a");
+        env.answer(kIdxUrl, 304);
+        r = c.refresh(false);
+        CHECK(r.attempted && r.ok && !r.partial);
+    }
+
     fs::remove_all(tmp);
     std::cout << (g_failed ? "FAILED " : "OK ") << (g_checks - g_failed) << "/" << g_checks << " catalog checks\n";
     return g_failed ? 1 : 0;

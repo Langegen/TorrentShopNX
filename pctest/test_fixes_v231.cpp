@@ -18,12 +18,18 @@ struct Application {
 } // namespace brls
 
 #include "../_external/borealis/library/include/borealis/core/cache_helper.hpp"
+#include "catalog/catalog_fallback.hpp"
+#include "net/image_policy.hpp"
 
 #include <algorithm>
 #include <cassert>
 #include <cctype>
 #include <iostream>
 #include <sstream>
+
+namespace util {
+void logLine(const std::string&) {}
+}
 
 namespace {
 
@@ -111,6 +117,40 @@ int main() {
         assert(versionLess("0.8.0", "0.8.2"));
         assert(versionLess("1.2.0", "1.5.1"));
         assert(versionLess("1.1.3", "1.3.4"));
+    }
+
+    // 4. Fortheusers catalog/package/manifest fallback URLs:
+    {
+        auto repoUrls = catalog::getFortheusersFallbackUrls("https://switch.cdn.fortheusers.org/repo.json");
+        assert(repoUrls.size() == 4);
+        assert(repoUrls[0] == "https://switch.cdn.fortheusers.org/repo.json");
+        assert(repoUrls[1] == "https://switchbru.com/appstore/repo.json");
+        assert(repoUrls[2] == "https://fastly.jsdelivr.net/gh/Langegen/switch-game-collection@main/homebrew/repo.json");
+        assert(repoUrls[3] == "https://raw.githubusercontent.com/Langegen/switch-game-collection/main/homebrew/repo.json");
+
+        auto zipUrls = catalog::getFortheusersFallbackUrls("https://switch.cdn.fortheusers.org/packages/jksv/jksv.zip");
+        assert(zipUrls.size() == 2);
+        assert(zipUrls[0] == "https://switch.cdn.fortheusers.org/packages/jksv/jksv.zip");
+        assert(zipUrls[1] == "https://switchbru.com/appstore/packages/jksv/jksv.zip");
+
+        auto sbUrls = catalog::getFortheusersFallbackUrls("https://switchbru.com/appstore/repo.json");
+        assert(sbUrls.size() == 2);
+        assert(sbUrls[0] == "https://switchbru.com/appstore/repo.json");
+        assert(sbUrls[1] == "https://switch.cdn.fortheusers.org/repo.json");
+
+        auto otherUrls = catalog::getFortheusersFallbackUrls("https://example.org/file.bin");
+        assert(otherUrls.size() == 1 && otherUrls[0] == "https://example.org/file.bin");
+    }
+
+    // 5. Fortheusers cover fallback chain (DDG -> wsrv.nl -> switchbru):
+    {
+        const std::string iconUrl = "https://switch.cdn.fortheusers.org/packages/DBI/icon.png";
+        auto covers = net::catalogCoverFallbacks(iconUrl);
+        assert(covers.size() == 4);
+        assert(covers[0] == iconUrl);
+        assert(covers[1] == "https://external-content.duckduckgo.com/iu/?u=https%3A%2F%2Fswitch.cdn.fortheusers.org%2Fpackages%2FDBI%2Ficon.png");
+        assert(covers[2] == "https://wsrv.nl/?url=https%3A%2F%2Fswitch.cdn.fortheusers.org%2Fpackages%2FDBI%2Ficon.png&output=png");
+        assert(covers[3] == "https://switchbru.com/appstore/packages/DBI/icon.png");
     }
 
     std::cout << "test_fixes_v231: ALL PASSED\n";

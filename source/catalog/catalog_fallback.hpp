@@ -245,4 +245,32 @@ inline std::vector<std::string> getGithubMirrorFallbackUrls(const std::string& o
     return detail::buildMirrorUrls(originalUrl, "", false);
 }
 
+// Mirror list for fortheusers / HB App Store assets (repo.json, packages/, manifests).
+inline std::vector<std::string> getFortheusersFallbackUrls(const std::string& originalUrl) {
+    std::vector<std::string> urls;
+    constexpr std::string_view kFtPrefix = "https://switch.cdn.fortheusers.org/";
+    constexpr std::string_view kSbPrefix = "https://switchbru.com/appstore/";
+
+    if (originalUrl.rfind(kFtPrefix, 0) == 0 && originalUrl.size() > kFtPrefix.size()) {
+        const std::string rel = originalUrl.substr(kFtPrefix.size());
+        detail::appendUnique(urls, originalUrl);
+        detail::appendUnique(urls, std::string(kSbPrefix) + rel);
+        if (rel == "repo.json") {
+            detail::appendUnique(urls, "https://fastly.jsdelivr.net/gh/Langegen/switch-game-collection@main/homebrew/repo.json");
+            detail::appendUnique(urls, "https://raw.githubusercontent.com/Langegen/switch-game-collection/main/homebrew/repo.json");
+        }
+        return urls;
+    }
+
+    if (originalUrl.rfind(kSbPrefix, 0) == 0 && originalUrl.size() > kSbPrefix.size()) {
+        const std::string rel = originalUrl.substr(kSbPrefix.size());
+        detail::appendUnique(urls, originalUrl);
+        detail::appendUnique(urls, std::string(kFtPrefix) + rel);
+        return urls;
+    }
+
+    detail::appendUnique(urls, originalUrl);
+    return urls;
+}
+
 } // namespace catalog

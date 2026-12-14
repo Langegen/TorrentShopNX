@@ -1553,6 +1553,7 @@
         "installed_empty_sub": "このストアや Homebrew App Store でインストールしたアプリがここに表示されます",
         "refreshing": "自作ソフトのカタログを更新中…",
         "refreshed": "自作ソフトのカタログを更新しました",
+        "refreshed_partial": "自作ソフトのカタログを一部更新しました（一部のソースが利用できません）",
         "refresh_failed": "カタログを更新できませんでした",
         "btn_install": "インストール",
         "btn_update": "アップデート",

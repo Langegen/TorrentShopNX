@@ -118,6 +118,8 @@ private:
     class EmptyState* emptyState_ = nullptr;
     void registerProgressCallback();
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
+    std::vector<download::DownloadItem> queueSnapshot_;
+    bool isVisible_ = false;
 
     class DownloadsDataSource : public brls::RecyclerDataSource {
     public:

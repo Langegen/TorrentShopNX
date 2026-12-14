@@ -50,13 +50,15 @@ namespace ui {
 
 namespace {
 
-bool customEngineGetFiles(const std::string& hash, std::vector<torrent::TorrentFileInfo>& out) {
+bool customEngineGetFiles(const std::string& hash, std::vector<torrent::TorrentFileInfo>& out,
+                          bool allow_probe = false) {
     if (hash.empty()) return false;
     int total_files = tsnx_engine_get_file_count(nullptr, hash.c_str());
     if (total_files <= 0) total_files = 256;
     std::vector<tsnx_file_info> files(total_files);
     int n = tsnx_engine_get_files(nullptr, hash.c_str(), files.data(), total_files);
     if (n <= 0) {
+        if (!allow_probe) return false;
         // Torrent may not be added yet; try a one-shot probe.
         std::vector<datasource::CustomEngineFileInfo> probed;
         std::string err;
@@ -2811,6 +2813,7 @@ void DownloadManager::shutdown() {
     retired_port_workers_.clear();   // joins cancelled port workers (the source is closed)
 
     updateSleepPolicy(false);
+    active_transfers_count_.store(0, std::memory_order_relaxed);
     datasource::CustomEngineClient::instance().shutdown();
 }
 
@@ -3997,6 +4000,10 @@ void DownloadManager::handlePortAutoInstall(size_t index,
 
 bool DownloadManager::startDownload(size_t index) {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+    struct SyncGuard {
+        DownloadManager& dm;
+        ~SyncGuard() { dm.syncActiveTransfersCountLocked(); }
+    } sync_guard{*this};
     if (index >= queue_.size()) return false;
     auto& item = queue_[index];
     if (item.state != DownloadState::Queued) return false;
@@ -4121,6 +4128,10 @@ bool DownloadManager::startDownload(size_t index) {
 
 void DownloadManager::startNextDownload() {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+    struct SyncGuard {
+        DownloadManager& dm;
+        ~SyncGuard() { dm.syncActiveTransfersCountLocked(); }
+    } sync_guard{*this};
     if (hasOtherActiveWork()) return;
     std::vector<size_t> resume_waiting;
     for (size_t i = 0; i < queue_.size(); ++i) {
@@ -4221,6 +4232,10 @@ void DownloadManager::trackProgress() {
 }
 
 void DownloadManager::trackProgressLocked(bool list_refreshed) {
+    struct SyncGuard {
+        DownloadManager& dm;
+        ~SyncGuard() { dm.syncActiveTransfersCountLocked(); }
+    } sync_guard{*this};
     reapRetiredWorkers();
     if (g_appExiting.load()) return;
     auto now = std::chrono::steady_clock::now();
@@ -4541,7 +4556,7 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
                 if (item.torrent_id >= 0 && torrent_) {
                     got_files = torrent_->getTorrentFiles(item.torrent_id, files);
                 } else if (!item.torrent_hash.empty() && isLocalBackend()) {
-                    got_files = customEngineGetFiles(item.torrent_hash, files);
+                    got_files = customEngineGetFiles(item.torrent_hash, files, false);
                 }
 
                 if (got_files && !files.empty()) {
@@ -4860,14 +4875,18 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
 
 }
 
-bool DownloadManager::hasActiveTransfers() const {
-    std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+void DownloadManager::syncActiveTransfersCountLocked() {
+    int count = 0;
     for (const auto& item : queue_) {
         if (isTransferActive(item.state)) {
-            return true;
+            ++count;
         }
     }
-    return false;
+    active_transfers_count_.store(count, std::memory_order_relaxed);
+}
+
+bool DownloadManager::hasActiveTransfers() const {
+    return active_transfers_count_.load(std::memory_order_relaxed) > 0;
 }
 
 bool DownloadManager::hasOtherActiveWork(size_t index) const {
@@ -4936,6 +4955,10 @@ bool DownloadManager::startGameStage(size_t index,
                                     const std::string& file_name,
                                     uint64_t file_size) {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+    struct SyncGuard {
+        DownloadManager& dm;
+        ~SyncGuard() { dm.syncActiveTransfersCountLocked(); }
+    } sync_guard{*this};
     if (index >= queue_.size()) return false;
     auto& item = queue_[index];
     if (item.game_staged) return true;
@@ -5129,6 +5152,10 @@ bool DownloadManager::startGameStage(size_t index,
 
 bool DownloadManager::startHybridInstall(size_t index) {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+    struct SyncGuard {
+        DownloadManager& dm;
+        ~SyncGuard() { dm.syncActiveTransfersCountLocked(); }
+    } sync_guard{*this};
     if (index >= queue_.size()) return false;
     auto& item = queue_[index];
     if (item.is_homebrew || item.is_pc || item.no_install || !item.retro_console_id.empty()) {
@@ -5290,7 +5317,7 @@ bool DownloadManager::startHybridInstall(size_t index) {
     if (!item.game_staged) {
         std::vector<torrent::TorrentFileInfo> files;
         bool got_files = isLocalBackend()
-            ? customEngineGetFiles(item.torrent_hash, files)
+            ? customEngineGetFiles(item.torrent_hash, files, false)
             : (torrent_ && item.torrent_id >= 0 && torrent_->getTorrentFiles(item.torrent_id, files));
         if (got_files) item.game_metadata_wait_started = {};
 
@@ -5678,6 +5705,10 @@ bool DownloadManager::startHybridInstall(size_t index) {
 
 bool DownloadManager::cancelDownload(size_t index, bool preserve_game_stage) {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+    struct SyncGuard {
+        DownloadManager& dm;
+        ~SyncGuard() { dm.syncActiveTransfersCountLocked(); }
+    } sync_guard{*this};
     if (index >= queue_.size()) return false;
     auto& item = queue_[index];
     if (item.state == DownloadState::Completed ||
@@ -5811,6 +5842,10 @@ bool DownloadManager::cancelDownload(size_t index, bool preserve_game_stage) {
 
 bool DownloadManager::retryDownload(size_t index) {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+    struct SyncGuard {
+        DownloadManager& dm;
+        ~SyncGuard() { dm.syncActiveTransfersCountLocked(); }
+    } sync_guard{*this};
     if (index >= queue_.size()) return false;
     auto& item = queue_[index];
     if (item.state != DownloadState::Failed && item.state != DownloadState::Cancelled) {
@@ -5966,6 +6001,10 @@ bool DownloadManager::hasRetiredWorker(const std::string& hash) {
 
 bool DownloadManager::deleteFromQueue(size_t index) {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+    struct SyncGuard {
+        DownloadManager& dm;
+        ~SyncGuard() { dm.syncActiveTransfersCountLocked(); }
+    } sync_guard{*this};
     if (index >= queue_.size()) return false;
     const std::string game_stage_path = queue_[index].game_stage_path;
     const bool was_incomplete_no_install =
@@ -6000,6 +6039,10 @@ bool DownloadManager::deleteFromQueue(size_t index) {
 
 bool DownloadManager::pauseDownload(size_t index) {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+    struct SyncGuard {
+        DownloadManager& dm;
+        ~SyncGuard() { dm.syncActiveTransfersCountLocked(); }
+    } sync_guard{*this};
     if (index >= queue_.size()) return false;
     auto& item = queue_[index];
     if (item.state == DownloadState::Downloading ||
@@ -6042,6 +6085,10 @@ bool DownloadManager::pauseDownload(size_t index) {
 
 bool DownloadManager::resumeDownload(size_t index) {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+    struct SyncGuard {
+        DownloadManager& dm;
+        ~SyncGuard() { dm.syncActiveTransfersCountLocked(); }
+    } sync_guard{*this};
     if (index >= queue_.size()) return false;
     auto& item = queue_[index];
     if (item.state == DownloadState::Paused || item.state == DownloadState::Installing) {
@@ -6214,6 +6261,10 @@ bool DownloadManager::hasOtherQueuedRelease(size_t index) const {
 
 bool DownloadManager::requeueRelease(size_t index, bool slow) {
     std::lock_guard<std::recursive_mutex> lock(queue_mutex_);
+    struct SyncGuard {
+        DownloadManager& dm;
+        ~SyncGuard() { dm.syncActiveTransfersCountLocked(); }
+    } sync_guard{*this};
     if (index >= queue_.size() || !canSkip(index)) return false;
 
     std::vector<size_t> members;

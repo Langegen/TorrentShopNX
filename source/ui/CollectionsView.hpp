@@ -77,6 +77,7 @@ private:
     uint64_t previewDebounceGen_ = 0;
     size_t debounceDelayId_ = 0;
     bool previewCardsPending_ = false;
+    bool pendingPreviewRefresh_ = false;
 
     std::mutex priorityMutex_;
     std::string priorityCollectionId_;
