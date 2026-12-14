@@ -1,4 +1,12 @@
 {
+    "hbp_handoff": {
+        "stage": "إعداد التحديث لـ hacBrewPackLZ",
+        "open": "فتح hacBrewPackLZ",
+        "invalid_selection": "اختر تحديثًا واحدًا بمعرّف لعبة مطابق وإصدار محدد.",
+        "no_request": "لم يعد هذا الطلب قيد الانتظار.",
+        "no_space": "لا توجد مساحة كافية على بطاقة SD لإعداد هذا التحديث.",
+        "manual": "تم تجهيز التحديث في {0}. افتح إصدارًا متوافقًا من hacBrewPackLZ لمراجعته."
+    },
     "menu": {
         "catalog": "الكتالوج",
         "remote_add": "إضافة",

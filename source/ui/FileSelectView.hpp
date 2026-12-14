@@ -31,7 +31,7 @@ class FileSelectView : public brls::Activity {
 public:
     CONTENT_FROM_XML_RES("file_select_view.xml");
 
-    FileSelectView(const Game& game, const std::string& retro_console_id = "", bool no_install = false);
+    FileSelectView(const Game& game, const std::string& retro_console_id = "", bool no_install = false, bool prefer_handoff = false, uint64_t handoff_context = 0);
     ~FileSelectView();
     void onContentAvailable() override;
     static brls::View* create(); // XML support stub
@@ -48,6 +48,13 @@ private:
     Game game_;
     std::string retro_console_id_;
     bool noInstall_ = false;
+    bool preferHandoff_ = false;
+    std::vector<std::string> handoffAppIds_;
+    std::string handoffContextId_;
+    std::string hbpMatchedAppId(size_t i) const;
+    size_t hbpSelection() const;
+    void queueHbpUpdate();
+    void updateHandoffActionRoutes();
     bool resumeEnabled_ = false;
     bool isFolderHierarchyMode() const { return !retro_console_id_.empty() || isHomebrewGame(game_); }
     std::vector<torrent::TorrentFileInfo> files_;
@@ -111,6 +118,7 @@ private:
     BRLS_BIND(brls::Label,          spaceStatusText,     "spaceStatusText");
     BRLS_BIND(brls::Label,          secondarySpaceText,  "secondarySpaceText");
     BRLS_BIND(brls::Button,         btnDownload,         "btnDownload");
+    BRLS_BIND(brls::Button,         btnHbpUpdate,        "btnHbpUpdate");
     BRLS_BIND(brls::Button,         btnToggleAll,        "btnToggleAll");
 
     // Embedded NanoVG / Borealis widgets

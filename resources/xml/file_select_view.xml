@@ -536,6 +536,14 @@
                         height="48px" />
 
                     <brls:Button
+                        id="btnHbpUpdate"
+                        text="@i18n/app/hbp_handoff/stage"
+                        visibility="gone"
+                        width="auto"
+                        height="42px"
+                        marginTop="8" />
+
+                    <brls:Button
                         id="btnToggleAll"
                         text="@i18n/app/fileselect/select_all"
                         width="auto"

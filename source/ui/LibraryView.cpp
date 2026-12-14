@@ -1323,9 +1323,10 @@ void LibraryView::toggleUpdateIgnored(uint64_t titleId, const std::string& displ
 void LibraryView::openRelease(const LibraryItem& item) {
     std::string rawName = item.rawName;
     uint64_t tid = item.titleId;
-    auto openGame = [rawName, tid](const Game& game) {
+    const uint64_t handoffContext = item.matchedByTitleId ? (tid & ~0x1FFFULL) : 0;
+    auto openGame = [rawName, tid, handoffContext](const Game& game) {
         if (!game.magnet.empty()) {
-            brls::Application::pushActivity(new GameDetailView(game));
+            brls::Application::pushActivity(new GameDetailView(game, "", handoffContext));
             return;
         }
         std::string query;

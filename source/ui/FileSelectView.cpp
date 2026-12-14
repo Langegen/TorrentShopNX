@@ -689,11 +689,19 @@ void showOldUpdateWarning(const ReleaseUpdateCheck& r) {
 
 std::atomic<bool> g_file_select_view_active{false};
 
-FileSelectView::FileSelectView(const Game& game, const std::string& retro_console_id, bool no_install)
+FileSelectView::FileSelectView(const Game& game, const std::string& retro_console_id, bool no_install, bool prefer_handoff, uint64_t handoff_context)
     : game_(game),
       retro_console_id_(retro_console_id),
       noInstall_(no_install),
+      preferHandoff_(prefer_handoff),
       alive_flag_(std::make_shared<std::atomic<bool>>(true)) {
+    auto formatId = [](uint64_t app) {
+        char buf[17];
+        std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(app));
+        return std::string(buf);
+    };
+    for (uint64_t id : catalog::releaseAppIds(game_)) handoffAppIds_.push_back(formatId(id));
+    if (handoff_context) handoffContextId_ = formatId(handoff_context);
     g_file_select_view_active = true;
     // Background cover downloads compete for BSD sockets/sessions with the
     // custom engine probe. Pause them while this view is open.
@@ -880,6 +888,12 @@ void FileSelectView::onContentAvailable() {
             return true;
         });
     }
+    if (btnHbpUpdate) {
+        btnHbpUpdate->registerClickAction([this](brls::View*) {
+            queueHbpUpdate();
+            return true;
+        });
+    }
     if (btnToggleAll) {
         btnToggleAll->registerClickAction([this](brls::View*) {
             toggleAllSelection();
@@ -942,6 +956,7 @@ void FileSelectView::onContentAvailable() {
 
 void FileSelectView::setLeftState(LeftState state) {
     leftState_ = state;
+    if (btnHbpUpdate && state != LeftState::List) btnHbpUpdate->setVisibility(brls::Visibility::GONE);
 
     if (loadingStateBox) {
         loadingStateBox->setVisibility(state == LeftState::Loading ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
@@ -1081,7 +1096,12 @@ void FileSelectView::startProbe() {
                 installedCache_.clear();
                 installedExpanded_ = false;
                 selected_.assign(files_.size(), false);
-                if (isFolderHierarchyMode()) {
+                if (preferHandoff_) {
+                    const auto pick = download::hbp::uniqueSelection(files_.size(), [&](size_t i) {
+                        return !hbpMatchedAppId(i).empty();
+                    });
+                    if (pick < files_.size()) selected_[pick] = true;
+                } else if (isFolderHierarchyMode()) {
                     baseFolder_ = computeBaseFolder(files_);
                     currentFolder_ = baseFolder_;
                     bool anySelected = false;
@@ -2425,6 +2445,18 @@ void FileSelectView::updateSummaryUi() {
         }
     }
 
+    if (btnHbpUpdate) {
+        const bool eligible = hbpSelection() < files_.size();
+        bool showHandoff = false;
+#ifdef __SWITCH__
+        showHandoff = leftState_ == LeftState::List && !isFolderHierarchyMode() &&
+            !isPcGame(game_) && !handoffAppIds_.empty();
+#endif
+        btnHbpUpdate->setVisibility(showHandoff ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        btnHbpUpdate->setAlpha(eligible ? 1.0f : 0.55f);
+        updateHandoffActionRoutes();
+    }
+
     bool anySelected = (selCount > 0);
     if (btnToggleAll) {
         btnToggleAll->setText(anySelected ? "app/fileselect/deselect_all"_i18n : "app/fileselect/select_all"_i18n);
@@ -2434,6 +2466,59 @@ void FileSelectView::updateSummaryUi() {
         cv->updateActionHint(brls::ControllerButton::BUTTON_X,
                              anySelected ? "app/fileselect/deselect_all"_i18n : "app/fileselect/select_all"_i18n);
     }
+}
+
+std::string FileSelectView::hbpMatchedAppId(size_t i) const {
+    if (i >= files_.size() || files_[i].index < 0 || files_[i].size <= 0) return {};
+    return download::hbp::matchedCatalogueApp(handoffAppIds_, handoffContextId_,
+        files_[i].name, static_cast<uint64_t>(files_[i].size));
+}
+
+size_t FileSelectView::hbpSelection() const {
+#ifdef __SWITCH__
+    if (isFolderHierarchyMode() || isPcGame(game_) || leftState_ != LeftState::List) return files_.size();
+    size_t selected = files_.size();
+    for (size_t i = 0; i < files_.size() && i < selected_.size(); ++i) {
+        if (!selected_[i]) continue;
+        if (selected < files_.size()) return files_.size();
+        selected = i;
+    }
+    if (selected < files_.size() && !hbpMatchedAppId(selected).empty()) return selected;
+#endif
+    return files_.size();
+}
+
+void FileSelectView::queueHbpUpdate() {
+    const auto i = hbpSelection();
+    if (i == files_.size()) {
+        brls::Application::notify("app/hbp_handoff/invalid_selection"_i18n);
+        return;
+    }
+    const auto& file = files_[i];
+    auto patch = download::hbp::candidate(hbpMatchedAppId(i), file.name, static_cast<uint64_t>(file.size));
+    if (!patch) return;
+    if (sdOk_ && sdFree_ >= 0 && patch->size > static_cast<uint64_t>(sdFree_)) {
+        brls::Application::notify("app/hbp_handoff/no_space"_i18n);
+        return;
+    }
+    if (patch->size > util::kFat32MaxFileSize && util::isSdCardFat32()) {
+        brls::Application::notify("app/downloads/error_fat32_limit"_i18n);
+        return;
+    }
+    Game requestGame = game_;
+    requestGame.title_id = patch->app_id;
+    requestGame.title = cleanTitle(game_.title);
+    requestGame.topic_id += "_hbp_" + std::to_string(file.index);
+    const std::string group = requestGame.topic_id; // Independent completed row, never bundled with installs.
+    const auto comp = util::classifyDownloadComponent(file.name, game_.title);
+    ui::DownloadManager::instance().addDownload(requestGame, {file.index}, file.index, file.name,
+        "", group, requestGame.title, comp.label, comp.cleanName, comp.type, patch->size,
+        /*no_install=*/true, /*resume_enabled=*/false, std::move(patch));
+    brls::sync([] {
+        brls::Application::popActivity(brls::TransitionAnimation::NONE, [] {
+            brls::Application::pushActivity(new ui::DownloadsView());
+        });
+    });
 }
 
 void FileSelectView::updateTotalSize() {
@@ -2512,6 +2597,18 @@ void FileSelectView::bindRightPanelLeftRoute(brls::View* target) {
     if (resumeToggleRow) resumeToggleRow->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
     if (btnDownload) btnDownload->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
     if (btnToggleAll) btnToggleAll->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
+    if (btnHbpUpdate) btnHbpUpdate->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
+}
+
+void FileSelectView::updateHandoffActionRoutes() {
+    if (!btnDownload || !btnToggleAll || !btnHbpUpdate) return;
+    const bool show = btnHbpUpdate->getVisibility() == brls::Visibility::VISIBLE;
+    btnDownload->setCustomNavigationRoute(brls::FocusDirection::DOWN, show ? btnHbpUpdate : btnToggleAll);
+    btnToggleAll->setCustomNavigationRoute(brls::FocusDirection::UP, show ? btnHbpUpdate : btnDownload);
+    if (show) {
+        btnHbpUpdate->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
+        btnHbpUpdate->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnToggleAll);
+    }
 }
 
 void FileSelectView::updateCrossColumnRoutes() {
@@ -2598,6 +2695,7 @@ void FileSelectView::updateCrossColumnRoutes() {
 
     brls::View* leftTarget = lastFocusedListRow_ ? lastFocusedListRow_ : getLeftPanelFallbackView();
     bindRightPanelLeftRoute(leftTarget);
+    updateHandoffActionRoutes();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

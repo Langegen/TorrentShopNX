@@ -125,7 +125,12 @@ bool DownloadManager::hasActiveDownload(const std::string& topic_id, const std::
 
 void DownloadManager::addDownload(const Game& game, const std::vector<int>& selected_files, int forced_file_index, const std::string& forced_stream_name, const std::string& retro_console_id,
                                  const std::string& group_id, const std::string& group_title, const std::string& component_label, const std::string& component_name, int component_type,
-                                 unsigned long long initial_file_size, bool no_install, bool resume_enabled) {
+                                 unsigned long long initial_file_size, bool no_install, bool resume_enabled, std::optional<download::hbp::Candidate> hbp_update) {
+    if (hbp_update && (!no_install || resume_enabled || selected_files.size() != 1 || selected_files.front() != forced_file_index ||
+                       isHomebrewGame(game) || isPcGame(game) || !retro_console_id.empty())) {
+        brls::Application::notify("app/hbp_handoff/invalid_selection"_i18n);
+        return;
+    }
     if (hasActiveDownload(game.topic_id, game.magnet, forced_file_index)) {
         util::logLine("download_ui: game " + game.title + " (topic_id=" + game.topic_id + ") is already in download queue, ignoring duplicate");
         brls::Application::notify("app/downloads/already_in_queue"_i18n);
@@ -149,6 +154,7 @@ void DownloadManager::addDownload(const Game& game, const std::vector<int>& sele
         item.is_homebrew = isHomebrewGame(game);
         item.is_pc = is_pc;
         item.no_install = no_install;
+        item.hbp_update = std::move(hbp_update);
         item.resume_enabled = resume_enabled;
         item.retro_console_id = retro_console_id;
 
