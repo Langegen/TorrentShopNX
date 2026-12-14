@@ -1401,7 +1401,7 @@ bool Application::popActivity(TransitionAnimation animation, std::function<void(
     {
         View* newFocus = Application::focusStack[Application::focusStack.size() - 1];
 
-        if (!toShow || newFocus->getParentActivity() == toShow)
+        if (newFocus && (!toShow || newFocus->getParentActivity() == toShow))
         {
             Logger::debug("Giving focus to {}, and removing it from the focus stack", newFocus->describe());
             Application::giveFocus(newFocus);
@@ -1596,6 +1596,15 @@ void Application::tryDeinitFirstResponder(View* view)
 {
     if (!view)
         return;
+
+    if (repetitionOldFocus == view)
+        repetitionOldFocus = nullptr;
+
+    for (View*& stackedFocus : focusStack)
+    {
+        if (stackedFocus == view)
+            stackedFocus = nullptr;
+    }
 
     // Interrupt current gestures if presented
     for (size_t i = 0; i < currentTouchState.size(); i++)

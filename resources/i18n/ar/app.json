@@ -1553,6 +1553,7 @@
         "installed_empty_sub": "تظهر هنا التطبيقات المثبتة من هذا المتجر أو من Homebrew App Store",
         "refreshing": "جارٍ تحديث كتالوج هوم برو…",
         "refreshed": "تم تحديث كتالوج هوم برو",
+        "refreshed_partial": "تم تحديث كتالوج هوم برو جزئياً (بعض المصادر غير متوفرة)",
         "refresh_failed": "تعذر تحديث الكتالوج",
         "btn_install": "تثبيت",
         "btn_update": "تحديث",

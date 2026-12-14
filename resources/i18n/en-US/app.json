@@ -1555,6 +1555,7 @@
         "installed_empty_sub": "Apps installed from this store or the Homebrew App Store appear here",
         "refreshing": "Refreshing the homebrew catalog…",
         "refreshed": "Homebrew catalog refreshed",
+        "refreshed_partial": "Homebrew catalog partially refreshed (some sources unavailable)",
         "refresh_failed": "Couldn't refresh the catalog",
         "btn_install": "Install",
         "btn_update": "Update",

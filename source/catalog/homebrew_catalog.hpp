@@ -45,11 +45,13 @@ struct CatalogConfig {
     std::string fortheusers_url;  // .../repo.json
     std::string index_url;        // .../homebrew.json
     long long refresh_interval_sec = 6 * 3600;
+    long long retry_backoff_sec = 0;
 };
 
 struct RefreshResult {
     bool attempted = false;  // false: data was fresh, nothing downloaded
     bool ok = false;         // both sources answered (200 or 304) and parsed
+    bool partial = false;    // one source succeeded while the other failed
     bool changed = false;    // the package list was rebuilt
     int fortheusers_status = 0;
     int index_status = 0;
@@ -108,6 +110,7 @@ private:
     std::shared_ptr<const InstalledMap> installed_;
     std::atomic<bool> loaded_{false};
     std::atomic<uint64_t> generation_{0};
+    long long last_attempt_sec_ = 0;
 };
 
 }  // namespace homebrew

@@ -309,6 +309,10 @@ public:
     std::recursive_mutex& queueMutex() const { return queue_mutex_; }
     const std::vector<DownloadItem>& queue() const { return queue_; }
     std::vector<DownloadItem>& queueMutable() { return queue_; }
+    int activeTransfersCountFast() const {
+        return active_transfers_count_.load(std::memory_order_relaxed);
+    }
+    void syncActiveTransfersCountLocked();
 
     using ProgressCallback = std::function<void()>;
     void setProgressCallback(ProgressCallback cb) { progress_callback_ = cb; }
@@ -352,6 +356,7 @@ private:
 
     mutable std::recursive_mutex queue_mutex_;
     std::vector<DownloadItem> queue_;
+    std::atomic<int> active_transfers_count_{0};
     int64_t next_queue_seq_ = 0;    // last value given to the back of the queue
     int64_t front_queue_seq_ = 0;   // last value given to the front of the queue
     std::unique_ptr<torrent::TorrentManager> torrent_;

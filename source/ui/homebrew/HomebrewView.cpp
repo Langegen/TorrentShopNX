@@ -831,7 +831,12 @@ void HomebrewPane::loadCatalog(bool force) {
             if (!alive->load()) return;
             loading_ = false;
             loadFailed_ = !homebrew::Catalog::instance().loaded();
-            if (force) brls::Application::notify(r.ok ? "app/homebrew/refreshed"_i18n : "app/homebrew/refresh_failed"_i18n);
+            if (force) {
+                brls::Application::notify(
+                    r.ok ? "app/homebrew/refreshed"_i18n
+                         : (r.partial ? "app/homebrew/refreshed_partial"_i18n
+                                      : "app/homebrew/refresh_failed"_i18n));
+            }
             rebuild(true);
         });
     });

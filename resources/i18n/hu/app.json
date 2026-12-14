@@ -1555,6 +1555,7 @@
         "installed_empty_sub": "Itt jelennek meg az innen vagy a Homebrew App Store-ból telepített alkalmazások",
         "refreshing": "Homebrew-katalógus frissítése…",
         "refreshed": "A homebrew-katalógus frissítve",
+        "refreshed_partial": "A homebrew-katalógus részlegesen frissítve (néhány forrás nem elérhető)",
         "refresh_failed": "Nem sikerült frissíteni a katalógust",
         "btn_install": "Telepítés",
         "btn_update": "Frissítés",

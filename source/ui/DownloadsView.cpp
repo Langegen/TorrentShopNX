@@ -266,16 +266,18 @@ void DownloadsView::onContentAvailable() {
         return true;
     }, true /* hidden from footer */);
 
-    this->registerAction("", brls::ControllerButton::BUTTON_LB, [this](brls::View* view) {
-        std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
-        const auto& queue = ui::DownloadManager::instance().getImpl().queue();
+    auto inspectFocused = [this]() {
         if (focusedRow_ >= 0 && static_cast<size_t>(focusedRow_) < groups_.size()) {
             const auto& g = groups_[focusedRow_];
             size_t idx = (g.active_item_idx >= 0) ? (size_t)g.active_item_idx : (!g.item_indices.empty() ? g.item_indices.front() : 0);
-            if (idx < queue.size()) {
-                showPeerInspector(queue[idx]);
+            if (idx < queueSnapshot_.size()) {
+                showPeerInspector(queueSnapshot_[idx]);
             }
         }
+    };
+
+    this->registerAction("", brls::ControllerButton::BUTTON_LB, [inspectFocused](brls::View* view) {
+        inspectFocused();
         return true;
     }, true /* hidden from footer */);
 
@@ -284,16 +286,8 @@ void DownloadsView::onContentAvailable() {
         return true;
     });
 
-    this->registerAction(brls::BrlsKeyCombination{brls::BRLS_KBD_KEY_I, brls::BRLS_KBD_MODIFIER_NONE}, [this](brls::View* view) {
-        std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
-        const auto& queue = ui::DownloadManager::instance().getImpl().queue();
-        if (focusedRow_ >= 0 && static_cast<size_t>(focusedRow_) < groups_.size()) {
-            const auto& g = groups_[focusedRow_];
-            size_t idx = (g.active_item_idx >= 0) ? (size_t)g.active_item_idx : (!g.item_indices.empty() ? g.item_indices.front() : 0);
-            if (idx < queue.size()) {
-                showPeerInspector(queue[idx]);
-            }
-        }
+    this->registerAction(brls::BrlsKeyCombination{brls::BRLS_KBD_KEY_I, brls::BRLS_KBD_MODIFIER_NONE}, [inspectFocused](brls::View* view) {
+        inspectFocused();
         return true;
     });
 
@@ -310,11 +304,13 @@ void DownloadsView::registerProgressCallback() {
     ui::DownloadManager::instance().setProgressCallback([this, alive]() {
         if (!alive->load()) return;
         brls::sync([this, alive]() {
-            if (!alive->load()) return;
-            std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
-            const auto& queue = ui::DownloadManager::instance().getImpl().queue();
-            
-            buildGroups(queue);
+            if (!alive->load() || !isVisible_) return;
+            {
+                std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
+                queueSnapshot_ = ui::DownloadManager::instance().getImpl().queue();
+            }
+
+            buildGroups(queueSnapshot_);
 
             setEmpty(groups_.empty());
 
@@ -337,11 +333,16 @@ void DownloadsView::registerProgressCallback() {
                 }
             }
 
+            auto isTopActivity = [this]() {
+                const auto& stack = brls::Application::getActivitiesStack();
+                return !stack.empty() && stack.back() == this;
+            };
+
             if (currentRows != lastRows_ || orderChanged || (!hasCells && !groups_.empty())) {
                 lastRows_ = currentRows;
                 lastOrder_ = std::move(currentOrder);
                 recycler->reloadData();
-                if (!groups_.empty()) {
+                if (!groups_.empty() && isTopActivity()) {
                     int validRow = std::clamp(focusedRow_, 0, static_cast<int>(groups_.size()) - 1);
                     recycler->setDefaultCellFocus(brls::IndexPath(0, validRow));
                     recycler->selectRowAt(brls::IndexPath(0, validRow), false);
@@ -357,14 +358,15 @@ void DownloadsView::registerProgressCallback() {
                     if (cell) {
                         int row = cell->getIndexPath().row;
                         if (row >= 0 && static_cast<size_t>(row) < groups_.size()) {
-                            updateCell(cell, groups_[row], queue, row);
+                            updateCell(cell, groups_[row], queueSnapshot_, row);
                         }
                     }
                 }
             }
 
             // If focus was lost and queue is not empty, restore focus
-            if (!groups_.empty() && (brls::Application::getCurrentFocus() == nullptr || brls::Application::getCurrentFocus() == recycler)) {
+            if (!groups_.empty() && isTopActivity() &&
+                (brls::Application::getCurrentFocus() == nullptr || brls::Application::getCurrentFocus() == recycler)) {
                 int validRow = std::clamp(focusedRow_, 0, static_cast<int>(groups_.size()) - 1);
                 recycler->setDefaultCellFocus(brls::IndexPath(0, validRow));
                 recycler->selectRowAt(brls::IndexPath(0, validRow), false);
@@ -405,11 +407,14 @@ void DownloadsView::setEmpty(bool empty) {
 
 void DownloadsView::willAppear(bool resetState) {
     brls::Activity::willAppear(resetState);
+    isVisible_ = true;
     util::ScreenSleepManager::instance().resetActivity();
     registerProgressCallback();
-    std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
-    const auto& queue = ui::DownloadManager::instance().getImpl().queue();
-    buildGroups(queue);
+    {
+        std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
+        queueSnapshot_ = ui::DownloadManager::instance().getImpl().queue();
+    }
+    buildGroups(queueSnapshot_);
 
     setEmpty(groups_.empty());
 
@@ -428,6 +433,7 @@ void DownloadsView::willAppear(bool resetState) {
 
 void DownloadsView::willDisappear(bool resetState) {
     brls::Activity::willDisappear(resetState);
+    isVisible_ = false;
     ui::DownloadManager::instance().setProgressCallback(nullptr);
 }
 
@@ -862,14 +868,12 @@ static std::string queuedStatusString(bool slow_skipped) {
 // X on an unfinished release: resume a paused one, move a waiting one to the
 // front, pause an active one. When other releases wait, pausing asks whether
 // to pause (the queue waits) or skip (the next release starts).
-static void registerQueueAction(brls::View* target, const DownloadGroup& group) {
+static void registerQueueAction(brls::View* target, const DownloadGroup& group,
+                                const std::vector<download::DownloadItem>& queue) {
     std::vector<std::string> ids;
-    {
-        std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
-        const auto& q = ui::DownloadManager::instance().getImpl().queue();
-        for (size_t qidx : group.item_indices) {
-            if (qidx < q.size()) ids.push_back(q[qidx].topic_id);
-        }
+    ids.reserve(group.item_indices.size());
+    for (size_t qidx : group.item_indices) {
+        if (qidx < queue.size()) ids.push_back(queue[qidx].topic_id);
     }
 
     if (group.state == download::DownloadState::Paused) {
@@ -1978,7 +1982,7 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
             if (group.state != download::DownloadState::Completed &&
                 group.state != download::DownloadState::Failed &&
                 group.state != download::DownloadState::Cancelled) {
-                registerQueueAction(rowBox, group);
+                registerQueueAction(rowBox, group, queue);
             }
 
             rowBox->registerAction("", brls::ControllerButton::BUTTON_LB, [itm](brls::View* view) {
@@ -2071,7 +2075,7 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
                 }, false, false, brls::SOUND_CLICK);
             }
         } else {
-            registerQueueAction(cell->headerBox, group);
+            registerQueueAction(cell->headerBox, group, queue);
 
             // On header: CANCEL ENTIRE TORRENT
             cell->headerBox->registerAction("app/downloads/action_cancel"_i18n, brls::ControllerButton::BUTTON_Y, [groupIds](brls::View* view) {
@@ -2122,10 +2126,8 @@ brls::RecyclerCell* DownloadsView::DownloadsDataSource::cellForRow(brls::Recycle
     cell->imageToken = std::make_shared<bool>(true);
     cell->loadedCoverUrl.clear();
 
-    std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
-    const auto& queue = ui::DownloadManager::instance().getImpl().queue();
     if (row >= 0 && static_cast<size_t>(row) < parent_->groups_.size()) {
-        parent_->updateCell(cell, parent_->groups_[row], queue, row);
+        parent_->updateCell(cell, parent_->groups_[row], parent_->queueSnapshot_, row);
     }
 
     if (!cell->focusSubscribed) {
@@ -2151,14 +2153,11 @@ void DownloadsView::DownloadsDataSource::didSelectRowAt(brls::RecyclerFrame* rec
     int row = index.row;
     if (row < 0 || static_cast<size_t>(row) >= parent_->groups_.size()) return;
     auto& group = parent_->groups_[row];
+    const auto& q = parent_->queueSnapshot_;
     if (group.state == download::DownloadState::Failed && group.failed_item_idx >= 0) {
         std::string topic_id;
-        {
-            std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
-            const auto& q = ui::DownloadManager::instance().getImpl().queue();
-            if (static_cast<size_t>(group.failed_item_idx) < q.size()) {
-                topic_id = q[group.failed_item_idx].topic_id;
-            }
+        if (static_cast<size_t>(group.failed_item_idx) < q.size()) {
+            topic_id = q[group.failed_item_idx].topic_id;
         }
         if (!topic_id.empty()) {
             ui::DownloadManager::instance().retryDownload(topic_id);
@@ -2174,17 +2173,13 @@ void DownloadsView::DownloadsDataSource::didSelectRowAt(brls::RecyclerFrame* rec
     } else if (!group.item_indices.empty()) {
         std::optional<download::DownloadItem> folderItem;
         std::string retryTopicId;
-        {
-            std::lock_guard<std::recursive_mutex> lock(ui::DownloadManager::instance().getImpl().queueMutex());
-            const auto& q = ui::DownloadManager::instance().getImpl().queue();
-            size_t qidx = group.item_indices.front();
-            if (qidx < q.size()) {
-                const auto& item = q[qidx];
-                if (item.state == download::DownloadState::Completed && isFileDownloadItem(item)) {
-                    folderItem = item;
-                } else if (item.state == download::DownloadState::Failed || item.state == download::DownloadState::Cancelled) {
-                    retryTopicId = item.topic_id;
-                }
+        size_t qidx = group.item_indices.front();
+        if (qidx < q.size()) {
+            const auto& item = q[qidx];
+            if (item.state == download::DownloadState::Completed && isFileDownloadItem(item)) {
+                folderItem = item;
+            } else if (item.state == download::DownloadState::Failed || item.state == download::DownloadState::Cancelled) {
+                retryTopicId = item.topic_id;
             }
         }
         if (folderItem) {

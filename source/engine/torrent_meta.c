@@ -1498,7 +1498,7 @@ int torrent_announce_cb_ex(const torrent_meta *t, torrent_peer_cb cb, void *ctx,
         bool http_started = false;
         http_batch_arg harg = { &jobs[udp_count], http_count, freq, cancel };
         if (http_reserved) {
-            if (threadCreate(&http_th, http_batch_worker, &harg, NULL, 0x8000,
+            if (threadCreate(&http_th, http_batch_worker, &harg, NULL, 0x20000,
                              TSNX_THREAD_ARGS(TSNX_CORE_NET, TSNX_PRIO_NET_BG)) == 0) {
                 if (threadStart(&http_th) == 0) {
                     http_started = true;
@@ -1520,7 +1520,7 @@ int torrent_announce_cb_ex(const torrent_meta *t, torrent_peer_cb cb, void *ctx,
         Thread workers[ANNOUNCE_PER_ROUND];
         int started = 0;
         for (int k = 0; k < extra_udp; k++) {
-            if (threadCreate(&workers[started], apool_worker, &udp_pool, NULL, 0x8000,
+            if (threadCreate(&workers[started], apool_worker, &udp_pool, NULL, 0x10000,
                              TSNX_THREAD_ARGS(TSNX_CORE_NET, TSNX_PRIO_NET_BG)) != 0)
                 break;
             if (threadStart(&workers[started]) != 0) {

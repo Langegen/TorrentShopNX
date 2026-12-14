@@ -1553,6 +1553,7 @@
         "installed_empty_sub": "Qui compaiono le app installate da questo store o dall'Homebrew App Store",
         "refreshing": "Aggiornamento del catalogo homebrew…",
         "refreshed": "Catalogo homebrew aggiornato",
+        "refreshed_partial": "Catalogo homebrew aggiornato parzialmente (alcune fonti non disponibili)",
         "refresh_failed": "Impossibile aggiornare il catalogo",
         "btn_install": "Installa",
         "btn_update": "Aggiorna",

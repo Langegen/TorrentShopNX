@@ -1555,6 +1555,7 @@
         "installed_empty_sub": "Ứng dụng cài từ cửa hàng này hoặc Homebrew App Store sẽ hiển thị tại đây",
         "refreshing": "Đang làm mới danh mục homebrew…",
         "refreshed": "Đã làm mới danh mục homebrew",
+        "refreshed_partial": "Đã làm mới một phần danh mục homebrew (một số nguồn không khả dụng)",
         "refresh_failed": "Không thể làm mới danh mục",
         "btn_install": "Cài đặt",
         "btn_update": "Cập nhật",

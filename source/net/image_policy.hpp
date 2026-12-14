@@ -66,6 +66,23 @@ inline int computeRateLimitCooldownSec(int consecutiveRateLimits, int retryAfter
     return base;
 }
 
+inline std::string urlEncodeForQuery(std::string_view value) {
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string encoded;
+    encoded.reserve(value.size() * 2);
+    for (unsigned char c : value) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+            encoded.push_back(static_cast<char>(c));
+        } else {
+            encoded.push_back('%');
+            encoded.push_back(kHex[(c >> 4) & 0xF]);
+            encoded.push_back(kHex[c & 0xF]);
+        }
+    }
+    return encoded;
+}
+
 inline std::vector<std::string> catalogCoverFallbacks(const std::string& url, bool preferJsDelivr = false) {
     struct CoverMirrors {
         const char* gitlabPrefix;
@@ -157,6 +174,17 @@ inline std::vector<std::string> catalogCoverFallbacks(const std::string& url, bo
             }
         }
     }
+
+    constexpr std::string_view kFortheusersPrefix = "https://switch.cdn.fortheusers.org/";
+    if (url.rfind(kFortheusersPrefix, 0) == 0 && url.size() > kFortheusersPrefix.size()) {
+        const std::string rel = url.substr(kFortheusersPrefix.size());
+        const std::string encoded = urlEncodeForQuery(url);
+        appendUnique(out, url);
+        appendUnique(out, "https://external-content.duckduckgo.com/iu/?u=" + encoded);
+        appendUnique(out, "https://wsrv.nl/?url=" + encoded + "&output=png");
+        appendUnique(out, "https://switchbru.com/appstore/" + rel);
+    }
+
     return out;
 }
 

@@ -1094,6 +1094,12 @@ void CollectionsView::willAppear(bool resetState) {
     refreshFavoritesPreview(selectedId_ == "favorites");
     updateHeaderStats();
 
+    if (pendingPreviewRefresh_) {
+        pendingPreviewRefresh_ = false;
+        updateBanner(false);
+        rebuildPreviewCards(true);
+    }
+
     auto snap = getCatalogSnapshot();
     if (cachedOfficialValid_ && snap && cachedOfficialSnap_ == snap) {
         int official = static_cast<int>(cachedOfficialCount_);
@@ -1699,8 +1705,13 @@ void CollectionsView::startBackgroundPreload() {
                         itRow->second->setCountText(std::to_string(cnt));
                     }
                     if (selectedId_ == id) {
-                        updateBanner(false);
-                        rebuildPreviewCards(true);
+                        const auto& stack = brls::Application::getActivitiesStack();
+                        if (!stack.empty() && stack.back() == this) {
+                            updateBanner(false);
+                            rebuildPreviewCards(true);
+                        } else {
+                            pendingPreviewRefresh_ = true;
+                        }
                     }
                 };
                 publish("all_catalog", std::move(allData));
@@ -1864,8 +1875,13 @@ void CollectionsView::startBackgroundPreload() {
                             itRow->second->setCountText(std::to_string(cnt));
                         }
                         if (selectedId_ == item.id) {
-                            updateBanner(false);
-                            rebuildPreviewCards(true);
+                            const auto& stack = brls::Application::getActivitiesStack();
+                            if (!stack.empty() && stack.back() == this) {
+                                updateBanner(false);
+                                rebuildPreviewCards(true);
+                            } else {
+                                pendingPreviewRefresh_ = true;
+                            }
                         }
                     }
                 });

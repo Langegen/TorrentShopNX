@@ -354,14 +354,22 @@ void ImageDownloader::enqueueWithFallbacks(brls::Image* img,
                                            bool fullSize) {
     if (!img || !token || !*token) return;
 
+    auto setPlaceholderOrClear = [&]() {
+        if (placeholder.empty()) {
+            img->clear();
+        } else {
+            img->setImageFromFile(placeholder);
+        }
+    };
+
     if (url.empty()) {
-        img->setImageFromFile(placeholder);
+        setPlaceholderOrClear();
         return;
     }
 
     // Set placeholder on UI thread immediately without marking shared placeholder as freeable
     if (bypassCache) {
-        img->setImageFromFile(placeholder);
+        setPlaceholderOrClear();
         img->setFreeTexture(false);
     } else {
         if (int tex = brls::TextureCache::instance().getCache(cacheKey); tex > 0) {
@@ -372,7 +380,7 @@ void ImageDownloader::enqueueWithFallbacks(brls::Image* img,
             brls::TextureCache::instance().removeCache(tex);
             return;
         }
-        img->setImageFromFile(placeholder);
+        setPlaceholderOrClear();
     }
 
     std::string effectiveUrl = url;
@@ -680,7 +688,7 @@ void ImageDownloader::workerLoop() {
                 }
 
                 // Limit concurrent HTTP cover fetches to 2 while a game download is active.
-                if (isDownloadActive() && activeHttpFetches_.load(std::memory_order_relaxed) >= 2) {
+                if (activeHttpFetches_.load(std::memory_order_relaxed) >= 2 && isDownloadActive()) {
                     cv_.wait_for(lock, std::chrono::milliseconds(100));
                     continue;
                 }
