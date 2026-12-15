@@ -101,7 +101,51 @@ int main() {
         assert(net::isNonTransientImageCurlError(6));   // CURLE_COULDNT_RESOLVE_HOST
         assert(net::isNonTransientImageCurlError(35));  // CURLE_SSL_CONNECT_ERROR
         assert(net::isNonTransientImageCurlError(60));  // CURLE_PEER_FAILED_VERIFICATION
+        assert(net::isNonTransientImageCurlError(63));  // CURLE_FILESIZE_EXCEEDED
         assert(!net::isNonTransientImageCurlError(28)); // CURLE_OPERATION_TIMEDOUT
+
+        // Image dimension safety, target resize, and HTTP 400/404/410 policies
+        assert(net::isImageDimensionsSafeToDecode(1920, 1080));
+        assert(net::isImageDimensionsSafeToDecode(4096, 2160));
+        assert(!net::isImageDimensionsSafeToDecode(0, 100));
+        assert(!net::isImageDimensionsSafeToDecode(-1, 100));
+        assert(!net::isImageDimensionsSafeToDecode(9000, 100));
+        assert(!net::isImageDimensionsSafeToDecode(5000, 5000)); // 25 MP > 20 MP limit
+
+        auto tFullLarge = net::computeImageTargetSize(3840, 2160, true);
+        assert(tFullLarge.needsResize && tFullLarge.width == 1280 && tFullLarge.height == 720);
+        auto tFullOk = net::computeImageTargetSize(1000, 800, true);
+        assert(!tFullOk.needsResize && tFullOk.width == 1000 && tFullOk.height == 800);
+
+        auto tThumbWide = net::computeImageTargetSize(1280, 720, false);
+        assert(tThumbWide.needsResize && tThumbWide.width == 256 && tThumbWide.height == 144);
+        auto tThumbPortrait = net::computeImageTargetSize(600, 900, false);
+        assert(tThumbPortrait.needsResize && tThumbPortrait.width == 171 && tThumbPortrait.height == 256);
+        auto tThumbOk = net::computeImageTargetSize(160, 200, false);
+        assert(!tThumbOk.needsResize && tThumbOk.width == 160 && tThumbOk.height == 200);
+
+        assert(net::isPermanentImageHttpFailure(400));
+        assert(net::isPermanentImageHttpFailure(404));
+        assert(net::isPermanentImageHttpFailure(410));
+        assert(!net::isPermanentImageHttpFailure(403));
+        assert(!net::isPermanentImageHttpFailure(429));
+        assert(!net::isPermanentImageHttpFailure(500));
+        assert(!net::isPermanentImageHttpFailure(503));
+        assert(!net::isPermanentImageHttpFailure(0));
+
+        assert(net::shouldSuppressImageErrorBody(400));
+        assert(net::shouldSuppressImageErrorBody(404));
+        assert(net::shouldSuppressImageErrorBody(410));
+        assert(!net::shouldSuppressImageErrorBody(500));
+        assert(!net::shouldSuppressImageErrorBody(0));
+
+        assert(net::shouldImmediatelyFallbackImageHttp(0));
+        assert(net::shouldImmediatelyFallbackImageHttp(400));
+        assert(net::shouldImmediatelyFallbackImageHttp(404));
+        assert(net::shouldImmediatelyFallbackImageHttp(410));
+        assert(net::shouldImmediatelyFallbackImageHttp(429));
+        assert(net::shouldImmediatelyFallbackImageHttp(503));
+        assert(!net::shouldImmediatelyFallbackImageHttp(500));
     }
 
     // 3. DownloadsView flat layout & auto-expand cap

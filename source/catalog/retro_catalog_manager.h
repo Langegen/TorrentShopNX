@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <functional>
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <nanovg.h>
 #include "../GameData.hpp"
@@ -95,6 +96,7 @@ public:
                                   std::atomic<bool>* cancel_flag = nullptr);
 
     int getTotalCachedGamesCount();
+    void clearMemoryCache();
 
 private:
     RetroCatalogManager();
@@ -107,6 +109,12 @@ private:
     std::mutex preload_mutex_;
     bool counts_dir_scanned_ = false;
     std::unordered_map<std::string, int> cached_counts_;
+
+    std::mutex mem_cache_mutex_;
+    std::string last_loaded_id_;
+    int64_t last_loaded_bin_mtime_ = 0;
+    int64_t last_loaded_bin_size_ = 0;
+    std::vector<Game> last_loaded_games_;
 };
 
 } // namespace catalog

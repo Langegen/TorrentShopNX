@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <deque>
 #include <mutex>
@@ -254,9 +255,53 @@ private:
 };
 
 // Matches CURLE_COULDNT_RESOLVE_HOST (6), CURLE_SSL_CONNECT_ERROR (35),
-// CURLE_PEER_FAILED_VERIFICATION (60), CURLE_SSL_CACERT_BADFILE (77).
+// CURLE_PEER_FAILED_VERIFICATION (60), CURLE_FILESIZE_EXCEEDED (63),
+// CURLE_SSL_CACERT_BADFILE (77).
 inline bool isNonTransientImageCurlError(int curlCode) {
-    return curlCode == 6 || curlCode == 35 || curlCode == 60 || curlCode == 77;
+    return curlCode == 6 || curlCode == 35 || curlCode == 60 || curlCode == 63 || curlCode == 77;
+}
+
+static constexpr size_t kMaxImagePayloadBytes = 12ULL * 1024ULL * 1024ULL;
+static constexpr int kMaxImageDecodeDimension = 8192;
+static constexpr uint64_t kMaxImageDecodePixels = 20000000ULL;
+
+struct ImageTargetSize {
+    int width = 0;
+    int height = 0;
+    bool needsResize = false;
+};
+
+inline bool isImageDimensionsSafeToDecode(int w, int h) {
+    return w > 0 && h > 0 &&
+           w <= kMaxImageDecodeDimension && h <= kMaxImageDecodeDimension &&
+           static_cast<uint64_t>(w) * static_cast<uint64_t>(h) <= kMaxImageDecodePixels;
+}
+
+inline ImageTargetSize computeImageTargetSize(int srcW, int srcH, bool fullSize) {
+    if (srcW <= 0 || srcH <= 0) return {0, 0, false};
+    const int maxW = fullSize ? 1280 : 256;
+    const int maxH = fullSize ? 1280 : 256;
+    if (srcW <= maxW && srcH <= maxH) {
+        return {srcW, srcH, false};
+    }
+    const float scale = std::min(static_cast<float>(maxW) / static_cast<float>(srcW),
+                                 static_cast<float>(maxH) / static_cast<float>(srcH));
+    const int dstW = std::max(1, static_cast<int>(srcW * scale + 0.5f));
+    const int dstH = std::max(1, static_cast<int>(srcH * scale + 0.5f));
+    return {dstW, dstH, dstW < srcW || dstH < srcH};
+}
+
+inline bool isPermanentImageHttpFailure(int statusCode) {
+    return statusCode == 400 || statusCode == 404 || statusCode == 410;
+}
+
+inline bool shouldSuppressImageErrorBody(int statusCode) {
+    return statusCode == 400 || statusCode == 404 || statusCode == 410;
+}
+
+inline bool shouldImmediatelyFallbackImageHttp(int statusCode) {
+    return statusCode == 0 || statusCode == 400 || statusCode == 404 ||
+           statusCode == 410 || statusCode == 429 || statusCode == 503;
 }
 
 class HostCooldownTracker {

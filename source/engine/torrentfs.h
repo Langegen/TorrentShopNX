@@ -113,6 +113,7 @@ void torrentfs_debug_counts(const torrentfs *tfs, int out[10]);
 int64_t torrentfs_bytes_recv(const torrentfs *tfs);
 int64_t torrentfs_dup_bytes(const torrentfs *tfs);
 int torrentfs_incoming_count(const torrentfs *tfs);
+int torrentfs_starve_rounds(const torrentfs *tfs);
 
 // Peer sessions currently connected+handshaked, and the high-water mark. This
 // is the number the poll() session loop exists to raise: the old

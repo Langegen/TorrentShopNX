@@ -269,7 +269,7 @@ void ScreenshotViewer::ensureSlot(size_t index, int priority) {
 
     std::string fallbackUrl = normalizeImageUrl(urls_[index]);
     std::string url = getOriginalImageUrl(fallbackUrl);
-    setImageFromHTTPS(slot->img, url, slot->token, kPlaceholder, true, fallbackUrl, -1, -1, priority);
+    setImageFromHTTPS(slot->img, url, slot->token, kPlaceholder, true, fallbackUrl, -1, -1, priority, true);
     slot->setsAtStart = slot->img->sets;
     slot->placeholderTex = slot->img->getTexture();
 

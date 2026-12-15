@@ -365,6 +365,7 @@ RetroPane::~RetroPane() {
         debounceDelayId_ = 0;
     }
     if (previewImageToken_) *previewImageToken_ = false;
+    catalog::RetroCatalogManager::instance().clearMemoryCache();
 }
 
 void RetroPane::onActivated() {
@@ -391,6 +392,7 @@ void RetroPane::onResumePane() {
 }
 
 void RetroPane::refreshData() {
+    pendingPreviewRefresh_ = false;
     refreshGameCountsAndStatuses();
     updateBanner(false);
     rebuildPreviewCards(false);
@@ -664,8 +666,13 @@ void RetroPane::loadConsolePreviewAsync(const std::string& cid) {
                 itRow->second->setCountText(cnt > 0 ? std::to_string(cnt) : "—");
             }
             if (selectedId_ == cid) {
-                updateBanner(false);
-                rebuildPreviewCards(true);
+                if (isPaneVisibleOnTopActivity()) {
+                    pendingPreviewRefresh_ = false;
+                    updateBanner(false);
+                    rebuildPreviewCards(true);
+                } else {
+                    pendingPreviewRefresh_ = true;
+                }
             }
             notifyMetaChanged();
         });
@@ -743,9 +750,14 @@ void RetroPane::refreshGameCountsAndStatuses() {
                 }
             }
             if (selectedId_ == kEmulatorsRowId || readinessCache_.count(selectedId_)) {
-                updateBanner(false);
-                if (selectedId_ == kEmulatorsRowId) {
-                    rebuildPreviewCards(false);
+                if (isPaneVisibleOnTopActivity()) {
+                    updateBanner(false);
+                    if (selectedId_ == kEmulatorsRowId) {
+                        pendingPreviewRefresh_ = false;
+                        rebuildPreviewCards(false);
+                    }
+                } else if (selectedId_ == kEmulatorsRowId) {
+                    pendingPreviewRefresh_ = true;
                 }
             }
             notifyMetaChanged();
@@ -789,7 +801,10 @@ void RetroPane::updateBanner(bool animateCrossfade) {
     } else {
         auto& mgr = catalog::RetroCatalogManager::instance();
         const catalog::RetroConsoleInfo* info = mgr.findConsole(selectedId_);
-        if (!info) return;
+        if (!info) {
+            updateRightNavigationRoutes();
+            return;
+        }
 
         const catalog::RetroConsoleInfo cInfo = *info;
         const std::string cid = cInfo.id;
@@ -946,7 +961,10 @@ void RetroPane::rebuildPreviewCards(bool animateFade) {
     } else {
         auto& mgr = catalog::RetroCatalogManager::instance();
         const catalog::RetroConsoleInfo* info = mgr.findConsole(selectedId_);
-        if (!info) return;
+        if (!info) {
+            updateRightNavigationRoutes();
+            return;
+        }
 
         const catalog::RetroConsoleInfo cInfo = *info;
         const std::string cid = cInfo.id;
@@ -1153,7 +1171,7 @@ void RetroConsolesView::syncChrome() {
 
 void RetroConsolesView::willAppear(bool resetState) {
     brls::Activity::willAppear(resetState);
-    if (pane_) pane_->onActivated();
+    if (resetState && pane_) pane_->onActivated();
 }
 
 void RetroConsolesView::onResume() {

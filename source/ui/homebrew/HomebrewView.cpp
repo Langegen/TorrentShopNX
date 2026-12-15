@@ -1047,7 +1047,7 @@ void HomebrewView::syncChrome() {
 
 void HomebrewView::willAppear(bool resetState) {
     brls::Activity::willAppear(resetState);
-    if (pane_) pane_->onActivated();
+    if (resetState && pane_) pane_->onActivated();
 }
 
 void HomebrewView::onResume() {

@@ -1659,6 +1659,29 @@ static bool file_done(torrentfs *t) {
     return d;
 }
 
+static bool has_work_pending(torrentfs *t) {
+    if (t->read_blocked_piece >= 0) return true;
+    mutexLock(&t->lock);
+    if (t->writing_idx >= 0) {
+        mutexUnlock(&t->lock);
+        return true;
+    }
+    for (int i = 0; i < t->n_aq; i++) {
+        if (t->aq[i].idx >= 0) {
+            mutexUnlock(&t->lock);
+            return true;
+        }
+    }
+    for (int64_t p = t->file_first_piece; p <= t->file_last_piece; p++) {
+        if (!(t->ever[p >> 3] & (1u << (p & 7)))) {
+            mutexUnlock(&t->lock);
+            return true;
+        }
+    }
+    mutexUnlock(&t->lock);
+    return false;
+}
+
 static bool discovery_wait(torrentfs *t) {
     u64 start = armGetSystemTick();
     while (!t->stop) {
@@ -4749,8 +4772,9 @@ static void netloop_main(void *arg) {
             // slow-but-alive seeders could not complete TCP in 1 s, so the
             // swarm never grew. The floor is CONNECT_STARVED_SECS now, and each
             // session carries its own conn_budget (uTP keeps its 10 s).
+            bool work_pending = has_work_pending(t);
             bool few_peers = t->st_live < STARVED_LIVE ||
-                             (now - t->last_progress_tick > (u64)10 * t->freq);
+                             (work_pending && (now - t->last_progress_tick > (u64)10 * t->freq));
             int conn_secs = few_peers ? CONNECT_STARVED_SECS : CONNECT_SECS;
 
             for (int i = 0; i < MAX_SESS; i++) {
@@ -5057,8 +5081,12 @@ static void netloop_main(void *arg) {
             // stop wasting connection slots on uTP and retry peers that failed earlier. DHT
             // swarms are often full of dead/NAT'd addresses; without this the pool
             // can exhaust its backoff budget and stall the stream.
-            bool progress_stalled = (now - t->last_progress_tick > (u64)5 * t->freq);
-            bool starving = (t->st_live == 0) || (few_peers && progress_stalled);
+            if (!work_pending) {
+                t->last_progress_tick = now;
+                t->starve_round = 0;
+            }
+            bool progress_stalled = work_pending && (now - t->last_progress_tick > (u64)5 * t->freq);
+            bool starving = work_pending && ((t->st_live == 0) || (few_peers && progress_stalled));
             if (!t->paused && starving) {
                 u64 pause_ticks = (t->starve_round <= 1) ? (u64)5 * t->freq :
                                   (t->starve_round == 2)  ? (u64)15 * t->freq :
@@ -6523,4 +6551,8 @@ int64_t torrentfs_dup_bytes(const torrentfs *tfs) {
 
 void torrentfs_last_err(const torrentfs *tfs, char *buf, size_t len) {
     snprintf(buf, len, "%s", tfs->st_last_err);
+}
+
+int torrentfs_starve_rounds(const torrentfs *tfs) {
+    return tfs ? tfs->st_starve_rounds : 0;
 }

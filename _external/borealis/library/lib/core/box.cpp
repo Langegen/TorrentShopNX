@@ -230,6 +230,9 @@ void Box::removeView(View* view, bool free)
             (*index)--;
     }
 
+    if (this->lastFocusedView == view)
+        this->lastFocusedView = nullptr;
+
     view->willDisappear(true);
     if (free)
         view->freeView();

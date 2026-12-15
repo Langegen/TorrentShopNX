@@ -513,11 +513,31 @@ bool RetroCatalogManager::loadConsoleGames(const std::string& console_id,
 
     // 1) Fast path: binary cache up-to-date
     if (hasBin && (!hasJson || stBin.st_mtime >= stJson.st_mtime)) {
+        {
+            std::lock_guard<std::mutex> lock(mem_cache_mutex_);
+            if (last_loaded_id_ == console_id &&
+                last_loaded_bin_mtime_ == static_cast<int64_t>(stBin.st_mtime) &&
+                last_loaded_bin_size_ == static_cast<int64_t>(stBin.st_size) &&
+                !last_loaded_games_.empty()) {
+                out_games = last_loaded_games_;
+                if (progress_cb) progress_cb(1.0f, "Готово");
+                util::logLine("RetroCatalog: served " + std::to_string(out_games.size()) +
+                              " games for " + console_id + " from memory cache");
+                return true;
+            }
+        }
         if (progress_cb) progress_cb(0.3f, "Загрузка из бинарного кэша...");
         if (loadGamesFromBinaryFile(binPath, out_games) && !out_games.empty()) {
             {
                 std::lock_guard<std::mutex> lock(counts_mutex_);
                 cached_counts_[console_id] = static_cast<int>(out_games.size());
+            }
+            {
+                std::lock_guard<std::mutex> lock(mem_cache_mutex_);
+                last_loaded_id_ = console_id;
+                last_loaded_bin_mtime_ = static_cast<int64_t>(stBin.st_mtime);
+                last_loaded_bin_size_ = static_cast<int64_t>(stBin.st_size);
+                last_loaded_games_ = out_games;
             }
             if (progress_cb) progress_cb(1.0f, "Готово");
             util::logLine("RetroCatalog: loaded " + std::to_string(out_games.size()) + " games for " + console_id + " from bin");
@@ -542,6 +562,14 @@ bool RetroCatalogManager::loadConsoleGames(const std::string& console_id,
             {
                 std::lock_guard<std::mutex> lock(counts_mutex_);
                 cached_counts_[console_id] = static_cast<int>(out_games.size());
+            }
+            struct stat stNewBin;
+            if (stat(binPath.c_str(), &stNewBin) == 0 && stNewBin.st_size > 16) {
+                std::lock_guard<std::mutex> lock(mem_cache_mutex_);
+                last_loaded_id_ = console_id;
+                last_loaded_bin_mtime_ = static_cast<int64_t>(stNewBin.st_mtime);
+                last_loaded_bin_size_ = static_cast<int64_t>(stNewBin.st_size);
+                last_loaded_games_ = out_games;
             }
             if (progress_cb) progress_cb(1.0f, "Готово");
             util::logLine("RetroCatalog: parsed and cached " + std::to_string(out_games.size()) + " games for " + console_id);
@@ -598,6 +626,14 @@ bool RetroCatalogManager::refreshConsoleCatalog(const std::string& console_id,
         std::lock_guard<std::mutex> lock(counts_mutex_);
         cached_counts_[console_id] = static_cast<int>(parsedGames.size());
     }
+    struct stat stNewBin;
+    if (stat(finalBin.c_str(), &stNewBin) == 0 && stNewBin.st_size > 16) {
+        std::lock_guard<std::mutex> lock(mem_cache_mutex_);
+        last_loaded_id_ = console_id;
+        last_loaded_bin_mtime_ = static_cast<int64_t>(stNewBin.st_mtime);
+        last_loaded_bin_size_ = static_cast<int64_t>(stNewBin.st_size);
+        last_loaded_games_ = parsedGames;
+    }
 
     out_games = std::move(parsedGames);
     if (progress_cb) progress_cb(1.0f, "Каталог успешно обновлен");
@@ -645,6 +681,14 @@ bool RetroCatalogManager::updateAllConsoleCatalogs(bool only_cached,
     }
 
     return successCount > 0;
+}
+
+void RetroCatalogManager::clearMemoryCache() {
+    std::lock_guard<std::mutex> lock(mem_cache_mutex_);
+    last_loaded_id_.clear();
+    last_loaded_bin_mtime_ = 0;
+    last_loaded_bin_size_ = 0;
+    std::vector<Game>().swap(last_loaded_games_);
 }
 
 } // namespace catalog

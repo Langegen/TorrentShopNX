@@ -260,6 +260,14 @@ static void handle_swarm_peer(SOCKET client_sock, SwarmSeeder &s) {
     // 4. Request loop
     vector<uint8_t> piece_resp(4 + 1 + 8 + BLOCK_SIZE);
     while (!s.stop) {
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(client_sock, &rfds);
+        struct timeval tv = { 0, 200000 };
+        int sel = select((int)client_sock + 1, &rfds, NULL, NULL, &tv);
+        if (sel == 0) continue;
+        if (sel < 0) break;
+
         uint32_t msg_len_net = 0;
         int r = recv(client_sock, (char*)&msg_len_net, 4, 0);
         if (r <= 0) break;
@@ -925,6 +933,114 @@ static void test_engine_log_rotation() {
     cout << "  [+] PASSED: engine.log rotated cleanly at 1 MB!\n" << endl;
 }
 
+static void test_completed_file_no_false_starvation() {
+    cout << "[TEST 13] Verifying Completed File Suppresses False Starvation Recovery..." << endl;
+
+    const uint32_t piece_size = 32768;
+    const uint32_t piece_count = 2;
+    vector<uint8_t> payload((size_t)piece_size * piece_count);
+    for (size_t i = 0; i < payload.size(); i++) {
+        payload[i] = (uint8_t)((i * 7 + 13) & 0xFF);
+    }
+    vector<uint8_t> piece_hashes(piece_count * 20);
+    for (uint32_t i = 0; i < piece_count; i++) {
+        compute_sha1(&payload[i * piece_size], piece_size, &piece_hashes[i * 20]);
+    }
+
+    const char *pname = "done_starve.bin";
+    char ihdr[256];
+    int ilen = snprintf(ihdr, sizeof(ihdr),
+        "d6:lengthi%zu" "e4:name%zu:%s12:piece lengthi%ue6:pieces%u:",
+        payload.size(), strlen(pname), pname, piece_size, (unsigned)(piece_count * 20));
+    vector<uint8_t> info_dict;
+    info_dict.insert(info_dict.end(), (uint8_t*)ihdr, (uint8_t*)ihdr + ilen);
+    info_dict.insert(info_dict.end(), piece_hashes.begin(), piece_hashes.end());
+    info_dict.push_back('e');
+
+    const char *tpath = "pctest/tmp_done_starve.torrent";
+    const char *cpath = "pctest/tmp_done_starve_cache";
+    std::remove(tpath);
+    std::remove(cpath);
+    {
+        const char *ann = "http://127.0.0.1:1/announce";
+        char rhdr[128];
+        int rlen = snprintf(rhdr, sizeof(rhdr), "d8:announce%zu:%s4:info", strlen(ann), ann);
+        vector<uint8_t> tb;
+        tb.insert(tb.end(), (uint8_t*)rhdr, (uint8_t*)rhdr + rlen);
+        tb.insert(tb.end(), info_dict.begin(), info_dict.end());
+        tb.push_back('e');
+        FILE *f = fopen(tpath, "wb");
+        assert(f != nullptr);
+        fwrite(tb.data(), 1, tb.size(), f);
+        fclose(f);
+    }
+
+    uint8_t ih[20];
+    compute_sha1(info_dict.data(), info_dict.size(), ih);
+
+    SwarmSeeder seeder;
+    seeder.name = "DoneSeeder";
+    seeder.data_ptr = &payload;
+    seeder.piece_size = piece_size;
+    seeder.piece_count = piece_count;
+    memcpy(seeder.info_hash, ih, 20);
+    seeder.server_sock = socket(AF_INET, SOCK_STREAM, 0);
+    int opt = 1;
+    setsockopt(seeder.server_sock, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
+    struct sockaddr_in saddr = {0};
+    saddr.sin_family = AF_INET;
+    saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    bind(seeder.server_sock, (struct sockaddr*)&saddr, sizeof(saddr));
+    listen(seeder.server_sock, 4);
+    int slen = sizeof(saddr);
+    getsockname(seeder.server_sock, (struct sockaddr*)&saddr, &slen);
+    seeder.port = ntohs(saddr.sin_port);
+    thread th(swarm_listener_thread, &seeder);
+
+    char err[256] = {0};
+    torrentfs *tfs = torrentfs_open(tpath, cpath, err, sizeof(err));
+    assert(tfs != nullptr);
+    torrentfs_set_strict_verify(tfs, 1);
+
+    peer_addr pa{};
+    pa.ip = (uint32_t)htonl(INADDR_LOOPBACK);
+    pa.port = seeder.port;
+    torrentfs_add_peers(tfs, &pa, 1);
+
+    vector<uint8_t> got(payload.size());
+    size_t off = 0;
+    while (off < payload.size()) {
+        int64_t r = torrentfs_read(tfs, (int64_t)off, (char*)got.data() + off, (int64_t)(payload.size() - off));
+        assert(r > 0);
+        off += (size_t)r;
+    }
+    assert(memcmp(got.data(), payload.data(), payload.size()) == 0);
+
+    int64_t done = 0, total = 0, ph = 0;
+    torrentfs_stats(tfs, &done, &total, &ph);
+    assert(done == total && total == (int64_t)piece_count);
+
+    // Drop the seeder so live drops to 0 while torrentfs stays open past the 5s starvation window.
+    seeder.stop = true;
+    closesocket(seeder.server_sock);
+    if (th.joinable()) th.join();
+
+    std::this_thread::sleep_for(milliseconds(6500));
+
+    int live = 0, peak = 0, connecting = 0;
+    torrentfs_live_peers(tfs, &live, &peak, &connecting);
+    int starve_rounds = torrentfs_starve_rounds(tfs);
+    cout << "  - after completion + 6.5s idle: live=" << live
+         << " starve_rounds=" << starve_rounds << endl;
+    assert(live == 0);
+    assert(starve_rounds == 0);
+
+    torrentfs_close(tfs);
+    std::remove(tpath);
+    std::remove(cpath);
+    cout << "  [+] PASSED: Completed file triggered 0 starvation recovery rounds!\n" << endl;
+}
+
 int main() {
 #ifdef _WIN32
     WSADATA wsa;
@@ -947,9 +1063,10 @@ int main() {
     test_prefer_mse_toggle();
     test_paused_torrent_stops_network_activity();
     test_engine_log_rotation();
+    test_completed_file_no_false_starvation();
 
     cout << "==========================================================" << endl;
-    cout << "           ALL OPTIMIZATION TESTS PASSED! (12/12)         " << endl;
+    cout << "           ALL OPTIMIZATION TESTS PASSED! (13/13)         " << endl;
     cout << "==========================================================" << endl;
 
 #ifdef _WIN32

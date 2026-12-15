@@ -554,6 +554,14 @@ bool tryLoadDiskThumbnail(const ImageTask& task) {
     if (!readWholeFileLocal(thumbPath, cachedBody) || cachedBody.empty()) {
         return false;
     }
+    int infoW = 0, infoH = 0, infoComp = 0;
+    if (!stbi_info_from_memory(reinterpret_cast<const stbi_uc*>(cachedBody.data()),
+                               static_cast<int>(cachedBody.size()),
+                               &infoW, &infoH, &infoComp) ||
+        !isImageDimensionsSafeToDecode(infoW, infoH)) {
+        std::remove(thumbPath.c_str());
+        return false;
+    }
     int dw = 0, dh = 0, dcomp = 0;
     stbi_uc* rgba = stbi_load_from_memory(
         reinterpret_cast<const stbi_uc*>(cachedBody.data()),
@@ -640,6 +648,7 @@ void ImageDownloader::workerLoop() {
     tsnx_thread_pin_self(TSNX_CORE_WORK, TSNX_PRIO_IMAGE);
     net::HttpClient http;
     http.setKeepAlive(true);
+    http.setMaxResponseBytes(kMaxImagePayloadBytes);
 
     while (running_.load() && !g_appExiting.load()) {
         ImageTask task;
@@ -802,19 +811,82 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
     if (res.status_code == 200 && !res.body.empty()) {
         std::string bodyToDisplay = std::move(res.body);
 
+        int infoW = 0, infoH = 0, infoComp = 0;
+        const bool infoOk = stbi_info_from_memory(
+            reinterpret_cast<const stbi_uc*>(bodyToDisplay.data()),
+            static_cast<int>(bodyToDisplay.size()),
+            &infoW, &infoH, &infoComp
+        ) != 0;
+        if (!infoOk || !isImageDimensionsSafeToDecode(infoW, infoH)) {
+            if (!infoOk) {
+                util::logLine("ImageDownloader: invalid image payload (HTTP 200, bytes=" +
+                              std::to_string(bodyToDisplay.size()) + ") url=" + task.url);
+            } else {
+                util::logLine("ImageDownloader: skipping oversized image (" +
+                              std::to_string(infoW) + "x" + std::to_string(infoH) +
+                              ", bytes=" + std::to_string(bodyToDisplay.size()) + ") url=" + task.url);
+            }
+            notFoundCache_.insert(task.url);
+            if (tryAdvanceFallback(task)) {
+                if (!task.token || !*task.token) return;
+                util::logLine("ImageDownloader: switching to fallback " + task.url);
+                enqueueNetworkTask(std::move(task));
+                return;
+            }
+            setPlaceholderOnUi(task);
+            return;
+        }
+
         int dw = 0, dh = 0, dcomp = 0;
         stbi_uc* rgba = nullptr;
 
-        // Always downscale catalog thumbnails (160x245) and crop 3D boxart to save GPU TextureCache
+        const bool isBox3d = (infoW == 393 && infoH == 640);
+        const ImageTargetSize preTarget = computeImageTargetSize(
+            isBox3d ? 342 : infoW,
+            isBox3d ? 594 : infoH,
+            task.fullSize
+        );
+        const bool needProcess = cacheEnabled || isBox3d || preTarget.needsResize;
+
+        // Always downscale oversized images and crop 3D boxart to save GPU TextureCache
         // memory even when disk thumbnail caching is turned off.
-        if (!task.fullSize || cacheEnabled) {
+        if (!needProcess) {
+            rgba = stbi_load_from_memory(
+                reinterpret_cast<const stbi_uc*>(bodyToDisplay.data()),
+                static_cast<int>(bodyToDisplay.size()),
+                &dw, &dh, &dcomp, 4
+            );
+            bodyToDisplay.clear();
+            bodyToDisplay.shrink_to_fit();
+
+            if (rgba && dw > 0 && dh > 0) {
+                const ImageTargetSize target = computeImageTargetSize(dw, dh, task.fullSize);
+                if (target.needsResize) {
+                    std::vector<uint8_t> resizedData = resizeImageBilinear(rgba, dw, dh, 4, target.width, target.height);
+                    stbi_image_free(rgba);
+                    rgba = nullptr;
+                    const size_t byteSize = static_cast<size_t>(target.width) * static_cast<size_t>(target.height) * 4;
+                    stbi_uc* capped = static_cast<stbi_uc*>(malloc(byteSize));
+                    if (capped) {
+                        std::memcpy(capped, resizedData.data(), byteSize);
+                        rgba = capped;
+                        dw = target.width;
+                        dh = target.height;
+                    }
+                }
+            }
+        } else {
+            const int decCh = cacheEnabled ? 3 : ((infoComp == 2 || infoComp == 4) ? 4 : 3);
             int srcW = 0, srcH = 0, comp = 0;
             stbi_uc* decoded = stbi_load_from_memory(
                 reinterpret_cast<const stbi_uc*>(bodyToDisplay.data()),
                 static_cast<int>(bodyToDisplay.size()),
-                &srcW, &srcH, &comp, 3
+                &srcW, &srcH, &comp, decCh
             );
-            if (decoded) {
+            bodyToDisplay.clear();
+            bodyToDisplay.shrink_to_fit();
+
+            if (decoded && isImageDimensionsSafeToDecode(srcW, srcH)) {
                 // If it's a 3D box mock-up with side spine, crop the front artwork
                 stbi_uc* sourcePixels = decoded;
                 std::vector<uint8_t> croppedBuffer;
@@ -822,42 +894,34 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
                 int activeH = srcH;
 
                 if (srcW == 393 && srcH == 640) {
-                    int cropX = 22;
-                    int cropY = 24;
-                    int cropW = 342;
-                    int cropH = 594;
+                    constexpr int cropX = 22;
+                    constexpr int cropY = 24;
+                    constexpr int cropW = 342;
+                    constexpr int cropH = 594;
 
-                    croppedBuffer.resize(cropW * cropH * 3);
+                    croppedBuffer.resize(static_cast<size_t>(cropW) * static_cast<size_t>(cropH) * static_cast<size_t>(decCh));
                     for (int y = 0; y < cropH; ++y) {
-                        const uint8_t* srcRow = decoded + ((cropY + y) * srcW + cropX) * 3;
-                        uint8_t* dstRow = croppedBuffer.data() + (y * cropW) * 3;
-                        std::memcpy(dstRow, srcRow, cropW * 3);
+                        const uint8_t* srcRow = decoded + ((cropY + y) * srcW + cropX) * decCh;
+                        uint8_t* dstRow = croppedBuffer.data() + (y * cropW) * decCh;
+                        std::memcpy(dstRow, srcRow, static_cast<size_t>(cropW) * static_cast<size_t>(decCh));
                     }
                     sourcePixels = croppedBuffer.data();
                     activeW = cropW;
                     activeH = cropH;
                 }
 
-                // Catalog cards draw covers at about 160x245. Detail views keep
-                // the picture capped only so a huge upload can't eat GPU memory.
-                const int maxW = task.fullSize ? 1280 : 160;
-                const int maxH = task.fullSize ? 1280 : 245;
-                float scale = std::min(static_cast<float>(maxW) / static_cast<float>(activeW),
-                                       static_cast<float>(maxH) / static_cast<float>(activeH));
-                int dstW = (scale < 1.0f) ? std::max(1, static_cast<int>(activeW * scale + 0.5f)) : activeW;
-                int dstH = (scale < 1.0f) ? std::max(1, static_cast<int>(activeH * scale + 0.5f)) : activeH;
+                const ImageTargetSize target = computeImageTargetSize(activeW, activeH, task.fullSize);
+                const int dstW = target.width;
+                const int dstH = target.height;
 
                 std::vector<uint8_t> resizedData;
-                const uint8_t* pixelData = nullptr;
-
-                if (dstW < activeW || dstH < activeH) {
-                    resizedData = resizeImageBilinear(sourcePixels, activeW, activeH, 3, dstW, dstH);
+                const uint8_t* pixelData = sourcePixels;
+                if (target.needsResize) {
+                    resizedData = resizeImageBilinear(sourcePixels, activeW, activeH, decCh, dstW, dstH);
                     pixelData = resizedData.data();
-                } else {
-                    pixelData = sourcePixels;
                 }
 
-                if (cacheEnabled && !thumbPath.empty()) {
+                if (cacheEnabled && !thumbPath.empty() && decCh == 3) {
                     std::vector<uint8_t> thumbJpeg;
                     stbi_write_jpg_to_func(stbiWriteToVector, &thumbJpeg, dstW, dstH, 3, pixelData, task.fullSize ? 90 : 80);
 
@@ -880,28 +944,27 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
                     }
                 }
 
-                // Directly convert RGB pixelData to RGBA without redundant JPEG decompression.
+                // Directly convert pixelData to RGBA without redundant decompression.
                 dw = dstW;
                 dh = dstH;
-                rgba = static_cast<stbi_uc*>(malloc(dw * dh * 4));
+                const size_t pxCount = static_cast<size_t>(dw) * static_cast<size_t>(dh);
+                rgba = static_cast<stbi_uc*>(malloc(pxCount * 4));
                 if (rgba) {
-                    for (int i = 0; i < dw * dh; ++i) {
-                        rgba[i * 4 + 0] = pixelData[i * 3 + 0];
-                        rgba[i * 4 + 1] = pixelData[i * 3 + 1];
-                        rgba[i * 4 + 2] = pixelData[i * 3 + 2];
-                        rgba[i * 4 + 3] = 255;
+                    if (decCh == 4) {
+                        std::memcpy(rgba, pixelData, pxCount * 4);
+                    } else {
+                        for (size_t i = 0; i < pxCount; ++i) {
+                            rgba[i * 4 + 0] = pixelData[i * 3 + 0];
+                            rgba[i * 4 + 1] = pixelData[i * 3 + 1];
+                            rgba[i * 4 + 2] = pixelData[i * 3 + 2];
+                            rgba[i * 4 + 3] = 255;
+                        }
                     }
                 }
+            }
+            if (decoded) {
                 stbi_image_free(decoded);
             }
-        }
-
-        if (!rgba) {
-            rgba = stbi_load_from_memory(
-                reinterpret_cast<const stbi_uc*>(bodyToDisplay.data()),
-                static_cast<int>(bodyToDisplay.size()),
-                &dw, &dh, &dcomp, 4
-            );
         }
 
         if (rgba && dw > 0 && dh > 0) {
@@ -912,8 +975,7 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
             uploadRgbaToImage(task, rgba, dw, dh);
         } else {
             if (rgba) stbi_image_free(rgba);
-            util::logLine("ImageDownloader: invalid image payload (HTTP 200, bytes=" +
-                          std::to_string(bodyToDisplay.size()) + ") url=" + task.url);
+            util::logLine("ImageDownloader: decode failed (HTTP 200) url=" + task.url);
             notFoundCache_.insert(task.url);
             if (tryAdvanceFallback(task)) {
                 if (!task.token || !*task.token) return;
@@ -924,13 +986,13 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
             setPlaceholderOnUi(task);
         }
     } else {
-        const std::string bodySummary = (res.status_code == 404 || res.status_code == 410)
+        const std::string bodySummary = shouldSuppressImageErrorBody(res.status_code)
             ? std::string()
             : util::summarizeHttpErrorBody(res.body);
         util::logLine("ImageDownloader: HTTP fetch failed, code=" + std::to_string(res.status_code) +
                       (bodySummary.empty() ? std::string() : (" (" + bodySummary + ")")) +
                       " url=" + task.url);
-        if (res.status_code == 404 || res.status_code == 410) {
+        if (isPermanentImageHttpFailure(res.status_code)) {
             notFoundCache_.insert(task.url);
         } else if (res.status_code == 429 || res.status_code == 503) {
             if (!host.empty()) {
@@ -941,8 +1003,7 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
         }
 
         // Switch right away when another mirror/fallback host is available.
-        if ((res.status_code == 0 || res.status_code == 429 || res.status_code == 503 ||
-             res.status_code == 404 || res.status_code == 410) &&
+        if (shouldImmediatelyFallbackImageHttp(res.status_code) &&
             tryAdvanceFallback(task)) {
             if (!task.token || !*task.token) return;
             util::logLine("ImageDownloader: switching to fallback " + task.url);

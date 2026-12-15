@@ -605,7 +605,7 @@ void GameDetailView::onContentAvailable() {
                 firstScr_ = scrImg;
             }
 
-            setImageFromHTTPS(scrImg, scrUrl, imageToken, "romfs:/img/cover_blank.png", false, "", -1, -1, 1900000 - static_cast<int>(i) * 10, true);
+            setImageFromHTTPS(scrImg, scrUrl, imageToken, "romfs:/img/cover_blank.png", false, "", -1, -1, 1900000 - static_cast<int>(i) * 10, false);
             screenshotsBox->addView(scrImg);
             if (!firstScr) {
                 firstScr = scrImg;
