@@ -1588,165 +1588,24 @@ inline void sweepStaleCaches() {
     util::logLine("GameData: background stale cache sweep done");
 }
 
-// Helper to normalize image URLs (e.g. FastPic migrated fastpic.ru to fastpic.org and storage servers fail on HTTPS)
+// Helper to normalize image URLs (delegates to net::normalizeImageUrl in image_policy.hpp)
 inline std::string normalizeImageUrl(const std::string& url) {
-    if (url.empty()) return "";
-    size_t start = url.find_first_not_of(" \t\r\n");
-    if (start == std::string::npos) return "";
-    size_t end = url.find_last_not_of(" \t\r\n");
-    std::string norm = url.substr(start, end - start + 1);
-
-    if (norm.find("fastpic.") != std::string::npos) {
-        if (norm.rfind("https://", 0) == 0) {
-            norm.replace(0, 5, "http");
-        }
-        size_t ruPos = norm.find("fastpic.ru");
-        if (ruPos != std::string::npos) {
-            norm.replace(ruPos, 10, "fastpic.org");
-        }
-    }
-    if (norm.rfind("https://", 0) == 0 && (norm.find("imagebam.com") != std::string::npos || norm.find("vfl.ru") != std::string::npos)) {
-        norm.replace(0, 5, "http");
-    }
-    // wsrv.nl (eShop screenshot proxy) serves an ECDSA-only certificate that the
-    // Switch ssl service fails to handshake with ("SSL connect error" on every
-    // fetch). The same images are served over plain HTTP without a redirect.
-    if (norm.rfind("https://wsrv.nl/", 0) == 0 || norm.rfind("https://images.weserv.nl/", 0) == 0) {
-        norm.replace(0, 5, "http");
-    }
-    // Steam CDN subdomains: rewrite shared.cloudflare/akamai/fastly directly to shared.steamstatic.com
-    // to eliminate 301 redirects and duplicate TLS handshakes for ~2,700 PC game covers!
-    if (norm.find(".steamstatic.com") != std::string::npos) {
-        size_t proto = norm.find("://");
-        size_t p = norm.find(".steamstatic.com");
-        if (proto != std::string::npos && p != std::string::npos) {
-            norm = norm.substr(0, proto + 3) + "shared.steamstatic.com" + norm.substr(p + 16);
-        }
-    }
-    return norm;
+    return net::normalizeImageUrl(url);
 }
 
 // Second route for images served through the wsrv.nl / images.weserv.nl proxy
-// (eShop screenshots: img-eshop.cdn.nintendo.net is unreachable under 90DNS).
-// On the console wsrv.nl failed outright in some sessions ("SSL connect error"
-// over https, "Failure when receiving data from the peer" over http) while the
-// same URLs loaded fine from a PC on the same network. DuckDuckGo's image proxy
-// is not behind Cloudflare and has an RSA certificate, which the Switch ssl
-// service handles. Returns "" when the URL is not a weserv one.
+// (delegates to net::imageProxyFallback in image_policy.hpp).
 inline std::string imageProxyFallback(const std::string& url) {
-    if (url.find("://wsrv.nl/") == std::string::npos &&
-        url.find("://images.weserv.nl/") == std::string::npos) return "";
-    size_t p = url.find("url=");
-    if (p == std::string::npos) return "";
-    p += 4;
-    size_t e = url.find('&', p);
-    std::string inner = url.substr(p, e == std::string::npos ? std::string::npos : e - p);
-    if (inner.empty()) return "";
-    if (inner.rfind("http://", 0) != 0 && inner.rfind("https://", 0) != 0 && inner.rfind("http%3A", 0) != 0 &&
-        inner.rfind("https%3A", 0) != 0) {
-        inner = "https://" + inner;   // weserv accepts scheme-less url=
-    }
-    return "https://external-content.duckduckgo.com/iu/?u=" + inner;
+    return net::imageProxyFallback(url);
 }
 
-// Helper to convert thumbnail URLs from popular image hostings to their original/full-size versions
+// Helpers to convert thumbnail URLs from popular image hostings to their original/full-size versions
+inline std::vector<std::string> getOriginalImageUrls(const std::string& url) {
+    return net::getOriginalImageUrls(url);
+}
+
 inline std::string getOriginalImageUrl(const std::string& url) {
-    std::string original = normalizeImageUrl(url);
-    
-    // FastPic
-    size_t fpThumb = original.find("/thumb/");
-    if (fpThumb != std::string::npos && (original.find("fastpic.") != std::string::npos)) {
-        original.replace(fpThumb, 7, "/big/");
-        size_t pos = original.rfind(".jpeg");
-        if (pos != std::string::npos && pos == original.length() - 5) {
-            original.replace(pos, 5, ".jpg");
-        }
-        return original;
-    }
-    
-    // ImageBan
-    size_t ibThumb = original.find("/thumbs/");
-    if (ibThumb != std::string::npos && (original.find("imageban.ru") != std::string::npos ||
-                                         original.find("imageban.co") != std::string::npos ||
-                                         original.find("imageban.net") != std::string::npos)) {
-        original.replace(ibThumb, 8, "/out/");
-        return original;
-    }
-    
-    // ImgBox
-    if (original.find("thumbs.imgbox.com") != std::string::npos) {
-        size_t hostPos = original.find("thumbs.imgbox.com");
-        original.replace(hostPos, 17, "images.imgbox.com");
-        size_t tPos = original.rfind("_t.");
-        if (tPos != std::string::npos) {
-            original.replace(tPos, 3, "_o.");
-        }
-        return original;
-    }
-    if (original.find("://t") != std::string::npos && original.find(".imgbox.com") != std::string::npos) {
-        size_t tPos = original.find("://t");
-        if (tPos != std::string::npos) {
-            original.replace(tPos + 3, 1, "images");
-        }
-        size_t sPos = original.rfind("_t.");
-        if (sPos != std::string::npos) {
-            original.replace(sPos, 3, "_o.");
-        }
-        return original;
-    }
-
-    // LostPic
-    size_t lpThumb = original.find("/thumbs/");
-    if (lpThumb != std::string::npos && original.find("lostpic.net") != std::string::npos) {
-        original.replace(lpThumb, 8, "/orig/");
-        return original;
-    }
-
-    // PostImages
-    if (original.find("thumbs.postimg.cc") != std::string::npos) {
-        size_t hostPos = original.find("thumbs.postimg.cc");
-        original.replace(hostPos, 17, "i.postimg.cc");
-        return original;
-    }
-    if (original.find("thumbs.postimg.org") != std::string::npos) {
-        size_t hostPos = original.find("thumbs.postimg.org");
-        original.replace(hostPos, 18, "i.postimg.org");
-        return original;
-    }
-    if (original.find("://t") != std::string::npos && original.find(".postimg.cc") != std::string::npos) {
-        size_t tPos = original.find("://t");
-        if (tPos != std::string::npos) {
-            original.replace(tPos + 3, 1, "i");
-        }
-        return original;
-    }
-
-    // PixHost
-    if (original.find("pixhost.to/thumbs/") != std::string::npos) {
-        size_t tPos = original.find("://t");
-        if (tPos != std::string::npos) {
-            original.replace(tPos + 3, 1, "img");
-        }
-        size_t thumbsPos = original.find("/thumbs/");
-        if (thumbsPos != std::string::npos) {
-            original.replace(thumbsPos, 8, "/images/");
-        }
-        return original;
-    }
-
-    // Radikal
-    if (original.find("radikal.host/t/") != std::string::npos) {
-        size_t rPos = original.find("radikal.host/t/");
-        original.replace(rPos, 15, "radikal.host/i/");
-        return original;
-    }
-    if (original.find("radikal.cloud/t/") != std::string::npos) {
-        size_t rPos = original.find("radikal.cloud/t/");
-        original.replace(rPos, 16, "radikal.cloud/i/");
-        return original;
-    }
-    
-    return original;
+    return net::getOriginalImageUrl(url);
 }
 
 // Check if a game belongs to Homebrew category:
@@ -1888,7 +1747,7 @@ inline std::string getPcSubforumId(const Game& g) {
 }
 
 // Asynchronously download and cache images from URLs, showing placeholder during download
-inline void setImageFromHTTPS(brls::Image* img, const std::string& url, std::shared_ptr<bool> token = nullptr, const std::string& placeholder = "romfs:/img/cover_blank.png", bool bypassCache = false, const std::string& fallbackUrl = "", int row = -1, int col = -1, int priorityOverride = 0, bool fullSize = false) {
+inline void setImageFromHTTPSWithFallbacks(brls::Image* img, const std::string& url, std::shared_ptr<bool> token = nullptr, const std::string& placeholder = "romfs:/img/cover_blank.png", bool bypassCache = false, std::vector<std::string> fallbackUrls = {}, int row = -1, int col = -1, int priorityOverride = 0, bool fullSize = false) {
 #ifndef __SWITCH__
     std::string actualPlaceholder = placeholder;
     if (actualPlaceholder.rfind("romfs:/", 0) == 0) {
@@ -1908,7 +1767,7 @@ inline void setImageFromHTTPS(brls::Image* img, const std::string& url, std::sha
         }
         return;
     }
-    
+
     std::string normUrl = normalizeImageUrl(url);
     std::string safeName = normUrl;
     for (char& c : safeName) {
@@ -1920,58 +1779,82 @@ inline void setImageFromHTTPS(brls::Image* img, const std::string& url, std::sha
     // Full-size and thumbnail versions of one URL must not share a texture.
     std::string cacheKey = std::string(fullSize ? "memory_cache:/full_" : "memory_cache:/") + fileName;
 
-    std::string effectiveFallback = fallbackUrl;
-    if (effectiveFallback.empty()) {
-        std::string orig = getOriginalImageUrl(normUrl);
-        if (orig != normUrl) {
-            effectiveFallback = orig;
+    std::string primaryUrl = normUrl;
+    std::vector<std::string> fallbackChain;
+    auto appendUniqueFallback = [&](const std::string& candidate) {
+        std::string normCand = normalizeImageUrl(candidate);
+        if (!normCand.empty() && normCand != primaryUrl &&
+            std::find(fallbackChain.begin(), fallbackChain.end(), normCand) == fallbackChain.end()) {
+            fallbackChain.push_back(std::move(normCand));
+        }
+    };
+
+    const bool callerProvidedFallbacks = !fallbackUrls.empty();
+    for (const auto& fb : fallbackUrls) {
+        appendUniqueFallback(fb);
+    }
+
+    if (!callerProvidedFallbacks) {
+        for (const auto& orig : getOriginalImageUrls(normUrl)) {
+            appendUniqueFallback(orig);
+        }
+        // Steam library covers: if library_600x900.jpg 404s, fall back to header.jpg
+        if (fallbackChain.empty() &&
+            normUrl.find("shared.steamstatic.com/store_item_assets/steam/apps/") != std::string::npos &&
+            normUrl.find("library_600x900.jpg") != std::string::npos) {
+            size_t appsPos = normUrl.find("/apps/");
+            if (appsPos != std::string::npos) {
+                size_t slash = normUrl.find('/', appsPos + 6);
+                if (slash != std::string::npos) {
+                    std::string appId = normUrl.substr(appsPos + 6, slash - (appsPos + 6));
+                    appendUniqueFallback("https://cdn.akamai.steamstatic.com/steam/apps/" + appId + "/header.jpg");
+                }
+            }
         }
     }
+
     // weserv proxy: the fallback must leave that host (the caller's fallback is
     // usually the same weserv URL), or a failing wsrv.nl leaves a placeholder.
     {
         std::string proxyFb = imageProxyFallback(normUrl);
-        if (!proxyFb.empty() &&
-            (effectiveFallback.empty() || effectiveFallback == normUrl ||
-             !imageProxyFallback(effectiveFallback).empty())) {
-            effectiveFallback = proxyFb;
+        if (!proxyFb.empty()) {
+            fallbackChain.erase(
+                std::remove_if(fallbackChain.begin(), fallbackChain.end(),
+                               [&](const std::string& fb) {
+                                   return fb == normUrl || !imageProxyFallback(fb).empty();
+                               }),
+                fallbackChain.end());
+            appendUniqueFallback(proxyFb);
         }
     }
-    // Steam library covers: if library_600x900.jpg 404s, fall back to header.jpg
-    if (effectiveFallback.empty() &&
-        normUrl.find("shared.steamstatic.com/store_item_assets/steam/apps/") != std::string::npos &&
-        normUrl.find("library_600x900.jpg") != std::string::npos) {
-        size_t appsPos = normUrl.find("/apps/");
-        if (appsPos != std::string::npos) {
-            size_t slash = normUrl.find('/', appsPos + 6);
-            if (slash != std::string::npos) {
-                std::string appId = normUrl.substr(appsPos + 6, slash - (appsPos + 6));
-                effectiveFallback = "https://cdn.akamai.steamstatic.com/steam/apps/" + appId + "/header.jpg";
-            }
-        }
-    }
+
     // Catalog covers: mirror chain between GitHub, jsDelivr CDN, and GitLab
-    std::string primaryUrl = normUrl;
-    std::vector<std::string> fallbackChain;
-    if (effectiveFallback.empty()) {
-        auto coverMirrors = net::catalogCoverFallbacks(normUrl, catalog::shouldPreferJsDelivr());
-        if (!coverMirrors.empty()) {
-            primaryUrl = std::move(coverMirrors.front());
+    auto coverMirrors = net::catalogCoverFallbacks(normUrl, catalog::shouldPreferJsDelivr());
+    if (!coverMirrors.empty()) {
+        if (fallbackChain.empty()) {
+            primaryUrl = normalizeImageUrl(coverMirrors.front());
             for (size_t i = 1; i < coverMirrors.size(); ++i) {
-                fallbackChain.push_back(std::move(coverMirrors[i]));
+                appendUniqueFallback(coverMirrors[i]);
             }
-        }
-    } else {
-        fallbackChain.push_back(effectiveFallback);
-        auto coverMirrors = net::catalogCoverFallbacks(normUrl, catalog::shouldPreferJsDelivr());
-        for (const auto& m : coverMirrors) {
-            if (m != primaryUrl && m != effectiveFallback) fallbackChain.push_back(m);
+        } else {
+            for (const auto& m : coverMirrors) {
+                appendUniqueFallback(m);
+            }
         }
     }
 
     net::ImageDownloader::instance().enqueueWithFallbacks(
         img, primaryUrl, cacheKey, normUrl, token, actualPlaceholder, bypassCache,
         std::move(fallbackChain), row, col, priorityOverride, fullSize);
+}
+
+inline void setImageFromHTTPS(brls::Image* img, const std::string& url, std::shared_ptr<bool> token = nullptr, const std::string& placeholder = "romfs:/img/cover_blank.png", bool bypassCache = false, const std::string& fallbackUrl = "", int row = -1, int col = -1, int priorityOverride = 0, bool fullSize = false) {
+    std::vector<std::string> fallbacks;
+    if (!fallbackUrl.empty()) {
+        fallbacks.push_back(fallbackUrl);
+    }
+    setImageFromHTTPSWithFallbacks(img, url, std::move(token), placeholder, bypassCache,
+                                   std::move(fallbacks), row, col, priorityOverride, fullSize);
 }
 
 #include <sstream>

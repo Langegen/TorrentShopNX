@@ -185,7 +185,7 @@ inline std::vector<std::string> catalogCoverFallbacks(const std::string& url, bo
         const std::string encoded = urlEncodeForQuery(url);
         appendUnique(out, url);
         appendUnique(out, "https://external-content.duckduckgo.com/iu/?u=" + encoded);
-        appendUnique(out, "https://wsrv.nl/?url=" + encoded + "&output=png");
+        appendUnique(out, "http://wsrv.nl/?url=" + encoded + "&output=png");
         appendUnique(out, "https://switchbru.com/appstore/" + rel);
     }
 
@@ -279,8 +279,8 @@ inline bool isImageDimensionsSafeToDecode(int w, int h) {
 
 inline ImageTargetSize computeImageTargetSize(int srcW, int srcH, bool fullSize) {
     if (srcW <= 0 || srcH <= 0) return {0, 0, false};
-    const int maxW = fullSize ? 1280 : 256;
-    const int maxH = fullSize ? 1280 : 256;
+    const int maxW = fullSize ? 1920 : 256;
+    const int maxH = fullSize ? 1080 : 256;
     if (srcW <= maxW && srcH <= maxH) {
         return {srcW, srcH, false};
     }
@@ -289,6 +289,260 @@ inline ImageTargetSize computeImageTargetSize(int srcW, int srcH, bool fullSize)
     const int dstW = std::max(1, static_cast<int>(srcW * scale + 0.5f));
     const int dstH = std::max(1, static_cast<int>(srcH * scale + 0.5f));
     return {dstW, dstH, dstW < srcW || dstH < srcH};
+}
+
+inline bool isImageProxyUrl(std::string_view url) {
+    return url.find("://wsrv.nl/") != std::string_view::npos ||
+           url.find("://images.weserv.nl/") != std::string_view::npos ||
+           url.find("://external-content.duckduckgo.com/iu/") != std::string_view::npos;
+}
+
+inline bool shouldSkipFallbackForHttpStatus(std::string_view failedUrl, int statusCode,
+                                            std::string_view candidateUrl) {
+    return (statusCode == 404 || statusCode == 410) &&
+           !isImageProxyUrl(failedUrl) &&
+           isImageProxyUrl(candidateUrl);
+}
+
+inline std::string normalizeImageUrl(const std::string& url) {
+    if (url.empty()) return "";
+    size_t start = url.find_first_not_of(" \t\r\n");
+    if (start == std::string::npos) return "";
+    size_t end = url.find_last_not_of(" \t\r\n");
+    std::string norm = url.substr(start, end - start + 1);
+
+    if (norm.find("fastpic.") != std::string::npos) {
+        if (norm.rfind("https://", 0) == 0) {
+            norm.replace(0, 5, "http");
+        }
+        size_t ruPos = norm.find("fastpic.ru");
+        if (ruPos != std::string::npos) {
+            norm.replace(ruPos, 10, "fastpic.org");
+        }
+    }
+    if (norm.rfind("https://", 0) == 0 &&
+        (norm.find("imagebam.com") != std::string::npos ||
+         norm.find("vfl.ru") != std::string::npos ||
+         norm.find("vfl.photos") != std::string::npos)) {
+        norm.replace(0, 5, "http");
+    }
+    // wsrv.nl (eShop screenshot proxy) serves an ECDSA-only certificate that the
+    // Switch ssl service fails to handshake with ("SSL connect error" on every
+    // fetch). The same images are served over plain HTTP without a redirect.
+    if (norm.rfind("https://wsrv.nl/", 0) == 0 || norm.rfind("https://images.weserv.nl/", 0) == 0) {
+        norm.replace(0, 5, "http");
+    }
+    // Steam CDN subdomains: rewrite shared.cloudflare/akamai/fastly directly to shared.steamstatic.com
+    // to eliminate 301 redirects and duplicate TLS handshakes for ~2,700 PC game covers!
+    if (norm.find(".steamstatic.com") != std::string::npos) {
+        size_t proto = norm.find("://");
+        size_t p = norm.find(".steamstatic.com");
+        if (proto != std::string::npos && p != std::string::npos) {
+            norm = norm.substr(0, proto + 3) + "shared.steamstatic.com" + norm.substr(p + 16);
+        }
+    }
+    return norm;
+}
+
+inline std::string imageProxyFallback(const std::string& url) {
+    if (url.find("://wsrv.nl/") == std::string::npos &&
+        url.find("://images.weserv.nl/") == std::string::npos) return "";
+    size_t p = url.find("url=");
+    if (p == std::string::npos) return "";
+    p += 4;
+    size_t e = url.find('&', p);
+    std::string inner = url.substr(p, e == std::string::npos ? std::string::npos : e - p);
+    if (inner.empty()) return "";
+    if (inner.rfind("http://", 0) != 0 && inner.rfind("https://", 0) != 0 && inner.rfind("http%3A", 0) != 0 &&
+        inner.rfind("https%3A", 0) != 0) {
+        inner = "https://" + inner;   // weserv accepts scheme-less url=
+    }
+    return "https://external-content.duckduckgo.com/iu/?u=" + inner;
+}
+
+inline std::vector<std::string> getOriginalImageUrls(const std::string& url) {
+    std::string original = normalizeImageUrl(url);
+    if (original.empty()) return {};
+
+    auto appendUnique = [](std::vector<std::string>& out, const std::string& candidate) {
+        if (!candidate.empty() && std::find(out.begin(), out.end(), candidate) == out.end()) {
+            out.push_back(candidate);
+        }
+    };
+    auto endsWithCi = [](std::string_view s, std::string_view suffix) {
+        if (s.size() < suffix.size()) return false;
+        const size_t offset = s.size() - suffix.size();
+        for (size_t i = 0; i < suffix.size(); ++i) {
+            if (std::tolower(static_cast<unsigned char>(s[offset + i])) !=
+                std::tolower(static_cast<unsigned char>(suffix[i]))) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    std::vector<std::string> out;
+
+    // FastPic
+    size_t fpThumb = original.find("/thumb/");
+    if (fpThumb != std::string::npos && (original.find("fastpic.") != std::string::npos)) {
+        original.replace(fpThumb, 7, "/big/");
+        if (endsWithCi(original, ".jpeg")) {
+            const std::string base = original.substr(0, original.size() - 5);
+            appendUnique(out, base + ".jpg");
+            appendUnique(out, base + ".png");
+            appendUnique(out, base + ".jpeg");
+        } else if (endsWithCi(original, ".jpg")) {
+            const std::string base = original.substr(0, original.size() - 4);
+            appendUnique(out, original);
+            appendUnique(out, base + ".png");
+            appendUnique(out, base + ".jpeg");
+        } else {
+            appendUnique(out, original);
+        }
+        return out;
+    }
+
+    // ImageBan
+    size_t ibThumb = original.find("/thumbs/");
+    if (ibThumb != std::string::npos && (original.find("imageban.ru") != std::string::npos ||
+                                         original.find("imageban.co") != std::string::npos ||
+                                         original.find("imageban.net") != std::string::npos)) {
+        original.replace(ibThumb, 8, "/out/");
+        const size_t datePos = ibThumb + 5;
+        auto isDigitAt = [&original](size_t idx) {
+            return std::isdigit(static_cast<unsigned char>(original[idx])) != 0;
+        };
+        if (datePos + 10 < original.size() &&
+            isDigitAt(datePos + 0) && isDigitAt(datePos + 1) && isDigitAt(datePos + 2) && isDigitAt(datePos + 3) &&
+            original[datePos + 4] == '.' &&
+            isDigitAt(datePos + 5) && isDigitAt(datePos + 6) &&
+            original[datePos + 7] == '.' &&
+            isDigitAt(datePos + 8) && isDigitAt(datePos + 9) &&
+            original[datePos + 10] == '/') {
+            original[datePos + 4] = '/';
+            original[datePos + 7] = '/';
+        }
+        appendUnique(out, original);
+        if (endsWithCi(original, ".jpg")) {
+            const std::string base = original.substr(0, original.size() - 4);
+            appendUnique(out, base + ".png");
+        } else if (endsWithCi(original, ".jpeg")) {
+            const std::string base = original.substr(0, original.size() - 5);
+            appendUnique(out, base + ".jpg");
+            appendUnique(out, base + ".png");
+        }
+        return out;
+    }
+
+    // VFL
+    if (original.find("vfl.ru") != std::string::npos || original.find("vfl.photos") != std::string::npos) {
+        const size_t qPos = original.find_first_of("?#");
+        const size_t pathEnd = (qPos == std::string::npos) ? original.size() : qPos;
+        if (pathEnd > 0) {
+            const size_t slashPos = original.rfind('/', pathEnd - 1);
+            const size_t dotPos = original.rfind('.', pathEnd - 1);
+            const size_t nameStart = (slashPos == std::string::npos) ? 0 : slashPos + 1;
+            if (dotPos != std::string::npos && dotPos >= nameStart + 2) {
+                if (original.compare(dotPos - 2, 2, "_s") == 0 ||
+                    original.compare(dotPos - 2, 2, "_m") == 0) {
+                    original.erase(dotPos - 2, 2);
+                }
+            }
+        }
+        appendUnique(out, original);
+        return out;
+    }
+
+    // ImgBox
+    if (original.find("thumbs.imgbox.com") != std::string::npos) {
+        size_t hostPos = original.find("thumbs.imgbox.com");
+        original.replace(hostPos, 17, "images.imgbox.com");
+        size_t tPos = original.rfind("_t.");
+        if (tPos != std::string::npos) {
+            original.replace(tPos, 3, "_o.");
+        }
+        appendUnique(out, original);
+        return out;
+    }
+    if (original.find("://t") != std::string::npos && original.find(".imgbox.com") != std::string::npos) {
+        size_t tPos = original.find("://t");
+        if (tPos != std::string::npos) {
+            original.replace(tPos + 3, 1, "images");
+        }
+        size_t sPos = original.rfind("_t.");
+        if (sPos != std::string::npos) {
+            original.replace(sPos, 3, "_o.");
+        }
+        appendUnique(out, original);
+        return out;
+    }
+
+    // LostPic
+    size_t lpThumb = original.find("/thumbs/");
+    if (lpThumb != std::string::npos && original.find("lostpic.net") != std::string::npos) {
+        original.replace(lpThumb, 8, "/orig/");
+        appendUnique(out, original);
+        return out;
+    }
+
+    // PostImages
+    if (original.find("thumbs.postimg.cc") != std::string::npos) {
+        size_t hostPos = original.find("thumbs.postimg.cc");
+        original.replace(hostPos, 17, "i.postimg.cc");
+        appendUnique(out, original);
+        return out;
+    }
+    if (original.find("thumbs.postimg.org") != std::string::npos) {
+        size_t hostPos = original.find("thumbs.postimg.org");
+        original.replace(hostPos, 18, "i.postimg.org");
+        appendUnique(out, original);
+        return out;
+    }
+    if (original.find("://t") != std::string::npos && original.find(".postimg.cc") != std::string::npos) {
+        size_t tPos = original.find("://t");
+        if (tPos != std::string::npos) {
+            original.replace(tPos + 3, 1, "i");
+        }
+        appendUnique(out, original);
+        return out;
+    }
+
+    // PixHost
+    if (original.find("pixhost.to/thumbs/") != std::string::npos) {
+        size_t tPos = original.find("://t");
+        if (tPos != std::string::npos) {
+            original.replace(tPos + 3, 1, "img");
+        }
+        size_t thumbsPos = original.find("/thumbs/");
+        if (thumbsPos != std::string::npos) {
+            original.replace(thumbsPos, 8, "/images/");
+        }
+        appendUnique(out, original);
+        return out;
+    }
+
+    // Radikal
+    if (original.find("radikal.host/t/") != std::string::npos) {
+        size_t rPos = original.find("radikal.host/t/");
+        original.replace(rPos, 15, "radikal.host/i/");
+        appendUnique(out, original);
+        return out;
+    }
+    if (original.find("radikal.cloud/t/") != std::string::npos) {
+        size_t rPos = original.find("radikal.cloud/t/");
+        original.replace(rPos, 16, "radikal.cloud/i/");
+        appendUnique(out, original);
+        return out;
+    }
+
+    appendUnique(out, original);
+    return out;
+}
+
+inline std::string getOriginalImageUrl(const std::string& url) {
+    auto urls = getOriginalImageUrls(url);
+    return urls.empty() ? std::string() : urls.front();
 }
 
 inline bool isPermanentImageHttpFailure(int statusCode) {

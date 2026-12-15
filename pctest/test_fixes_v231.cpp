@@ -142,14 +142,14 @@ int main() {
         assert(otherUrls.size() == 1 && otherUrls[0] == "https://example.org/file.bin");
     }
 
-    // 5. Fortheusers cover fallback chain (DDG -> wsrv.nl -> switchbru):
+    // 5. Fortheusers cover fallback chain (DDG -> http wsrv.nl -> switchbru):
     {
         const std::string iconUrl = "https://switch.cdn.fortheusers.org/packages/DBI/icon.png";
         auto covers = net::catalogCoverFallbacks(iconUrl);
         assert(covers.size() == 4);
         assert(covers[0] == iconUrl);
         assert(covers[1] == "https://external-content.duckduckgo.com/iu/?u=https%3A%2F%2Fswitch.cdn.fortheusers.org%2Fpackages%2FDBI%2Ficon.png");
-        assert(covers[2] == "https://wsrv.nl/?url=https%3A%2F%2Fswitch.cdn.fortheusers.org%2Fpackages%2FDBI%2Ficon.png&output=png");
+        assert(covers[2] == "http://wsrv.nl/?url=https%3A%2F%2Fswitch.cdn.fortheusers.org%2Fpackages%2FDBI%2Ficon.png&output=png");
         assert(covers[3] == "https://switchbru.com/appstore/packages/DBI/icon.png");
     }
 

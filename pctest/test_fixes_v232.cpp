@@ -113,9 +113,13 @@ int main() {
         assert(!net::isImageDimensionsSafeToDecode(5000, 5000)); // 25 MP > 20 MP limit
 
         auto tFullLarge = net::computeImageTargetSize(3840, 2160, true);
-        assert(tFullLarge.needsResize && tFullLarge.width == 1280 && tFullLarge.height == 720);
+        assert(tFullLarge.needsResize && tFullLarge.width == 1920 && tFullLarge.height == 1080);
+        auto tFull1080 = net::computeImageTargetSize(1920, 1080, true);
+        assert(!tFull1080.needsResize && tFull1080.width == 1920 && tFull1080.height == 1080);
         auto tFullOk = net::computeImageTargetSize(1000, 800, true);
         assert(!tFullOk.needsResize && tFullOk.width == 1000 && tFullOk.height == 800);
+        auto tFullPortrait = net::computeImageTargetSize(1080, 1920, true);
+        assert(tFullPortrait.needsResize && tFullPortrait.width == 608 && tFullPortrait.height == 1080);
 
         auto tThumbWide = net::computeImageTargetSize(1280, 720, false);
         assert(tThumbWide.needsResize && tThumbWide.width == 256 && tThumbWide.height == 144);
@@ -146,6 +150,71 @@ int main() {
         assert(net::shouldImmediatelyFallbackImageHttp(429));
         assert(net::shouldImmediatelyFallbackImageHttp(503));
         assert(!net::shouldImmediatelyFallbackImageHttp(500));
+
+        // URL normalization, multi-candidate original resolution, and proxy fallback policy
+        assert(net::normalizeImageUrl("  https://wsrv.nl/?url=https://img-eshop.cdn.nintendo.net/i/abc.jpg&output=jpg  ") ==
+               "http://wsrv.nl/?url=https://img-eshop.cdn.nintendo.net/i/abc.jpg&output=jpg");
+        assert(net::normalizeImageUrl("https://i114.fastpic.ru/thumb/2020/1202/e7/abc.jpeg") ==
+               "http://i114.fastpic.org/thumb/2020/1202/e7/abc.jpeg");
+        assert(net::normalizeImageUrl("https://images.vfl.ru/ii/1606038511/09d8f0d6/32395405_s.jpg") ==
+               "http://images.vfl.ru/ii/1606038511/09d8f0d6/32395405_s.jpg");
+
+        {
+            auto ibUrls = net::getOriginalImageUrls("https://i8.imageban.ru/thumbs/2026.12.13/0ba1c97487bd9c14f96fd9974df592fe.jpg");
+            assert(ibUrls.size() == 2);
+            assert(ibUrls[0] == "https://i8.imageban.ru/out/2026/12/13/0ba1c97487bd9c14f96fd9974df592fe.jpg");
+            assert(ibUrls[1] == "https://i8.imageban.ru/out/2026/12/13/0ba1c97487bd9c14f96fd9974df592fe.png");
+            assert(net::getOriginalImageUrl("https://i8.imageban.ru/thumbs/2026.12.13/0ba1c97487bd9c14f96fd9974df592fe.jpg") == ibUrls[0]);
+        }
+        {
+            auto fpUrls = net::getOriginalImageUrls("https://i129.fastpic.org/thumb/2026/1208/40/abc.jpeg");
+            assert(fpUrls.size() == 3);
+            assert(fpUrls[0] == "http://i129.fastpic.org/big/2026/1208/40/abc.jpg");
+            assert(fpUrls[1] == "http://i129.fastpic.org/big/2026/1208/40/abc.png");
+            assert(fpUrls[2] == "http://i129.fastpic.org/big/2026/1208/40/abc.jpeg");
+            assert(net::getOriginalImageUrl("https://i129.fastpic.org/thumb/2026/1208/40/abc.jpeg") == fpUrls[0]);
+        }
+        {
+            auto vflS = net::getOriginalImageUrls("https://images.vfl.ru/ii/1606038511/09d8f0d6/32395405_s.jpg");
+            assert(vflS.size() == 1 && vflS[0] == "http://images.vfl.ru/ii/1606038511/09d8f0d6/32395405.jpg");
+            auto vflM = net::getOriginalImageUrls("http://images.vfl.photos/ii/1606038511/09d8f0d6/32395405_m.png");
+            assert(vflM.size() == 1 && vflM[0] == "http://images.vfl.photos/ii/1606038511/09d8f0d6/32395405.png");
+        }
+        {
+            const std::string wsrvUrl = "https://wsrv.nl/?url=https://img-eshop.cdn.nintendo.net/i/abc.jpg&output=jpg";
+            auto wsrvOrigs = net::getOriginalImageUrls(wsrvUrl);
+            assert(wsrvOrigs.size() == 1 &&
+                   wsrvOrigs[0] == "http://wsrv.nl/?url=https://img-eshop.cdn.nintendo.net/i/abc.jpg&output=jpg");
+            assert(net::imageProxyFallback(wsrvOrigs[0]) ==
+                   "https://external-content.duckduckgo.com/iu/?u=https://img-eshop.cdn.nintendo.net/i/abc.jpg");
+        }
+
+        assert(net::isImageProxyUrl("http://wsrv.nl/?url=x"));
+        assert(net::isImageProxyUrl("https://images.weserv.nl/?url=x"));
+        assert(net::isImageProxyUrl("https://external-content.duckduckgo.com/iu/?u=x"));
+        assert(!net::isImageProxyUrl("https://switch.cdn.fortheusers.org/packages/DBI/icon.png"));
+
+        {
+            const std::string ftu = "https://switch.cdn.fortheusers.org/packages/SaltyNX/icon.png";
+            const std::string ddg = "https://external-content.duckduckgo.com/iu/?u=https%3A%2F%2Fswitch.cdn.fortheusers.org%2Fpackages%2FSaltyNX%2Ficon.png";
+            const std::string wsrv = "http://wsrv.nl/?url=https%3A%2F%2Fswitch.cdn.fortheusers.org%2Fpackages%2FSaltyNX%2Ficon.png&output=png";
+            const std::string sb = "https://switchbru.com/appstore/packages/SaltyNX/icon.png";
+
+            assert(net::shouldSkipFallbackForHttpStatus(ftu, 404, ddg));
+            assert(net::shouldSkipFallbackForHttpStatus(ftu, 404, wsrv));
+            assert(net::shouldSkipFallbackForHttpStatus(ftu, 410, ddg));
+            assert(!net::shouldSkipFallbackForHttpStatus(ftu, 404, sb));
+            assert(!net::shouldSkipFallbackForHttpStatus(ftu, 0, ddg));
+            assert(!net::shouldSkipFallbackForHttpStatus(ftu, 503, wsrv));
+
+            assert(!net::shouldSkipFallbackForHttpStatus(wsrv, 404, ddg));
+            assert(!net::shouldSkipFallbackForHttpStatus(
+                "http://i129.fastpic.org/big/2026/1208/40/abc.jpg", 404,
+                "http://i129.fastpic.org/big/2026/1208/40/abc.png"));
+            assert(!net::shouldSkipFallbackForHttpStatus(
+                "http://i129.fastpic.org/big/2026/1208/40/abc.jpg", 404,
+                "http://i129.fastpic.org/thumb/2026/1208/40/abc.jpeg"));
+        }
     }
 
     // 3. DownloadsView flat layout & auto-expand cap

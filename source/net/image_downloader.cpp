@@ -454,6 +454,7 @@ namespace {
 void uploadRgbaToImage(const ImageTask& task, stbi_uc* rgba, int dw, int dh) {
     brls::sync([img = task.img, cacheKey = task.cacheKey, rgba, dw, dh,
                 token = task.token, bypassCache = task.bypassCache,
+                placeholder = task.placeholder,
                 url = task.url, row = task.row, col = task.col]() {
         if (g_appExiting.load()) {
             if (rgba) stbi_image_free(rgba);
@@ -492,6 +493,10 @@ void uploadRgbaToImage(const ImageTask& task, stbi_uc* rgba, int dw, int dh) {
                 }
             } else {
                 util::logLine("ImageDownloader: nvgCreateImageRGBA failed for " + url);
+                if (img && !placeholder.empty()) {
+                    img->setImageFromFile(placeholder);
+                    img->setFreeTexture(false);
+                }
             }
         } else {
             if (!token || !*token) {
@@ -530,6 +535,9 @@ void uploadRgbaToImage(const ImageTask& task, stbi_uc* rgba, int dw, int dh) {
                 }
                 img->innerSetImage(tex);
                 img->setFreeTexture(false); // Texture is owned by TextureCache
+            } else if (tex <= 0 && img && !placeholder.empty()) {
+                img->setImageFromFile(placeholder);
+                img->setFreeTexture(false);
             }
         }
     });
@@ -580,24 +588,41 @@ bool tryLoadDiskThumbnail(const ImageTask& task) {
 
 } // namespace
 
-bool ImageDownloader::tryAdvanceFallback(ImageTask& task) {
+bool ImageDownloader::tryAdvanceFallback(ImageTask& task, int lastHttpStatus, bool requireDifferentHost) {
     const std::string currentHost = extractHost(task.url);
-    while (!task.fallbackUrls.empty()) {
-        std::string nextUrl = std::move(task.fallbackUrls.front());
-        task.fallbackUrls.erase(task.fallbackUrls.begin());
-        if (nextUrl.empty() || nextUrl == task.url) continue;
-        if (notFoundCache_.contains(nextUrl)) continue;
-        const std::string fbHost = extractHost(nextUrl);
-        if (!fbHost.empty() && fbHost != currentHost && isHostInCooldown(fbHost)) continue;
+    for (auto it = task.fallbackUrls.begin(); it != task.fallbackUrls.end(); ) {
+        const std::string& candidate = *it;
+        if (candidate.empty() || candidate == task.url ||
+            notFoundCache_.contains(candidate) ||
+            shouldSkipFallbackForHttpStatus(task.url, lastHttpStatus, candidate)) {
+            it = task.fallbackUrls.erase(it);
+            continue;
+        }
+        const std::string fbHost = extractHost(candidate);
+        const bool sameHost = (!fbHost.empty() && fbHost == currentHost);
+        if (requireDifferentHost && sameHost) {
+            ++it;
+            continue;
+        }
+        if (!fbHost.empty() && !sameHost && isHostInCooldown(fbHost)) {
+            ++it;
+            continue;
+        }
+        std::string nextUrl = std::move(*it);
+        task.fallbackUrls.erase(it);
         task.url = std::move(nextUrl);
         task.fallbackUrl = task.fallbackUrls.empty() ? std::string() : task.fallbackUrls.front();
         task.retryCount = 0;
         task.skipDiskCheck = true;
         return true;
     }
-    if (!task.fallbackUrl.empty() && task.fallbackUrl != task.url && !notFoundCache_.contains(task.fallbackUrl)) {
+    if (task.fallbackUrls.empty() && !task.fallbackUrl.empty() && task.fallbackUrl != task.url &&
+        !notFoundCache_.contains(task.fallbackUrl) &&
+        !shouldSkipFallbackForHttpStatus(task.url, lastHttpStatus, task.fallbackUrl)) {
         const std::string fbHost = extractHost(task.fallbackUrl);
-        if (fbHost.empty() || !isHostInCooldown(fbHost)) {
+        const bool sameHost = (!fbHost.empty() && fbHost == currentHost);
+        if (!(requireDifferentHost && sameHost) &&
+            (fbHost.empty() || sameHost || !isHostInCooldown(fbHost))) {
             task.url = std::move(task.fallbackUrl);
             task.fallbackUrl.clear();
             task.retryCount = 0;
@@ -698,7 +723,7 @@ void ImageDownloader::workerLoop() {
                     std::chrono::steady_clock::time_point until;
                     if (!host.empty() && isHostInCooldown(host, isHard, until)) {
                         ImageTask cand = *it;
-                        if (tryAdvanceFallback(cand)) {
+                        if (tryAdvanceFallback(cand, 0, true)) {
                             task = std::move(cand);
                             tasks_.erase(it);
                             foundExecutableTask = true;
@@ -786,7 +811,7 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
     bool isHard = false;
     std::chrono::steady_clock::time_point until;
     if (!host.empty() && isHostInCooldown(host, isHard, until)) {
-        if (tryAdvanceFallback(task)) {
+        if (tryAdvanceFallback(task, 0, true)) {
             enqueueNetworkTask(std::move(task));
             return;
         }
@@ -801,7 +826,7 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
     }
 
     bool dlActive = isDownloadActive();
-    int timeoutSec = dlActive ? 8 : 6;
+    int timeoutSec = task.fullSize ? (dlActive ? 20 : 15) : (dlActive ? 8 : 6);
 
     http.setTimeout(timeoutSec);
     auto res = http.httpGet(task.url);
@@ -1003,8 +1028,9 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
         }
 
         // Switch right away when another mirror/fallback host is available.
+        const bool requireDifferentHost = (res.status_code == 0 || res.status_code == 429 || res.status_code == 503);
         if (shouldImmediatelyFallbackImageHttp(res.status_code) &&
-            tryAdvanceFallback(task)) {
+            tryAdvanceFallback(task, res.status_code, requireDifferentHost)) {
             if (!task.token || !*task.token) return;
             util::logLine("ImageDownloader: switching to fallback " + task.url);
             enqueueNetworkTask(std::move(task));
@@ -1022,7 +1048,7 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
             return;
         }
 
-        if (tryAdvanceFallback(task)) {
+        if (tryAdvanceFallback(task, res.status_code, false)) {
             if (!task.token || !*task.token) return;
             enqueueNetworkTask(std::move(task));
         } else {

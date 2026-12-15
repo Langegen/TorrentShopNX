@@ -102,7 +102,7 @@ private:
     void workerLoop();
     void diskWorkerLoop();
     void processTask(ImageTask& task, class HttpClient& http);
-    bool tryAdvanceFallback(ImageTask& task);
+    bool tryAdvanceFallback(ImageTask& task, int lastHttpStatus = 0, bool requireDifferentHost = false);
     // Priority against one snapshot of the focused cell: the UI thread moves
     // the focus at any time, and a comparator that changes its mind mid-sort
     // makes std::stable_sort write outside the queue (heap corruption).
