@@ -124,15 +124,4 @@
 
     </brls:Box>
 
-    <!-- Accordion Components Box (populated dynamically in C++) -->
-    <brls:Box
-        id="componentsBox"
-        width="auto"
-        height="auto"
-        axis="column"
-        marginTop="8"
-        paddingLeft="15"
-        paddingRight="15"
-        visibility="gone" />
-
 </brls:Box>

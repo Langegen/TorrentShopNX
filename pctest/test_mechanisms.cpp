@@ -33,6 +33,7 @@ extern "C" {
 }
 #include "../source/net/http_body_summary.hpp"
 #include "../source/ui/switch_file_select.hpp"
+#include "engine_log.h"
 
 using namespace std;
 using namespace std::chrono;
@@ -818,6 +819,112 @@ static void test_prefer_mse_toggle() {
     cout << "  [+] PASSED: Prefer-MSE toggle verified!\n" << endl;
 }
 
+static void test_paused_torrent_stops_network_activity() {
+    cout << "[TEST 11] Verifying Paused Torrent Suppresses Dials & Starvation Recovery..." << endl;
+
+    const uint32_t piece_size = 16384;
+    vector<uint8_t> zeros(piece_size, 0x42);
+    uint8_t piece_hash[20];
+    compute_sha1(zeros.data(), zeros.size(), piece_hash);
+
+    const char *info_hdr = "d6:lengthi16384e4:name9:pausetest12:piece lengthi16384e6:pieces20:";
+    vector<uint8_t> info_dict((const uint8_t*)info_hdr, (const uint8_t*)info_hdr + strlen(info_hdr));
+    info_dict.insert(info_dict.end(), piece_hash, piece_hash + 20);
+    info_dict.push_back('e');
+
+    uint8_t ih[20];
+    compute_sha1(info_dict.data(), info_dict.size(), ih);
+    string hex = bytes_to_hex40(ih);
+
+    const char *tpath = "pctest/tmp_pause_net.torrent";
+    const char *cpath = "pctest/tmp_pause_cache";
+    std::remove(tpath);
+    std::remove(cpath);
+    {
+        const char *ann = "http://127.0.0.1:1/announce";
+        char rhdr[128];
+        int rlen = snprintf(rhdr, sizeof(rhdr), "d8:announce%zu:%s4:info", strlen(ann), ann);
+        vector<uint8_t> tb;
+        tb.insert(tb.end(), (uint8_t*)rhdr, (uint8_t*)rhdr + rlen);
+        tb.insert(tb.end(), info_dict.begin(), info_dict.end());
+        tb.push_back('e');
+        FILE *f = fopen(tpath, "wb");
+        assert(f != nullptr);
+        fwrite(tb.data(), 1, tb.size(), f);
+        fclose(f);
+    }
+
+    char err[256] = {0};
+    torrentfs *tfs = torrentfs_open(tpath, cpath, err, sizeof(err));
+    assert(tfs != nullptr);
+
+    // Pause immediately before adding peer addresses
+    torrentfs_pause(tfs, 1);
+    std::this_thread::sleep_for(milliseconds(400));
+
+    uint32_t ip_net = htonl(0x7F000001u); // 127.0.0.1
+    uint16_t port_host = 1;               // refused port
+    peer_addr pa{};
+    pa.ip = ip_net;
+    pa.port = port_host;
+    torrentfs_add_peers(tfs, &pa, 1);
+
+    int c0[10] = {0};
+    torrentfs_debug_counts(tfs, c0);
+    // Stay paused across the 5s starvation window: paused must not dial uTP retries or trigger new connects.
+    std::this_thread::sleep_for(milliseconds(5500));
+    int c1[10] = {0};
+    torrentfs_debug_counts(tfs, c1);
+
+    int live = 0, peak = 0, connecting = 0;
+    torrentfs_live_peers(tfs, &live, &peak, &connecting);
+    cout << "  - conn_fail before=" << c0[1] << " after=" << c1[1]
+         << " connecting=" << connecting << " live=" << live << endl;
+    assert(c1[1] == c0[1]);
+    assert(connecting == 0);
+    assert(live == 0);
+
+    torrentfs_close(tfs);
+    std::remove(tpath);
+    std::remove(cpath);
+    cout << "  [+] PASSED: Paused torrent stayed idle with zero dial churn!\n" << endl;
+}
+
+static void test_engine_log_rotation() {
+    cout << "[TEST 12] Verifying 1 MB Rotation in engine_log.c..." << endl;
+
+    const char *logPath = "pctest/tmp_rot.log";
+    const char *prevPath = "pctest/tmp_rot.prev.log";
+    std::remove(logPath);
+    std::remove(prevPath);
+
+    engine_log_init(logPath);
+    engine_log_set_level(ENGINE_LOG_INFO);
+
+    string payload(760, 'X');
+    // ~1550 lines * ~790 bytes ~= 1.22 MB (> 1 MB threshold)
+    for (int i = 0; i < 1550; ++i) {
+        engine_log(ENGINE_LOG_INFO, "%04d %s", i, payload.c_str());
+        if ((i % 200) == 199) {
+            engine_log_flush();
+        }
+    }
+    engine_log_flush();
+    engine_log_close();
+
+    std::error_code ec;
+    auto prevSize = std::filesystem::file_size(prevPath, ec);
+    assert(!ec && prevSize >= 1024 * 1024);
+    auto curSize = std::filesystem::file_size(logPath, ec);
+    assert(!ec && curSize > 0 && curSize < 1024 * 1024);
+
+    cout << "  - prev=" << prevSize << "B, active=" << curSize << "B (< 1 MB)" << endl;
+
+    std::remove(logPath);
+    std::remove(prevPath);
+    cout << "  [+] PASSED: engine.log rotated cleanly at 1 MB!\n" << endl;
+}
+
 int main() {
 #ifdef _WIN32
     WSADATA wsa;
@@ -838,9 +945,11 @@ int main() {
     test_select_file_resets_no_file_pieces();
     test_swarm_eviction_and_ban_policies();
     test_prefer_mse_toggle();
+    test_paused_torrent_stops_network_activity();
+    test_engine_log_rotation();
 
     cout << "==========================================================" << endl;
-    cout << "           ALL OPTIMIZATION TESTS PASSED! (10/10)         " << endl;
+    cout << "           ALL OPTIMIZATION TESTS PASSED! (12/12)         " << endl;
     cout << "==========================================================" << endl;
 
 #ifdef _WIN32

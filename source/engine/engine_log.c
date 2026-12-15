@@ -25,10 +25,11 @@
 // Before engine_log_init() (and after close, or if the writer thread could not
 // start) lines are written synchronously, as before.
 
-#define LOG_RING_SIZE   (256 * 1024)
-#define LOG_LINE_MAX    1024
-#define LOG_FLUSH_MS    500
-#define LOG_BATCH_MAX   (64 * 1024)
+#define LOG_RING_SIZE       (256 * 1024)
+#define LOG_LINE_MAX        1024
+#define LOG_FLUSH_MS        500
+#define LOG_BATCH_MAX       (64 * 1024)
+#define LOG_MAX_FILE_BYTES  (1024 * 1024)
 
 static Mutex g_log_mtx;
 static CondVar g_log_cv;
@@ -39,6 +40,7 @@ static CondVar g_log_cv;
 static Mutex g_file_mtx;
 static FILE *g_log_f = NULL;
 static char g_log_path[256];
+static size_t g_file_bytes = 0;
 static int g_log_level = ENGINE_LOG_INFO;
 static int g_log_init = 0;
 static int g_log_first_open = 1;
@@ -89,6 +91,39 @@ static size_t ring_take(char *dst, size_t cap) {
     return n;
 }
 
+static void make_prev_path(const char *path, char *out, size_t out_sz) {
+    const char *dot = strrchr(path, '.');
+    if (dot) {
+        size_t prefix_len = (size_t)(dot - path);
+        if (prefix_len > out_sz - 16) prefix_len = out_sz - 16;
+        snprintf(out, out_sz, "%.*s.prev%s", (int)prefix_len, path, dot);
+    } else {
+        snprintf(out, out_sz, "%s.prev", path);
+    }
+}
+
+// Caller holds g_file_mtx.
+static void rotate_log_file_locked(void) {
+    if (!g_log_f || g_log_f == stderr || !g_log_path[0]) return;
+    fflush(g_log_f);
+    fclose(g_log_f);
+
+    char prev_path[256];
+    make_prev_path(g_log_path, prev_path, sizeof(prev_path));
+    remove(prev_path);
+    rename(g_log_path, prev_path);
+
+    g_log_f = fopen(g_log_path, "w");
+    g_file_bytes = 0;
+    if (g_log_f) {
+        static const char kRotMsg[] = "[log] rotated at 1 MB\n";
+        fwrite(kRotMsg, 1, sizeof(kRotMsg) - 1, g_log_f);
+        g_file_bytes = sizeof(kRotMsg) - 1;
+    } else {
+        g_log_f = stderr;
+    }
+}
+
 static void log_writer_main(void *arg) {
     (void)arg;
     const u64 flush_ticks = armGetSystemTickFreq() / 1000 * LOG_FLUSH_MS;
@@ -109,7 +144,16 @@ static void log_writer_main(void *arg) {
         u64 now = armGetSystemTick();
         mutexLock(&g_file_mtx);
         FILE *f = g_log_f;
-        if (n > 0 && f) fwrite(g_batch, 1, n, f);
+        if (n > 0 && f) {
+            fwrite(g_batch, 1, n, f);
+            if (f != stderr) {
+                g_file_bytes += n;
+                if (g_file_bytes >= LOG_MAX_FILE_BYTES) {
+                    rotate_log_file_locked();
+                    f = g_log_f;
+                }
+            }
+        }
         if (f && now - last_flush >= flush_ticks) {
             fflush(f);
             last_flush = now;
@@ -155,27 +199,30 @@ void engine_log_init(const char *path) {
         }
         // Rotate previous session's log on the very first open of the process so a
         // post-crash restart does not wipe out the crash session's engine.log.
+        g_file_bytes = 0;
         if (g_log_first_open) {
             struct stat st;
             if (stat(path, &st) == 0 && st.st_size > 0) {
                 char prev_path[256];
-                const char *dot = strrchr(path, '.');
-                if (dot) {
-                    size_t prefix_len = (size_t)(dot - path);
-                    if (prefix_len > sizeof(prev_path) - 16) prefix_len = sizeof(prev_path) - 16;
-                    snprintf(prev_path, sizeof(prev_path), "%.*s.prev%s", (int)prefix_len, path, dot);
-                } else {
-                    snprintf(prev_path, sizeof(prev_path), "%s.prev", path);
-                }
+                make_prev_path(path, prev_path, sizeof(prev_path));
                 remove(prev_path);
                 rename(path, prev_path);
+            }
+        } else {
+            struct stat st;
+            if (stat(path, &st) == 0 && st.st_size > 0) {
+                g_file_bytes = (size_t)st.st_size;
             }
         }
         g_log_f = fopen(path, g_log_first_open ? "w" : "a");
         g_log_first_open = 0;
-        if (!g_log_f) g_log_f = stderr;
+        if (!g_log_f) {
+            g_log_f = stderr;
+            g_file_bytes = 0;
+        }
     } else {
         g_log_f = stderr;
+        g_file_bytes = 0;
     }
     g_epoch_secs = time(NULL);          // one IPC, once
     g_epoch_tick = armGetSystemTick();
@@ -240,7 +287,15 @@ int engine_log_copy_to(const char *dst_path) {
     if (out && fclose(out) != 0) rc = -1;
     if (in) fclose(in);
     g_log_f = fopen(g_log_path, "a");
-    if (!g_log_f) g_log_f = stderr;
+    if (!g_log_f) {
+        g_log_f = stderr;
+        g_file_bytes = 0;
+    } else {
+        struct stat st;
+        if (stat(g_log_path, &st) == 0 && st.st_size > 0) {
+            g_file_bytes = (size_t)st.st_size;
+        }
+    }
     mutexUnlock(&g_file_mtx);
     return rc;
 }
@@ -311,7 +366,13 @@ void engine_log(int level, const char *fmt, ...) {
         // No writer thread: the old synchronous path.
         mutexLock(&g_file_mtx);
         fwrite(line, 1, (size_t)len, g_log_f);
-        if (level <= ENGINE_LOG_WARN) fflush(g_log_f);
+        if (g_log_f != stderr) {
+            g_file_bytes += (size_t)len;
+            if (g_file_bytes >= LOG_MAX_FILE_BYTES) {
+                rotate_log_file_locked();
+            }
+        }
+        if (level <= ENGINE_LOG_WARN && g_log_f) fflush(g_log_f);
         mutexUnlock(&g_file_mtx);
     } else if (g_ring_len + (size_t)len > LOG_RING_SIZE) {
         g_dropped++;

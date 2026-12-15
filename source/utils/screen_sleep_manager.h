@@ -41,12 +41,14 @@ private:
     static bool isStickDeflected(const brls::ControllerState& controller);
     static bool isUserInputActive(const brls::ControllerState& controller,
                                   const std::vector<brls::RawTouchState>& rawTouch);
+    void updateUiIdleBoost(bool idle);
 
     ScreenState state_ = ScreenState::ACTIVE;
     std::chrono::steady_clock::time_point lastActivityTime_;
     std::chrono::steady_clock::time_point screenOffTime_;
     std::chrono::steady_clock::time_point wakeTime_;
     bool hadActiveDownloads_ = false;
+    bool uiIdleForBoost_ = false;
     bool initialized_ = false;
 };
 

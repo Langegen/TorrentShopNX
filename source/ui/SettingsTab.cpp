@@ -12,6 +12,7 @@
 #include "../utils/bug_report.h"
 #include "../catalog/retro_catalog_manager.h"
 #include "../catalog/catalog_updater.h"
+#include "../catalog/catalog_fallback.hpp"
 #include "../GameData.hpp"
 #include "../config/config.h"
 #include "../utils/log.h"
@@ -26,9 +27,13 @@
 #include <fstream>
 #include <filesystem>
 #include <curl/curl.h>
+#include <mbedtls/sha256.h>
+#include <mbedtls/version.h>
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <memory>
+#include <mutex>
 #ifdef __SWITCH__
 #include <switch.h>
 #include <unistd.h>
@@ -41,9 +46,131 @@ namespace ui {
 struct AppDownloadProgress {
     std::atomic<uint64_t> downloaded{0};
     std::atomic<uint64_t> total{0};
+    std::atomic<uint64_t> speedBps{0};
+    std::atomic<size_t> mirrorIdx{0};
+    std::atomic<size_t> mirrorTotal{1};
     std::atomic<bool> aborted{false};
+    std::mutex hostMtx;
+    std::string currentHost;
     std::ofstream* file = nullptr;
 };
+
+static std::string extractHostFromUrl(const std::string& url) {
+    size_t scheme = url.find("://");
+    size_t start = (scheme == std::string::npos) ? 0 : (scheme + 3);
+    size_t end = url.find('/', start);
+    return (end == std::string::npos) ? url.substr(start) : url.substr(start, end - start);
+}
+
+static bool verifyFileSha256Hex(const std::string& filePath, const std::string& expectedHex) {
+    if (expectedHex.empty()) return true;
+    std::ifstream in(filePath, std::ios::binary);
+    if (!in.is_open()) return false;
+
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+#if MBEDTLS_VERSION_MAJOR >= 3
+    if (mbedtls_sha256_starts(&ctx, 0) != 0) {
+        mbedtls_sha256_free(&ctx);
+        return false;
+    }
+#else
+    if (mbedtls_sha256_starts_ret(&ctx, 0) != 0) {
+        mbedtls_sha256_free(&ctx);
+        return false;
+    }
+#endif
+
+    unsigned char buf[16384];
+    while (in.read(reinterpret_cast<char*>(buf), sizeof(buf)) || in.gcount() > 0) {
+        size_t n = static_cast<size_t>(in.gcount());
+        if (n == 0) break;
+#if MBEDTLS_VERSION_MAJOR >= 3
+        if (mbedtls_sha256_update(&ctx, buf, n) != 0) {
+#else
+        if (mbedtls_sha256_update_ret(&ctx, buf, n) != 0) {
+#endif
+            mbedtls_sha256_free(&ctx);
+            return false;
+        }
+    }
+
+    unsigned char digest[32];
+#if MBEDTLS_VERSION_MAJOR >= 3
+    int finRes = mbedtls_sha256_finish(&ctx, digest);
+#else
+    int finRes = mbedtls_sha256_finish_ret(&ctx, digest);
+#endif
+    mbedtls_sha256_free(&ctx);
+    if (finRes != 0) return false;
+
+    static const char* kHex = "0123456789abcdef";
+    std::string actual;
+    actual.reserve(64);
+    for (unsigned char b : digest) {
+        actual.push_back(kHex[(b >> 4) & 0xF]);
+        actual.push_back(kHex[b & 0xF]);
+    }
+    std::string normExpected;
+    normExpected.reserve(expectedHex.size());
+    for (char ch : expectedHex) {
+        if (!std::isspace(static_cast<unsigned char>(ch))) {
+            normExpected.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+        }
+    }
+    return actual == normExpected;
+}
+
+AppReleaseInfo fetchLatestAppRelease(const std::string& primaryUrl,
+                                     const std::atomic<bool>* cancelFlag) {
+    AppReleaseInfo info;
+    const auto candidates = catalog::getAppReleaseMetadataUrls(primaryUrl);
+    for (const auto& u : candidates) {
+        if (cancelFlag && cancelFlag->load()) break;
+        net::HttpClient http;
+        http.setTimeout(10);
+        if (cancelFlag) http.setCancelFlag(cancelFlag);
+        auto res = http.httpGet(u);
+        info.lastStatus = res.status_code;
+        if (res.status_code != 200 || res.body.empty()) {
+            util::logLine("app_update_check: failed host=" + extractHostFromUrl(u) +
+                          " http=" + std::to_string(res.status_code) +
+                          " curl=" + std::to_string(res.curl_code));
+            continue;
+        }
+        try {
+            auto j = nlohmann::json::parse(res.body);
+            std::string ver;
+            std::string dlUrl;
+            if (j.contains("tag_name")) {
+                ver = j.value("tag_name", "");
+                if (j.contains("assets") && j["assets"].is_array()) {
+                    for (const auto& asset : j["assets"]) {
+                        std::string assetName = asset.value("name", "");
+                        if (assetName.size() >= 4 && assetName.rfind(".nro") == assetName.size() - 4) {
+                            dlUrl = asset.value("browser_download_url", "");
+                            break;
+                        }
+                    }
+                }
+            } else {
+                ver = j.value("version", "");
+                dlUrl = j.value("url", "");
+            }
+            if (!dlUrl.empty()) {
+                info.ok = true;
+                info.version = std::move(ver);
+                info.url = std::move(dlUrl);
+                info.sha256 = j.value("sha256", "");
+                info.sourceUrl = u;
+                return info;
+            }
+        } catch (const std::exception& e) {
+            util::logLine("app_update_check: parse error from " + extractHostFromUrl(u) + ": " + e.what());
+        }
+    }
+    return info;
+}
 
 static size_t curlWriteCallback(void* ptr, size_t size, size_t nmemb, void* userdata) {
     auto* prog = static_cast<AppDownloadProgress*>(userdata);
@@ -111,7 +238,8 @@ static bool copyFileOverwrite(const std::string& src, const std::string& dst) {
 }
 
 void downloadAndInstallAppUpdate(const std::string& url, const std::string& version,
-                                 std::function<void(bool)> onFinished) {
+                                 std::function<void(bool)> onFinished,
+                                 const std::string& expectedSha256) {
     bool expected = false;
     if (!g_appUpdateRunning.compare_exchange_strong(expected, true)) {
         util::logLine("downloadAndInstallAppUpdate: already running, ignoring duplicate request");
@@ -139,21 +267,54 @@ void downloadAndInstallAppUpdate(const std::string& url, const std::string& vers
     // The Cancel button dismisses (and frees) the dialog by itself; after that
     // nothing may touch progressDialog or statusLabel again.
     auto dialogClosed = std::make_shared<std::atomic<bool>>(false);
-    
-    progressDialog->addButton("app/common/cancel"_i18n, [progressObj, dialogClosed]() {
+    auto timer = std::make_shared<brls::RepeatingTimer>();
+
+    progressDialog->addButton("app/common/cancel"_i18n, [progressObj, dialogClosed, timer]() {
         progressObj->aborted.store(true);
         dialogClosed->store(true);
+        timer->stop();
     });
-    
-    auto timer = std::make_shared<brls::RepeatingTimer>();
+
+    auto lastSampleTime = std::make_shared<std::chrono::steady_clock::time_point>(std::chrono::steady_clock::now());
+    auto lastSampleBytes = std::make_shared<uint64_t>(0);
+
     timer->setPeriod(200);
-    timer->setCallback([progressObj, statusLabel, version]() {
-        if (progressObj->aborted.load()) {
+    timer->setCallback([progressObj, statusLabel, version, dialogClosed, lastSampleTime, lastSampleBytes]() {
+        if (progressObj->aborted.load() || dialogClosed->load()) {
             return;
         }
         
         uint64_t dl = progressObj->downloaded.load();
         uint64_t tot = progressObj->total.load();
+
+        auto now = std::chrono::steady_clock::now();
+        double dt = std::chrono::duration<double>(now - *lastSampleTime).count();
+        if (dt >= 0.8) {
+            uint64_t delta = (dl >= *lastSampleBytes) ? (dl - *lastSampleBytes) : 0;
+            progressObj->speedBps.store(static_cast<uint64_t>(delta / dt));
+            *lastSampleTime = now;
+            *lastSampleBytes = dl;
+        }
+        uint64_t bps = progressObj->speedBps.load();
+        std::string speedStr;
+        if (bps >= 1024 * 1024) {
+            char sb[32];
+            std::snprintf(sb, sizeof(sb), "%.2f MB/s", static_cast<double>(bps) / (1024.0 * 1024.0));
+            speedStr = sb;
+        } else if (bps > 0) {
+            char sb[32];
+            std::snprintf(sb, sizeof(sb), "%.1f KB/s", static_cast<double>(bps) / 1024.0);
+            speedStr = sb;
+        }
+
+        std::string hostStr;
+        {
+            std::lock_guard<std::mutex> lock(progressObj->hostMtx);
+            hostStr = progressObj->currentHost;
+        }
+        size_t mIdx = progressObj->mirrorIdx.load();
+        size_t mTot = progressObj->mirrorTotal.load();
+
         std::string progressInfo;
         if (tot > 0) {
             double percent = (double)dl / (double)tot * 100.0;
@@ -163,6 +324,10 @@ void downloadAndInstallAppUpdate(const std::string& url, const std::string& vers
         } else {
             progressInfo = util::formatFileSize(dl);
         }
+        if (!speedStr.empty()) progressInfo += " · " + speedStr;
+        if (!hostStr.empty()) {
+            progressInfo += " [" + std::to_string(mIdx + 1) + "/" + std::to_string(mTot) + " " + hostStr + "]";
+        }
         statusLabel->setText(brls::getStr("app/settings/downloading_update", version, progressInfo));
     });
     timer->start();
@@ -171,43 +336,111 @@ void downloadAndInstallAppUpdate(const std::string& url, const std::string& vers
     
     std::string tmpPath = g_nroPath + ".tmp";
     
-    brls::async([url, tmpPath, progressObj, progressDialog, timer, version, dialogClosed, onFinished]() {
-        CURL* curl = curl_easy_init();
+    brls::async([url, tmpPath, expectedSha256, progressObj, progressDialog, timer, version, dialogClosed, onFinished]() {
+        const auto candidates = catalog::getAppReleaseDownloadUrls(url);
+        progressObj->mirrorTotal.store(candidates.empty() ? 1 : candidates.size());
+
         CURLcode res = CURLE_FAILED_INIT;
         long http_code = 0;
+        std::string lastHost = extractHostFromUrl(url);
+        int64_t lastElapsedMs = 0;
+        bool validDownloadedFile = false;
         
-        if (curl) {
-            std::error_code dirEc;
-            std::filesystem::create_directories(std::filesystem::path(tmpPath).parent_path(), dirEc);
-            
-            std::ofstream file(tmpPath, std::ios::binary);
-            if (file.is_open()) {
-                progressObj->file = &file;
-                
-                struct curl_slist* headers = nullptr;
-                headers = curl_slist_append(headers, "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
-                
-                curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-                curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-                curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curlWriteCallback);
-                curl_easy_setopt(curl, CURLOPT_WRITEDATA, progressObj.get());
-                curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-                curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlProgressCallback);
-                curl_easy_setopt(curl, CURLOPT_XFERINFODATA, progressObj.get());
-                curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-                curl_easy_setopt(curl, CURLOPT_TIMEOUT, 300L); // 5 mins
-                curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-                curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-                curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-                
-                res = curl_easy_perform(curl);
-                if (res == CURLE_OK) {
-                    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
-                }
-                file.close();
-                curl_slist_free_all(headers);
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            if (progressObj->aborted.load() || g_appExiting.load()) break;
+
+            const std::string& candidateUrl = candidates[i];
+            lastHost = extractHostFromUrl(candidateUrl);
+            {
+                std::lock_guard<std::mutex> lock(progressObj->hostMtx);
+                progressObj->currentHost = lastHost;
             }
-            curl_easy_cleanup(curl);
+            progressObj->mirrorIdx.store(i);
+            progressObj->downloaded.store(0);
+            progressObj->total.store(0);
+            progressObj->speedBps.store(0);
+
+            std::error_code rmEc;
+            std::filesystem::remove(tmpPath, rmEc);
+
+            res = CURLE_FAILED_INIT;
+            http_code = 0;
+            auto attemptStart = std::chrono::steady_clock::now();
+
+            CURL* curl = curl_easy_init();
+            if (curl) {
+                std::error_code dirEc;
+                std::filesystem::create_directories(std::filesystem::path(tmpPath).parent_path(), dirEc);
+
+                std::ofstream file(tmpPath, std::ios::binary | std::ios::trunc);
+                if (file.is_open()) {
+                    progressObj->file = &file;
+
+                    struct curl_slist* headers = nullptr;
+                    headers = curl_slist_append(headers, "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+
+                    curl_easy_setopt(curl, CURLOPT_URL, candidateUrl.c_str());
+                    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+                    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curlWriteCallback);
+                    curl_easy_setopt(curl, CURLOPT_WRITEDATA, progressObj.get());
+                    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+                    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlProgressCallback);
+                    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, progressObj.get());
+                    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+                    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+                    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);
+                    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 20L);
+                    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 300L);
+                    curl_easy_setopt(curl, CURLOPT_TCP_NODELAY, 1L);
+                    curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 131072L);
+                    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+                    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+                    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+
+                    res = curl_easy_perform(curl);
+                    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+                    file.flush();
+                    file.close();
+                    progressObj->file = nullptr;
+                    curl_slist_free_all(headers);
+                }
+                curl_easy_cleanup(curl);
+            }
+
+            lastElapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - attemptStart).count();
+
+            if (progressObj->aborted.load() || g_appExiting.load()) {
+                util::logLine("downloadAndInstallAppUpdate: aborted host=" + lastHost +
+                              " mirror=" + std::to_string(i + 1) + "/" + std::to_string(candidates.size()) +
+                              " curl=" + std::to_string(res) + " (" + curl_easy_strerror(res) + ")" +
+                              " http=" + std::to_string(http_code) +
+                              " bytes=" + std::to_string(progressObj->downloaded.load()) +
+                              "/" + std::to_string(progressObj->total.load()) +
+                              " elapsed=" + std::to_string(lastElapsedMs) + "ms");
+                break;
+            }
+
+            bool nroOk = (res == CURLE_OK && http_code == 200 && util::isValidNroFile(tmpPath));
+            bool shaOk = nroOk && verifyFileSha256Hex(tmpPath, expectedSha256);
+            util::logLine("downloadAndInstallAppUpdate: attempt " + std::to_string(i + 1) + "/" + std::to_string(candidates.size()) +
+                          " host=" + lastHost + " curl=" + std::to_string(res) +
+                          " (" + curl_easy_strerror(res) + ")" +
+                          " http=" + std::to_string(http_code) +
+                          " bytes=" + std::to_string(progressObj->downloaded.load()) +
+                          " nro=" + (nroOk ? "ok" : "bad") +
+                          (expectedSha256.empty() ? std::string() : (shaOk ? " sha=ok" : " sha=MISMATCH")) +
+                          " elapsed=" + std::to_string(lastElapsedMs) + "ms");
+
+            if (shaOk) {
+                validDownloadedFile = true;
+                break;
+            }
+            if (res == CURLE_OK && http_code == 200) {
+                // Proxy or mirror returned an invalid/corrupted payload: try next candidate
+                res = CURLE_RECV_ERROR;
+            }
+            std::filesystem::remove(tmpPath, rmEc);
         }
         
         bool userCancelled = progressObj->aborted.load();
@@ -220,21 +453,30 @@ void downloadAndInstallAppUpdate(const std::string& url, const std::string& vers
             return;
         }
         
-        brls::sync([res, http_code, tmpPath, progressDialog, timer, userCancelled, dialogClosed, onFinished]() {
+        uint64_t finalDl = progressObj->downloaded.load();
+        uint64_t finalTot = progressObj->total.load();
+        brls::sync([res, http_code, tmpPath, lastHost, finalDl, finalTot, lastElapsedMs, validDownloadedFile, progressDialog, timer, userCancelled, dialogClosed, onFinished]() {
             timer->stop();
             if (dialogClosed->load()) {
                 std::error_code ec;
                 std::filesystem::remove(tmpPath, ec);
-                util::logLine("downloadAndInstallAppUpdate: cancelled by user");
+                util::logLine("downloadAndInstallAppUpdate: cancelled by user (host=" + lastHost +
+                              " bytes=" + std::to_string(finalDl) + "/" + std::to_string(finalTot) +
+                              " curl=" + std::to_string(res) + " http=" + std::to_string(http_code) +
+                              " elapsed=" + std::to_string(lastElapsedMs) + "ms)");
+                util::updateJournal("download cancelled: host=" + lastHost + " bytes=" + std::to_string(finalDl) +
+                                    " curl=" + std::to_string(res) + " http=" + std::to_string(http_code));
                 g_appUpdateRunning.store(false);
                 if (onFinished) onFinished(false);
                 return;
             }
-            progressDialog->close([res, http_code, tmpPath, userCancelled, onFinished]() {
+            progressDialog->close([res, http_code, tmpPath, lastHost, finalDl, validDownloadedFile, userCancelled, onFinished]() {
                 if (userCancelled) {
                     std::error_code ec;
                     std::filesystem::remove(tmpPath, ec);
-                    util::logLine("downloadAndInstallAppUpdate: cancelled by user");
+                    util::logLine("downloadAndInstallAppUpdate: cancelled by user (host=" + lastHost +
+                                  " bytes=" + std::to_string(finalDl) + " curl=" + std::to_string(res) +
+                                  " http=" + std::to_string(http_code) + ")");
                     g_appUpdateRunning.store(false);
                     if (onFinished) onFinished(false);
                     return;
@@ -242,13 +484,13 @@ void downloadAndInstallAppUpdate(const std::string& url, const std::string& vers
                 
                 struct stat st;
                 bool haveFile = (stat(tmpPath.c_str(), &st) == 0);
-                bool validDownloadedFile = haveFile && util::isValidNroFile(tmpPath);
+                bool fileValid = validDownloadedFile && haveFile;
 
-                util::updateJournal("download: curl=" + std::to_string(res) + " http=" + std::to_string(http_code) +
+                util::updateJournal("download: host=" + lastHost + " curl=" + std::to_string(res) + " http=" + std::to_string(http_code) +
                                     " size=" + (haveFile ? std::to_string(st.st_size) : "none") +
-                                    (validDownloadedFile ? " nro=ok" : " nro=INVALID"));
+                                    (fileValid ? " nro=ok" : " nro=INVALID"));
                 
-                if (res == CURLE_OK && http_code == 200 && validDownloadedFile) {
+                if (res == CURLE_OK && http_code == 200 && fileValid) {
                     try {
                         std::string updatePath = g_nroPath + ".update";
                         
@@ -303,7 +545,7 @@ void downloadAndInstallAppUpdate(const std::string& url, const std::string& vers
                         errMsg += brls::getStr("app/settings/update_curl_error", std::to_string(res));
                     } else if (http_code != 200) {
                         errMsg += brls::getStr("app/settings/update_http_status", std::to_string(http_code));
-                    } else if (!validDownloadedFile) {
+                    } else if (!fileValid) {
                         errMsg += brls::getStr("app/settings/update_file_corrupted", (haveFile ? std::to_string(st.st_size) : "0"));
                     }
                     g_appUpdateRunning.store(false);
@@ -516,7 +758,6 @@ brls::View* SettingsTab::buildGeneralTab() {
     auto* rumbleCell = new brls::BooleanCell();
     rumbleCell->init("app/settings/joycon_rumble"_i18n, cfg.getRumbleEnabled(), [&cfg](bool value) {
         cfg.setRumbleEnabled(value);
-        cfg.save();
         if (value) {
             util::triggerHapticFeedback(3);
         }
@@ -627,7 +868,6 @@ brls::View* SettingsTab::buildUpdatesTab() {
     auto* autoAppUpdateCell = new brls::BooleanCell();
     autoAppUpdateCell->init("app/settings/auto_app_update"_i18n, cfg.getAutoAppUpdate(), [&cfg](bool value) {
         cfg.setAutoAppUpdate(value);
-        cfg.save();
     });
     box->addView(autoAppUpdateCell);
 
@@ -639,49 +879,21 @@ brls::View* SettingsTab::buildUpdatesTab() {
         brls::Application::notify("app/settings/force_app_update_fetch"_i18n);
         std::string updateUrl = cfg.getEffectiveAppUpdateUrl();
         brls::async([updateUrl]() {
-            net::HttpClient http;
-            auto res = http.httpGet(updateUrl);
-            if (res.status_code == 200 && !res.body.empty()) {
-                try {
-                    auto j = nlohmann::json::parse(res.body);
-                    std::string version;
-                    std::string url;
-
-                    if (j.contains("tag_name")) {
-                        version = j.value("tag_name", "");
-                        if (j.contains("assets") && j["assets"].is_array()) {
-                            for (const auto& asset : j["assets"]) {
-                                std::string assetName = asset.value("name", "");
-                                if (assetName.size() >= 4 && assetName.rfind(".nro") == assetName.size() - 4) {
-                                    url = asset.value("browser_download_url", "");
-                                    break;
-                                }
-                            }
-                        }
-                    } else {
-                        version = j.value("version", "");
-                        url = j.value("url", "");
-                    }
-
-                    if (!url.empty()) {
-                        brls::sync([url, version]() {
-                            std::string promptVer = !version.empty() ? version : "latest";
-                            std::string msg = brls::getStr("app/settings/force_app_update_confirm", promptVer);
-                            brls::Dialog* dialog = new brls::Dialog(msg);
-                            dialog->addButton("app/common/yes"_i18n, [url, version]() {
-                                downloadAndInstallAppUpdate(url, version);
-                            });
-                            dialog->addButton("app/common/no"_i18n, []() {});
-                            dialog->open();
-                        });
-                        return;
-                    }
-                } catch (const std::exception& e) {
-                    util::logLine("forceAppUpdate: parse error: " + std::string(e.what()));
-                }
-            } else {
-                util::logLine("forceAppUpdate: fetch failed, status=" + std::to_string(res.status_code));
+            AppReleaseInfo rel = fetchLatestAppRelease(updateUrl, &g_appExiting);
+            if (rel.ok && !rel.url.empty()) {
+                brls::sync([url = rel.url, version = rel.version, sha256 = rel.sha256]() {
+                    std::string promptVer = !version.empty() ? version : "latest";
+                    std::string msg = brls::getStr("app/settings/force_app_update_confirm", promptVer);
+                    brls::Dialog* dialog = new brls::Dialog(msg);
+                    dialog->addButton("app/common/yes"_i18n, [url, version, sha256]() {
+                        downloadAndInstallAppUpdate(url, version, nullptr, sha256);
+                    });
+                    dialog->addButton("app/common/no"_i18n, []() {});
+                    dialog->open();
+                });
+                return;
             }
+            util::logLine("forceAppUpdate: fetch failed, status=" + std::to_string(rel.lastStatus));
 
             brls::sync([]() {
                 brls::Dialog* errDialog = new brls::Dialog("app/settings/update_check_failed"_i18n);
@@ -730,13 +942,15 @@ brls::View* SettingsTab::buildUpdatesTab() {
             [updateCatalogUrlDisplay, &cfg, alive](std::string text) {
                 if (!alive || !*alive) return;
                 if (!text.empty()) {
-                    if (text == "default" || text == "reset") {
-                        cfg.setCatalogSourceUrl("");
-                    } else {
-                        cfg.setCatalogSourceUrl(text);
+                    {
+                        config::ConfigManager::ScopedSaveBatch batch(cfg);
+                        if (text == "default" || text == "reset") {
+                            cfg.setCatalogSourceUrl("");
+                        } else {
+                            cfg.setCatalogSourceUrl(text);
+                        }
+                        cfg.setLastCatalogUpdateDate(""); // Force catalog refresh with new URL
                     }
-                    cfg.setLastCatalogUpdateDate(""); // Force catalog refresh with new URL
-                    cfg.save();
                     brls::Application::notify("app/settings/catalog_url_updated"_i18n);
                     updateCatalogUrlDisplay();
                 }
@@ -1008,7 +1222,6 @@ brls::View* SettingsTab::buildDownloadsTab() {
     auto* keepAwakeCell = new brls::BooleanCell();
     keepAwakeCell->init("app/settings/keep_awake"_i18n, cfg.getKeepAwakeDuringDownloads(), [&cfg](bool value) {
         cfg.setKeepAwakeDuringDownloads(value);
-        cfg.save();
     });
     box->addView(keepAwakeCell);
 
@@ -1035,7 +1248,6 @@ brls::View* SettingsTab::buildDownloadsTab() {
         else if (selected == 3) timeoutSec = 60;
         else if (selected == 4) timeoutSec = 120;
         cfg.setBacklightTimeout(timeoutSec);
-        cfg.save();
     });
     box->addView(backlightTimeoutCell);
 
@@ -1140,7 +1352,6 @@ brls::View* SettingsTab::buildDownloadsTab() {
                     cfg.setTorrServerUrl(text);
                     dm.dataSourceManager().setRemoteUrl(text);
                     applyServerAuth();
-                    cfg.save();
                     brls::Application::notify("app/settings/remote_url_updated"_i18n);
                     updateRemoteUrlDisplay();
                 }
@@ -1245,7 +1456,6 @@ brls::View* SettingsTab::buildDownloadsTab() {
         passwordCell->setVisibility(vis);
         preferMseCell->setVisibility(engineVis);
         preferMseHint->setVisibility(engineVis);
-        cfg.save();
         brls::Application::notify("app/settings/mode_changed"_i18n);
     });
     box->addView(modeCell);
@@ -1296,7 +1506,6 @@ brls::View* SettingsTab::buildRetroTab() {
                 if (!alive || !*alive) return;
                 if (!text.empty()) {
                     cfg.setRetroCustomPath(text);
-                    cfg.save();
                     updateCustomFolderDisplay();
                 }
             },
@@ -1313,7 +1522,6 @@ brls::View* SettingsTab::buildRetroTab() {
     folderCell->init("app/settings/retro_roms_folder"_i18n, folderOptions, initialFolderIdx, [](int selected) {}, [&cfg, customFolderCell](int selected) {
         cfg.setRetroRomsMode(selected == 1 ? "custom" : "auto");
         customFolderCell->setVisibility(selected == 1 ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
-        cfg.save();
     });
     box->addView(folderCell);
 

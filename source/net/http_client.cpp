@@ -315,6 +315,7 @@ HttpResponse HttpClient::request(const std::string& method, const std::string& u
         }
 
         CURLcode res = curl_easy_perform(curl);
+        resp.curl_code = static_cast<int>(res);
         long code = 0;
         if (res == CURLE_OK) {
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);

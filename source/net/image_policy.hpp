@@ -2,12 +2,15 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace net {
@@ -248,6 +251,99 @@ private:
     mutable std::mutex mtx_;
     std::unordered_set<std::string> set_;
     std::deque<std::string> order_;
+};
+
+// Matches CURLE_COULDNT_RESOLVE_HOST (6), CURLE_SSL_CONNECT_ERROR (35),
+// CURLE_PEER_FAILED_VERIFICATION (60), CURLE_SSL_CACERT_BADFILE (77).
+inline bool isNonTransientImageCurlError(int curlCode) {
+    return curlCode == 6 || curlCode == 35 || curlCode == 60 || curlCode == 77;
+}
+
+class HostCooldownTracker {
+public:
+    using Clock = std::chrono::steady_clock;
+
+    static constexpr int kHardCooldownThreshold = 3;
+    static constexpr int kHardCooldownSec = 3600;
+    static constexpr int kSoftDecayMinutes = 5;
+
+    struct HostCooldownEntry {
+        Clock::time_point until{};
+        Clock::time_point lastFailAt{};
+        int consecutiveFails = 0;
+        int rateLimitFails = 0;
+        bool rateLimited = false;
+    };
+
+    struct FailResult {
+        int cooldownSec = 0;
+        int consecutiveFails = 0;
+    };
+
+    bool isInCooldown(const std::string& host,
+                      Clock::time_point now,
+                      bool& isHardCooldown,
+                      Clock::time_point& until) {
+        isHardCooldown = false;
+        if (host.empty()) return false;
+        std::lock_guard<std::mutex> lock(mtx_);
+        auto it = hosts_.find(host);
+        if (it == hosts_.end()) return false;
+        if (now < it->second.until) {
+            isHardCooldown = (!it->second.rateLimited && it->second.consecutiveFails >= kHardCooldownThreshold);
+            until = it->second.until;
+            return true;
+        }
+        // Keep soft-failed entries across their 2-3s cooldown so subsequent failures
+        // escalate to the 1h hard ban; erase only after rate-limit, expired hard ban,
+        // or >= 5 minutes of no further failures.
+        if (it->second.rateLimited ||
+            it->second.consecutiveFails >= kHardCooldownThreshold ||
+            (now - it->second.lastFailAt) >= std::chrono::minutes(kSoftDecayMinutes)) {
+            hosts_.erase(it);
+        }
+        return false;
+    }
+
+    FailResult markFailed(const std::string& host, Clock::time_point now = Clock::now()) {
+        if (host.empty()) return {};
+        std::lock_guard<std::mutex> lock(mtx_);
+        auto& entry = hosts_[host];
+        entry.rateLimited = false;
+        entry.lastFailAt = now;
+        entry.consecutiveFails++;
+        int cooldownSec = 2;
+        if (entry.consecutiveFails == 2) {
+            cooldownSec = 3;
+        } else if (entry.consecutiveFails >= kHardCooldownThreshold) {
+            cooldownSec = kHardCooldownSec;
+        }
+        entry.until = now + std::chrono::seconds(cooldownSec);
+        return { cooldownSec, entry.consecutiveFails };
+    }
+
+    std::pair<int, int> markRateLimited(const std::string& host, int retryAfterSec,
+                                        Clock::time_point now = Clock::now()) {
+        if (host.empty()) return { 0, 0 };
+        std::lock_guard<std::mutex> lock(mtx_);
+        auto& entry = hosts_[host];
+        entry.rateLimited = true;
+        entry.lastFailAt = now;
+        entry.rateLimitFails++;
+        int cooldownSec = computeRateLimitCooldownSec(entry.rateLimitFails, retryAfterSec);
+        entry.until = now + std::chrono::seconds(cooldownSec);
+        return { cooldownSec, entry.rateLimitFails };
+    }
+
+    void markSuccess(const std::string& host) {
+        if (host.empty()) return;
+        std::lock_guard<std::mutex> lock(mtx_);
+        hosts_.erase(host);
+    }
+
+private:
+    std::mutex mtx_;
+    std::unordered_map<std::string, HostCooldownEntry> hosts_;
 };
 
 } // namespace net

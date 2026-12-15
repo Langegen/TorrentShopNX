@@ -273,4 +273,80 @@ inline std::vector<std::string> getFortheusersFallbackUrls(const std::string& or
     return urls;
 }
 
+// Mirror list for app release metadata check (GitHub Releases API vs catalog-data mirror).
+inline std::vector<std::string> getAppReleaseMetadataUrls(const std::string& primaryUrl) {
+    std::vector<std::string> urls;
+    if (primaryUrl.empty()) return urls;
+
+    const bool isDefaultRepo =
+        (primaryUrl.find("api.github.com/repos/Langegen/TorrentShopNX/releases/latest") != std::string::npos);
+    if (!isDefaultRepo) {
+        detail::appendUnique(urls, primaryUrl);
+        return urls;
+    }
+
+    const std::string gitlabMeta = std::string(kGitLabCatalogBaseUrl) + "app_release.json";
+    const std::string gitverseMeta = std::string(kGitVerseCatalogBaseUrl) + "app_release.json";
+
+    const auto pref = getMirrorPreference();
+    if (pref == MirrorPreference::GitLabMirror ||
+        (pref == MirrorPreference::Auto && getPreferChinaMirrors())) {
+        detail::appendUnique(urls, gitlabMeta);
+        detail::appendUnique(urls, gitverseMeta);
+        detail::appendUnique(urls, primaryUrl);
+    } else {
+        detail::appendUnique(urls, primaryUrl);
+        detail::appendUnique(urls, gitlabMeta);
+        detail::appendUnique(urls, gitverseMeta);
+    }
+    return urls;
+}
+
+// Mirror list for app update .nro binary download (direct GitHub, release proxies, GitLab/GitVerse mirrors).
+inline std::vector<std::string> getAppReleaseDownloadUrls(const std::string& primaryUrl) {
+    std::vector<std::string> urls;
+    if (primaryUrl.empty()) return urls;
+
+    const size_t lastSlash = primaryUrl.find_last_of("/\\");
+    std::string filename = (lastSlash != std::string::npos) ? primaryUrl.substr(lastSlash + 1) : primaryUrl;
+    const size_t qpos = filename.find('?');
+    if (qpos != std::string::npos) filename = filename.substr(0, qpos);
+
+    std::string ghProxy1;
+    std::string ghProxy2;
+    if (primaryUrl.rfind("https://github.com/", 0) == 0) {
+        ghProxy1 = "https://gh-proxy.com/" + primaryUrl;
+        ghProxy2 = "https://ghfast.top/" + primaryUrl;
+    }
+
+    std::string gitlabNro;
+    std::string gitverseNro;
+    if (primaryUrl.find("/Langegen/TorrentShopNX/") != std::string::npos &&
+        filename.size() >= 4 &&
+        filename.compare(filename.size() - 4, 4, ".nro") == 0) {
+        gitlabNro = std::string(kGitLabCatalogBaseUrl) + "releases/" + filename;
+        gitverseNro = std::string(kGitVerseCatalogBaseUrl) + "releases/" + filename;
+    }
+
+    const auto pref = getMirrorPreference();
+    const bool preferMirrorsFirst =
+        (pref == MirrorPreference::GitLabMirror) ||
+        (pref == MirrorPreference::Auto && getPreferChinaMirrors());
+
+    if (preferMirrorsFirst) {
+        detail::appendUnique(urls, gitlabNro);
+        detail::appendUnique(urls, gitverseNro);
+        detail::appendUnique(urls, ghProxy1);
+        detail::appendUnique(urls, ghProxy2);
+        detail::appendUnique(urls, primaryUrl);
+    } else {
+        detail::appendUnique(urls, primaryUrl);
+        detail::appendUnique(urls, ghProxy1);
+        detail::appendUnique(urls, ghProxy2);
+        detail::appendUnique(urls, gitlabNro);
+        detail::appendUnique(urls, gitverseNro);
+    }
+    return urls;
+}
+
 } // namespace catalog

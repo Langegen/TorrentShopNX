@@ -4259,6 +4259,12 @@ static void drain_incoming(torrentfs *t, u64 now) {
         mutexUnlock(&t->inc_q.lock);
         if (!have) break;
 
+        if (t->paused) {
+            if (utp) utp_nb_close((utp_nb_sess *)utp);
+            else if (fd >= 0) close(fd);
+            continue;
+        }
+
         uint32_t rip = uip;
         if (!utp) {
             struct sockaddr_in psa;
@@ -4997,11 +5003,15 @@ static void netloop_main(void *arg) {
                 t->last_choke = now;
                 choking_round(t, now);
             }
+            if (t->paused) {
+                t->last_progress_tick = now;
+                t->pool_exhausted = false;
+            }
             // Pool exhaustion: under the session target and no address left to
             // dial. Checked every 5 s; triggers an extra tracker announce at
             // most every 2 min (trackers cut the peer list of clients that
             // announce too often) and keeps the DHT searching hard.
-            if (now - t->last_exhaust_check > (u64)5 * t->freq) {
+            if (!t->paused && now - t->last_exhaust_check > (u64)5 * t->freq) {
                 t->last_exhaust_check = now;
                 t->pool_exhausted = t->st_live < t->live_target && !pool_has_ready(t, now);
                 if (t->pool_exhausted &&
@@ -5017,7 +5027,7 @@ static void netloop_main(void *arg) {
             }
             // Starvation signal for the background DHT: search more often so
             // the peer pool refills instead of waiting out the 15 s timer.
-            dht_bg_set_hungry((t->st_live < STARVED_LIVE || t->pool_exhausted) ? 1 : 0);
+            dht_bg_set_hungry((!t->paused && (t->st_live < STARVED_LIVE || t->pool_exhausted)) ? 1 : 0);
             drain_incoming(t, now); // sockets the shared listener accepted
 
             int live = 0, connecting = 0, utp_connecting = 0, bf_empty = 0;
@@ -5049,7 +5059,7 @@ static void netloop_main(void *arg) {
             // can exhaust its backoff budget and stall the stream.
             bool progress_stalled = (now - t->last_progress_tick > (u64)5 * t->freq);
             bool starving = (t->st_live == 0) || (few_peers && progress_stalled);
-            if (starving) {
+            if (!t->paused && starving) {
                 u64 pause_ticks = (t->starve_round <= 1) ? (u64)5 * t->freq :
                                   (t->starve_round == 2)  ? (u64)15 * t->freq :
                                   (t->starve_round == 3)  ? (u64)30 * t->freq :
@@ -5149,7 +5159,7 @@ static void netloop_main(void *arg) {
             // addresses) queued a uTP retry ahead of new dials, so the 24
             // slots sat on retries to dead peers while live=19 never grew.
             // Cap the uTP dials in flight.
-            if (dial_budget > 0 && utp_connecting < UTP_MAX_CONNECTING) {
+            if (!t->paused && dial_budget > 0 && utp_connecting < UTP_MAX_CONNECTING) {
                 peer_addr rpa;
                 int rp = take_utp_retry_peer(t, &rpa);
                 if (rp >= 0) {
@@ -5260,10 +5270,67 @@ static void netloop_main(void *arg) {
                     // The dropped blocks no longer count as held data.
                     t->st_blocks_have -= a->have_cnt;
                     if (t->st_blocks_have < 0) t->st_blocks_have = 0;
+                    if (t->aq_of_piece) t->aq_of_piece[a->idx] = -1;
                     a->idx = -1;                       // release slot + buffer
                     if (t->n_active_aq > 0) t->n_active_aq--;
                 }
                 mutexUnlock(&t->lock);
+            }
+
+            // Netloop-owned self-heal for the piece currently blocking the reader:
+            // previously done unsafely inside torrentfs_read() with global stall_secs,
+            // which raced aq[]/S[] and reset piece 0 every 1s once stalled.
+            {
+                int64_t rbp = __atomic_load_n(&t->read_blocked_piece, __ATOMIC_ACQUIRE);
+                if (!t->paused && rbp >= 0 && rbp < t->meta.piece_count && t->status) {
+                    aq_entry *a = aq_find(t, rbp);
+                    if (!a) {
+                        mutexLock(&t->lock);
+                        if (t->status[rbp] == PIECE_ACTIVE) {
+                            engine_log(ENGINE_LOG_WARN,
+                                       "[netloop] piece %lld orphaned in PIECE_ACTIVE, resetting to PIECE_NEEDED",
+                                       (long long)rbp);
+                            t->status[rbp] = PIECE_NEEDED;
+                        }
+                        mutexUnlock(&t->lock);
+                    } else if (a->have_cnt == 0 && active_unchoked > 0 &&
+                               now > a->last_deliver &&
+                               (now - a->last_deliver) >= (u64)15 * t->freq) {
+                        for (int i = 0; i < MAX_SESS; i++) {
+                            sess *s = &t->S[i];
+                            if (!s->active) continue;
+                            int keep = 0;
+                            for (int k = 0; k < s->req_n; k++) {
+                                if (s->req_piece[k] == rbp) {
+                                    int eb = s->req_block[k];
+                                    if (eb >= 0 && eb < a->nblocks) {
+                                        aq_req_dec(a, eb);
+                                        rb_clr(a, eb, i);
+                                    }
+                                } else {
+                                    if (keep != k) {
+                                        s->req_piece[keep] = s->req_piece[k];
+                                        s->req_block[keep] = s->req_block[k];
+                                        s->req_time[keep]  = s->req_time[k];
+                                    }
+                                    keep++;
+                                }
+                            }
+                            s->req_n = keep;
+                        }
+                        mutexLock(&t->lock);
+                        if (t->status[rbp] == PIECE_ACTIVE) {
+                            engine_log(ENGINE_LOG_WARN,
+                                       "[netloop] piece %lld stalled 15s with 0 blocks in aq (unchoked=%d), resetting to PIECE_NEEDED",
+                                       (long long)rbp, active_unchoked);
+                            t->status[rbp] = PIECE_NEEDED;
+                            if (t->aq_of_piece) t->aq_of_piece[rbp] = -1;
+                            a->idx = -1;
+                            if (t->n_active_aq > 0) t->n_active_aq--;
+                        }
+                        mutexUnlock(&t->lock);
+                    }
+                }
             }
 
             // Fill every unchoked session's request ring up to its nominal
@@ -6009,7 +6076,7 @@ int64_t torrentfs_read(torrentfs *tfs, int64_t offset, char *buf, int64_t nbytes
     // to land -- the installer then drains the piece as it arrives instead of
     // stalling at every 8 MB piece boundary. While we wait, tell the netloop
     // which piece gates us so free sessions that have it can join the claim.
-    tfs->read_blocked_piece = first;
+    __atomic_store_n(&tfs->read_blocked_piece, first, __ATOMIC_RELEASE);
     u64 wait_start = armGetSystemTick();
     u64 last_wd = wait_start;
     int64_t last_recv = tfs->st_bytes_recv;
@@ -6052,34 +6119,12 @@ int64_t torrentfs_read(torrentfs *tfs, int64_t offset, char *buf, int64_t nbytes
                     }
                 }
             }
-            // Self-heal if the needed piece is stuck in PIECE_ACTIVE
-            mutexLock(&tfs->lock);
-            if (first >= 0 && first < tfs->meta.piece_count && tfs->status) {
-                if (tfs->status[first] == PIECE_ACTIVE) {
-                    aq_entry *a = aq_find(tfs, first);
-                    if (!a) {
-                        engine_log(ENGINE_LOG_WARN,
-                                   "[read] piece %lld orphaned in PIECE_ACTIVE, resetting to PIECE_NEEDED",
-                                   (long long)first);
-                        tfs->status[first] = PIECE_NEEDED;
-                    } else if (stall_secs >= 10 && a->have_cnt == 0) {
-                        engine_log(ENGINE_LOG_WARN,
-                                   "[read] piece %lld stalled 10s with 0 blocks in aq, resetting to PIECE_NEEDED",
-                                   (long long)first);
-                        tfs->status[first] = PIECE_NEEDED;
-                        a->idx = -1;
-                        if (tfs->aq_of_piece) tfs->aq_of_piece[first] = -1;
-                        if (tfs->n_active_aq > 0) tfs->n_active_aq--;
-                    }
-                }
-            }
-            mutexUnlock(&tfs->lock);
             // Return 0 after 45s of complete stall (when not paused) so the caller's retry/timeout logic can run
             if (!tfs->paused && stall_secs >= 45 && (now - wait_start) / tfs->freq >= 45) {
                 engine_log(ENGINE_LOG_WARN,
                            "[read] stall timeout waiting for piece %lld block %d (stall=%llus, live=%d)",
                            (long long)first, b0, (unsigned long long)stall_secs, tfs->st_live);
-                tfs->read_blocked_piece = -1;
+                __atomic_store_n(&tfs->read_blocked_piece, -1, __ATOMIC_RELEASE);
                 // STALL RECOVERY: Reset dead peer sessions so the engine drops stale sockets and re-dials fresh peers
                 tfs->reset_sessions = true;
                 tfs->announce_now = true;
@@ -6087,7 +6132,7 @@ int64_t torrentfs_read(torrentfs *tfs, int64_t offset, char *buf, int64_t nbytes
             }
         }
     }
-    tfs->read_blocked_piece = -1;
+    __atomic_store_n(&tfs->read_blocked_piece, -1, __ATOMIC_RELEASE);
     if (tfs->stop || tfs->cancel_reader) return -1;
     double waited = (double)(armGetSystemTick() - wait_start) / tfs->freq;
     if (waited > 5.0) {

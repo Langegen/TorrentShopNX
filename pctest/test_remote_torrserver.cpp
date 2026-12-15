@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -38,6 +39,8 @@ namespace fs = std::filesystem;
 namespace util {
 void cpuBoostBegin() {}
 void cpuBoostEnd() {}
+void backgroundBoostBegin() {}
+void backgroundBoostEnd() {}
 } // namespace util
 
 extern "C" NVGcolor nvgRGBA(unsigned char r, unsigned char g, unsigned char b, unsigned char a) {
@@ -106,6 +109,7 @@ struct MockTorrServerState {
     bool require_auth = false;
     std::string expected_auth_header;
     std::string last_auth_header;
+    std::string custom_list_response;
     bool removed = false;
 };
 
@@ -318,6 +322,11 @@ int main() {
             return;
         }
         if (req.body.find("\"action\":\"list\"") != std::string::npos) {
+            if (!state.custom_list_response.empty()) {
+                res.status = 200;
+                res.set_content(state.custom_list_response, "application/json");
+                return;
+            }
             const std::string stats = buildFileStatsJson(state);
             res.status = 200;
             res.set_content(
@@ -751,6 +760,67 @@ int main() {
         }
         check(resolved && rplan.indices == std::vector<int>({2, 3}),
               "catalog::retro::planLayout preserves exact 1-based indices (2, 3)");
+    }
+
+    // -------------------------------------------------------------------------
+    // Test 5: FluxTorrent / third-party TorrServer preloaded_bytes & connected_seeders
+    // -------------------------------------------------------------------------
+    {
+        torrent::TorrentManager tm;
+        tm.setServerUrl(base_url);
+
+        // Case A: FluxTorrent 100% complete (no progress / loaded_size / bytes_read_*)
+        {
+            std::lock_guard<std::mutex> lk(state.mtx);
+            state.custom_list_response =
+                "[{\"hash\":\"" + state.hash + "\",\"name\":\"Flux Complete\",\"stat\":4,"
+                "\"stat_string\":\"Torrent working\",\"torrent_size\":3200000000,"
+                "\"preloaded_bytes\":3200000000,\"connected_seeders\":7,"
+                "\"active_peers\":2,\"total_peers\":11}]";
+        }
+        auto listA = tm.getTorrentList();
+        check(listA.size() == 1 &&
+                  listA[0].percent_done >= 0.999f &&
+                  listA[0].loaded_size == 3200000000ULL &&
+                  listA[0].torrent_size == 3200000000ULL &&
+                  listA[0].seeds == 7 &&
+                  listA[0].peers == 2 &&
+                  listA[0].known_peers == 11,
+              "FluxTorrent 100% task uses preloaded_bytes and connected_seeders fallback");
+
+        // Case B: FluxTorrent 50% partial
+        {
+            std::lock_guard<std::mutex> lk(state.mtx);
+            state.custom_list_response =
+                "[{\"hash\":\"" + state.hash + "\",\"name\":\"Flux Partial\",\"stat\":4,"
+                "\"stat_string\":\"Torrent working\",\"torrent_size\":2000,"
+                "\"preloaded_bytes\":1000,\"connected_seeders\":3}]";
+        }
+        auto listB = tm.getTorrentList();
+        check(listB.size() == 1 &&
+                  std::fabs(listB[0].percent_done - 0.5f) < 0.001f &&
+                  listB[0].loaded_size == 1000ULL,
+              "FluxTorrent 50% task computes 0.5 progress from preloaded_bytes");
+
+        // Case C: Real TorrServer MatriX regression (loaded_size=0 with non-zero preloaded_bytes)
+        {
+            std::lock_guard<std::mutex> lk(state.mtx);
+            state.custom_list_response =
+                "[{\"hash\":\"" + state.hash + "\",\"name\":\"MatriX Preload\",\"stat\":4,"
+                "\"stat_string\":\"Torrent working\",\"torrent_size\":1073741824,"
+                "\"loaded_size\":0,\"preloaded_bytes\":16777216,\"active_seeds\":4}]";
+        }
+        auto listC = tm.getTorrentList();
+        check(listC.size() == 1 &&
+                  listC[0].percent_done == 0.0f &&
+                  listC[0].loaded_size == 0ULL &&
+                  listC[0].seeds == 4,
+              "Real TorrServer MatriX with loaded_size=0 ignores preloaded_bytes buffer");
+
+        {
+            std::lock_guard<std::mutex> lk(state.mtx);
+            state.custom_list_response.clear();
+        }
     }
 
     svr.stop();

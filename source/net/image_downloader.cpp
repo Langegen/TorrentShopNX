@@ -211,25 +211,13 @@ std::string ImageDownloader::extractHost(const std::string& url) {
 bool ImageDownloader::isHostInCooldown(const std::string& host, bool& isHardCooldown, std::chrono::steady_clock::time_point& until) {
     isHardCooldown = false;
     if (host.empty()) return false;
+    auto now = std::chrono::steady_clock::now();
     if (isKnownBlockedHost(host)) {
         isHardCooldown = true;
-        until = std::chrono::steady_clock::now() + std::chrono::hours(24);
+        until = now + std::chrono::hours(24);
         return true;
     }
-    std::lock_guard<std::mutex> lock(failedHostsMutex_);
-    auto it = failedHosts_.find(host);
-    if (it == failedHosts_.end()) return false;
-    auto now = std::chrono::steady_clock::now();
-    if (now < it->second.until) {
-        isHardCooldown = (!it->second.rateLimited && it->second.consecutiveFails >= 3);
-        until = it->second.until;
-        return true;
-    }
-    // Cooldown expired
-    if (it->second.rateLimited || it->second.consecutiveFails < 3) {
-        failedHosts_.erase(it);
-    }
-    return false;
+    return hostCooldowns_.isInCooldown(host, now, isHardCooldown, until);
 }
 
 bool ImageDownloader::isHostInCooldown(const std::string& host) {
@@ -240,39 +228,20 @@ bool ImageDownloader::isHostInCooldown(const std::string& host) {
 
 void ImageDownloader::markHostFailed(const std::string& host) {
     if (host.empty()) return;
-    std::lock_guard<std::mutex> lock(failedHostsMutex_);
-    auto& entry = failedHosts_[host];
-    entry.rateLimited = false;
-    entry.consecutiveFails++;
-    // Transient failure: short cooldown 2s (or 3s on 2nd fail).
-    // Hard failure (3+ consecutive fails): host is confirmed dead/blocked (e.g. 90DNS), cooldown 1 hour.
-    int cooldownSec = 2;
-    if (entry.consecutiveFails == 2) {
-        cooldownSec = 3;
-    } else if (entry.consecutiveFails >= 3) {
-        cooldownSec = 3600;
-    }
-    entry.until = std::chrono::steady_clock::now() + std::chrono::seconds(cooldownSec);
+    auto res = hostCooldowns_.markFailed(host);
     util::logLine("ImageDownloader: marked host " + host + " in cooldown for " +
-                  std::to_string(cooldownSec) + "s (consecutive fails=" + std::to_string(entry.consecutiveFails) + ")");
+                  std::to_string(res.cooldownSec) + "s (consecutive fails=" + std::to_string(res.consecutiveFails) + ")");
 }
 
 void ImageDownloader::markHostRateLimited(const std::string& host, int retryAfterSec) {
     if (host.empty()) return;
-    std::lock_guard<std::mutex> lock(failedHostsMutex_);
-    auto& entry = failedHosts_[host];
-    entry.rateLimited = true;
-    entry.rateLimitFails++;
-    int cooldownSec = computeRateLimitCooldownSec(entry.rateLimitFails, retryAfterSec);
-    entry.until = std::chrono::steady_clock::now() + std::chrono::seconds(cooldownSec);
+    auto res = hostCooldowns_.markRateLimited(host, retryAfterSec);
     util::logLine("ImageDownloader: rate-limited host " + host + " for " +
-                  std::to_string(cooldownSec) + "s (count=" + std::to_string(entry.rateLimitFails) + ")");
+                  std::to_string(res.first) + "s (count=" + std::to_string(res.second) + ")");
 }
 
 void ImageDownloader::markHostSuccess(const std::string& host) {
-    if (host.empty()) return;
-    std::lock_guard<std::mutex> lock(failedHostsMutex_);
-    failedHosts_.erase(host);
+    hostCooldowns_.markSuccess(host);
 }
 
 int ImageDownloader::calculatePriority(const ImageTask& task, int focusRow, int focusCol) const {
@@ -688,9 +657,18 @@ void ImageDownloader::workerLoop() {
                 }
 
                 // Limit concurrent HTTP cover fetches to 2 while a game download is active.
-                if (activeHttpFetches_.load(std::memory_order_relaxed) >= 2 && isDownloadActive()) {
-                    cv_.wait_for(lock, std::chrono::milliseconds(100));
-                    continue;
+                if (activeHttpFetches_.load(std::memory_order_relaxed) >= 2) {
+                    // Never invoke an external callback while holding queueMutex_.
+                    lock.unlock();
+                    const bool downloadActive = isDownloadActive();
+                    lock.lock();
+
+                    if (!running_.load() || g_appExiting.load()) break;
+                    if (paused_.load() || tasks_.empty()) continue;
+                    if (downloadActive && activeHttpFetches_.load(std::memory_order_relaxed) >= 2) {
+                        cv_.wait_for(lock, std::chrono::milliseconds(100));
+                        continue;
+                    }
                 }
 
                 if (needsSort_.exchange(false, std::memory_order_acq_rel)) {
@@ -822,10 +800,6 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
     if (g_appExiting.load()) return;
 
     if (res.status_code == 200 && !res.body.empty()) {
-        if (!host.empty()) {
-            markHostSuccess(host);
-        }
-
         std::string bodyToDisplay = std::move(res.body);
 
         int dw = 0, dh = 0, dcomp = 0;
@@ -922,7 +896,6 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
             }
         }
 
-        perf::imageLoaded(msSince(task.enqueuedAt), false);
         if (!rgba) {
             rgba = stbi_load_from_memory(
                 reinterpret_cast<const stbi_uc*>(bodyToDisplay.data()),
@@ -931,9 +904,29 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
             );
         }
 
-        uploadRgbaToImage(task, rgba, dw, dh);
+        if (rgba && dw > 0 && dh > 0) {
+            if (!host.empty()) {
+                markHostSuccess(host);
+            }
+            perf::imageLoaded(msSince(task.enqueuedAt), false);
+            uploadRgbaToImage(task, rgba, dw, dh);
+        } else {
+            if (rgba) stbi_image_free(rgba);
+            util::logLine("ImageDownloader: invalid image payload (HTTP 200, bytes=" +
+                          std::to_string(bodyToDisplay.size()) + ") url=" + task.url);
+            notFoundCache_.insert(task.url);
+            if (tryAdvanceFallback(task)) {
+                if (!task.token || !*task.token) return;
+                util::logLine("ImageDownloader: switching to fallback " + task.url);
+                enqueueNetworkTask(std::move(task));
+                return;
+            }
+            setPlaceholderOnUi(task);
+        }
     } else {
-        const std::string bodySummary = util::summarizeHttpErrorBody(res.body);
+        const std::string bodySummary = (res.status_code == 404 || res.status_code == 410)
+            ? std::string()
+            : util::summarizeHttpErrorBody(res.body);
         util::logLine("ImageDownloader: HTTP fetch failed, code=" + std::to_string(res.status_code) +
                       (bodySummary.empty() ? std::string() : (" (" + bodySummary + ")")) +
                       " url=" + task.url);
@@ -957,9 +950,10 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
             return;
         }
 
-        // If it was a network timeout / connection error (code == 0) and we haven't exhausted retries,
-        // retry the task instead of giving up immediately (skip retrying known blocked hosts).
-        if (res.status_code == 0 && !isKnownBlockedHost(host) && task.retryCount < 2) {
+        // If it was a transient network error (code == 0) and we haven't exhausted retries,
+        // retry the task instead of giving up immediately (skip known blocked hosts and DNS/SSL failures).
+        if (res.status_code == 0 && !isKnownBlockedHost(host) &&
+            !isNonTransientImageCurlError(res.curl_code) && task.retryCount < 2) {
             task.retryCount++;
             util::logLine("ImageDownloader: transient error for " + task.url + ", will retry (attempt " +
                           std::to_string(task.retryCount) + "/2)");

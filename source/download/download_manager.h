@@ -347,6 +347,7 @@ private:
     // the release are stopped. `slow`: done by the slow-release check.
     bool requeueRelease(size_t index, bool slow);
     bool hasOtherActiveWork(size_t index = static_cast<size_t>(-1)) const;
+    bool hasActiveSiblingTorrentHash(size_t skip_index, const std::string& hash) const;
     // Clears what a run left on the item so it can start again from the queue.
     void resetItemForQueue(DownloadItem& item);
     // Moves the active item's release to the end of the queue when the time

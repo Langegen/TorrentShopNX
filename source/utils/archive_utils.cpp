@@ -942,7 +942,7 @@ bool extractArchive(
     std::string& outError,
     PathTransformFn pathTransform
 ) {
-    ScopedCpuBoost boostGuard; // raises CPU to 1785 MHz and prevents auto-sleep!
+    ScopedBackgroundCpuBoost boostGuard; // prevents auto-sleep and boosts CPU when UI is idle
     ExtractionJournal journal;  // removes what this extraction created if it fails
 
     // 7z archives try 7-Zip SDK decoder first (supports all ARM64/ARM/x86 BCJ, BCJ2, PPMd codecs)
@@ -994,7 +994,7 @@ bool extractArchiveFromSource(
         return false;
     }
 
-    ScopedCpuBoost boostGuard; // raises CPU to 1785 MHz and prevents auto-sleep!
+    ScopedBackgroundCpuBoost boostGuard; // prevents auto-sleep and boosts CPU when UI is idle
     ExtractionJournal journal;  // removes what this extraction created if it fails
 
     // The 7z header (start + tail of the stream) is checked first; an archive no
@@ -1034,7 +1034,7 @@ bool extractSingleFileFromArchive(
     std::shared_ptr<std::atomic<bool>> cancelToken,
     std::string& outError
 ) {
-    ScopedCpuBoost boostGuard;
+    ScopedBackgroundCpuBoost boostGuard;
     ExtractionJournal journal;
     bool ok = extractLibarchiveInternal(archivePath, nullptr, 0, destinationDir, innerFilePath, progressCb, cancelToken, nullptr, outError, 0, 0, nullptr, &journal);
     if (!ok) journal.rollback();
@@ -1050,7 +1050,7 @@ bool createZipArchive(
     std::string& outError,
     bool store_only
 ) {
-    ScopedCpuBoost boostGuard;
+    ScopedBackgroundCpuBoost boostGuard;
     if (sourcePaths.empty()) {
         outError = "No source files specified";
         return false;

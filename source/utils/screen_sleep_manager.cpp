@@ -38,13 +38,21 @@ void ScreenSleepManager::init() {
 void ScreenSleepManager::shutdown() {
     if (!initialized_) return;
     turnOnScreen();
+    updateUiIdleBoost(false);
     brls::Application::setInputInterceptor(nullptr);
     initialized_ = false;
     util::logLine("ScreenSleepManager: shut down");
 }
 
+void ScreenSleepManager::updateUiIdleBoost(bool idle) {
+    if (uiIdleForBoost_ == idle) return;
+    uiIdleForBoost_ = idle;
+    util::setUiIdleForCpuBoost(idle);
+}
+
 void ScreenSleepManager::resetActivity() {
     lastActivityTime_ = std::chrono::steady_clock::now();
+    updateUiIdleBoost(false);
 }
 
 bool ScreenSleepManager::isScreenOff() const {
@@ -55,6 +63,7 @@ void ScreenSleepManager::turnOffScreen(bool manual) {
     if (isScreenOff()) return;
 
     util::setBacklightOff(true);
+    updateUiIdleBoost(true);
     state_ = ScreenState::SCREEN_OFF_COOLDOWN;
     screenOffTime_ = std::chrono::steady_clock::now();
     hadActiveDownloads_ = (ui::DownloadManager::instance().getActiveDownloadsCount() > 0);
@@ -70,6 +79,7 @@ void ScreenSleepManager::turnOnScreen() {
     state_ = ScreenState::ACTIVE;
     lastActivityTime_ = std::chrono::steady_clock::now();
     hadActiveDownloads_ = false;
+    updateUiIdleBoost(false);
     util::logLine("ScreenSleepManager: screen turned ON directly to ACTIVE");
 }
 
@@ -111,6 +121,12 @@ bool ScreenSleepManager::handleInput(const brls::ControllerState& controller,
         case ScreenState::ACTIVE: {
             if (userActive) {
                 lastActivityTime_ = now;
+                updateUiIdleBoost(false);
+            } else {
+                const auto idleMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastActivityTime_).count();
+                if (idleMs >= 5000) {
+                    updateUiIdleBoost(true);
+                }
             }
 
             // Check auto-dim timeout during active downloads
@@ -129,6 +145,7 @@ bool ScreenSleepManager::handleInput(const brls::ControllerState& controller,
         }
 
         case ScreenState::SCREEN_OFF_COOLDOWN: {
+            updateUiIdleBoost(true);
             // Must wait at least 500ms AND wait until user has completely released all buttons/touches/sticks
             auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - screenOffTime_).count();
             if (elapsedMs >= 500 && !userActive) {
@@ -148,16 +165,19 @@ bool ScreenSleepManager::handleInput(const brls::ControllerState& controller,
             // 2. Wake up on any user input (button, stick, or touch)
             if (userActive) {
                 util::setBacklightOff(false);
+                updateUiIdleBoost(false);
                 wakeTime_ = now;
                 state_ = ScreenState::WAKING_UP;
                 util::logLine("ScreenSleepManager: wake-up triggered by user input, consuming initial press");
                 return true; // Consume the wake-up press!
             }
 
+            updateUiIdleBoost(true);
             return true; // Swallow frame while screen is off
         }
 
         case ScreenState::WAKING_UP: {
+            updateUiIdleBoost(false);
             // Must wait at least 300ms AND wait until user has completely released the wake-up button/touch/stick
             auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - wakeTime_).count();
             if (elapsedMs >= 300 && !userActive) {

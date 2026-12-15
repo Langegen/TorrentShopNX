@@ -110,13 +110,6 @@ private:
     void reprioritizeQueueLocked();
     void enqueueNetworkTask(ImageTask task);
 
-    struct HostCooldownInfo {
-        std::chrono::steady_clock::time_point until;
-        int consecutiveFails = 0;
-        int rateLimitFails = 0;
-        bool rateLimited = false;
-    };
-
     bool isHostInCooldown(const std::string& host, bool& isHardCooldown, std::chrono::steady_clock::time_point& until);
     bool isHostInCooldown(const std::string& host);
     void markHostFailed(const std::string& host);
@@ -143,8 +136,7 @@ private:
     std::atomic<bool> needsSort_{false};
     ActiveCheckFn activeCheck_;
 
-    std::mutex failedHostsMutex_;
-    std::unordered_map<std::string, HostCooldownInfo> failedHosts_;
+    HostCooldownTracker hostCooldowns_;
     NotFoundUrlCache notFoundCache_;
 };
 

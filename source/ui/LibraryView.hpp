@@ -8,6 +8,7 @@
 #include <atomic>
 #include <ctime>
 #include <functional>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 #include <string>
@@ -125,7 +126,7 @@ public:
     ~LibraryView();
     void onContentAvailable() override;
     void willAppear(bool resetState = false) override;
-    void willDisappear(bool resetState = false) override;
+    void onPause() override;
     void onResume() override;
 
     void scanForUpdates();
@@ -152,6 +153,13 @@ public:
     BRLS_BIND(brls::Label, consoleSdkHint, "consoleSdkHint");
 
 private:
+    struct ListPosition {
+        brls::IndexPath path;
+        std::string key;
+        float viewportY;
+    };
+    std::optional<ListPosition> currentListPosition();
+    std::optional<ListPosition> returnPosition_;
     void refreshAfterReturn(unsigned attempts);
     bool needsRefreshOnReturn_ = false;
     std::vector<LibraryItem> rawItems_;

@@ -24,6 +24,8 @@ std::atomic<bool> g_appExiting{false};
 namespace util {
 void cpuBoostBegin() {}
 void cpuBoostEnd() {}
+void backgroundBoostBegin() {}
+void backgroundBoostEnd() {}
 }
 
 static int s_fail = 0;

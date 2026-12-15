@@ -10,6 +10,7 @@ namespace net {
 
 struct HttpResponse {
     int status_code = 0;
+    int curl_code = 0;
     std::string headers;
     std::string body;
 };

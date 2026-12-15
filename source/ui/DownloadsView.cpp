@@ -51,12 +51,6 @@ bool isSwitchInstallItem(const download::DownloadItem& item) {
     return util::isGamePackage(package_name);
 }
 
-std::string installModeLabel(int mode) {
-    if (mode == 0) return "app/downloads/mode_resume"_i18n;
-    if (mode == 1) return "app/downloads/mode_stream"_i18n;
-    return "";
-}
-
 std::string getDownloadFileName(const download::DownloadItem& item) {
     std::string name = item.forced_stream_name;
     if (name.empty()) name = item.preload_stream_name;
@@ -96,7 +90,41 @@ void openDownloadsFolderForItem(const download::DownloadItem& item) {
 
 static void showPeerInspector(const download::DownloadItem& item);
 
-// DOWNLOADCELL IMPLEMENTATION
+// DOWNLOADCELL & DOWNLOADCOMPONENTCELL IMPLEMENTATION
+static brls::View* nextDownloadRecyclerCellFocus(brls::RecyclerCell* self, brls::FocusDirection direction) {
+    auto* contentBox = dynamic_cast<brls::Box*>(self->getParent());
+    if (!contentBox) return nullptr;
+
+    auto* recycler = dynamic_cast<brls::RecyclerFrame*>(contentBox->getParent());
+
+    int currentRow = self->getIndexPath().row;
+    int targetRow = (direction == brls::FocusDirection::DOWN) ? (currentRow + 1) : (currentRow - 1);
+
+    if (targetRow < 0) return nullptr;
+    if (recycler && recycler->getDataSource() &&
+        targetRow >= recycler->getDataSource()->numberOfRows(recycler, 0)) {
+        return nullptr;
+    }
+
+    auto findTargetCell = [contentBox, targetRow]() -> brls::RecyclerCell* {
+        for (auto* child : contentBox->getChildren()) {
+            auto* cell = dynamic_cast<brls::RecyclerCell*>(child);
+            if (cell && cell->getIndexPath().row == targetRow) {
+                return cell;
+            }
+        }
+        return nullptr;
+    };
+
+    brls::RecyclerCell* targetCell = findTargetCell();
+    if (!targetCell && recycler) {
+        recycler->selectRowAt(brls::IndexPath(0, targetRow), false);
+        targetCell = findTargetCell();
+    }
+
+    return targetCell ? targetCell->getDefaultFocus() : nullptr;
+}
+
 DownloadCell::DownloadCell() {
     this->inflateFromXMLRes("xml/download_cell.xml");
     if (headerBox) {
@@ -119,135 +147,215 @@ brls::View* DownloadCell::getDefaultFocus() {
     return brls::RecyclerCell::getDefaultFocus();
 }
 
-brls::View* DownloadCell::getNextCellFocus(brls::FocusDirection direction) {
-    auto* contentBox = dynamic_cast<brls::Box*>(this->getParent());
-    if (!contentBox) return nullptr;
-
-    auto* recycler = dynamic_cast<brls::RecyclerFrame*>(contentBox->getParent());
-
-    int currentRow = this->getIndexPath().row;
-    int targetRow = (direction == brls::FocusDirection::DOWN) ? (currentRow + 1) : (currentRow - 1);
-
-    if (targetRow < 0) return nullptr;
-    if (recycler && recycler->getDataSource() &&
-        targetRow >= recycler->getDataSource()->numberOfRows(recycler, 0)) {
-        return nullptr;
+brls::View* DownloadCell::getNextFocus(brls::FocusDirection direction, brls::View* currentView) {
+    if ((direction == brls::FocusDirection::DOWN || direction == brls::FocusDirection::UP) &&
+        currentView == headerBox) {
+        return nextDownloadRecyclerCellFocus(this, direction);
     }
+    return brls::RecyclerCell::getNextFocus(direction, currentView);
+}
 
-    DownloadCell* targetCell = nullptr;
-    for (auto* child : contentBox->getChildren()) {
-        auto* cell = dynamic_cast<DownloadCell*>(child);
-        if (cell && cell->getIndexPath().row == targetRow) {
-            targetCell = cell;
-            break;
-        }
-    }
+DownloadComponentCell::DownloadComponentCell() {
+    constexpr float kCompBarWidth = 160.0f;
 
-    if (!targetCell && recycler) {
-        recycler->selectRowAt(brls::IndexPath(0, targetRow), false);
-        for (auto* child : contentBox->getChildren()) {
-            auto* cell = dynamic_cast<DownloadCell*>(child);
-            if (cell && cell->getIndexPath().row == targetRow) {
-                targetCell = cell;
-                break;
-            }
-        }
-    }
+    this->setAxis(brls::Axis::COLUMN);
+    this->setFocusable(false);
+    this->setHeight(62.0f);
+    this->setPaddingLeft(15.0f);
+    this->setPaddingRight(15.0f);
 
-    if (!targetCell) return nullptr;
+    rowBox = new brls::Box();
+    rowBox->setAxis(brls::Axis::ROW);
+    rowBox->setAlignItems(brls::AlignItems::CENTER);
+    rowBox->setHeight(58.0f);
+    rowBox->setCornerRadius(6.0f);
+    rowBox->setPadding(6.0f, 10.0f, 6.0f, 10.0f);
+    rowBox->setMarginBottom(4.0f);
+    rowBox->setFocusable(true);
+    rowBox->addGestureRecognizer(new brls::TapGestureRecognizer(rowBox));
 
-    if (direction == brls::FocusDirection::DOWN) {
-        if (targetCell->headerBox && targetCell->headerBox->isFocusable() &&
-            targetCell->headerBox->getVisibility() == brls::Visibility::VISIBLE) {
-            return targetCell->headerBox;
-        }
-        return targetCell->getDefaultFocus();
-    } else {
-        if (targetCell->componentsBox &&
-            targetCell->componentsBox->getVisibility() == brls::Visibility::VISIBLE &&
-            !targetCell->componentsBox->getChildren().empty()) {
-            for (int k = static_cast<int>(targetCell->componentsBox->getChildren().size()) - 1; k >= 0; --k) {
-                auto* rowChild = targetCell->componentsBox->getChildren()[k];
-                if (rowChild->isFocusable() && rowChild->getVisibility() == brls::Visibility::VISIBLE) {
-                    return rowChild;
-                }
-            }
-        }
-        if (targetCell->headerBox && targetCell->headerBox->isFocusable() &&
-            targetCell->headerBox->getVisibility() == brls::Visibility::VISIBLE) {
-            return targetCell->headerBox;
-        }
-        return targetCell->getDefaultFocus();
+    // 0. Left Info Box (fixed width 290px): [Badge] [Name] [SDK pill]
+    auto* infoBox = new brls::Box();
+    infoBox->setAxis(brls::Axis::ROW);
+    infoBox->setAlignItems(brls::AlignItems::CENTER);
+    infoBox->setWidth(290.0f);
+    infoBox->setShrink(0.0f);
+    infoBox->setMarginRight(10.0f);
+
+    badgeBox = new brls::Box();
+    badgeBox->setWidth(48.0f);
+    badgeBox->setHeight(22.0f);
+    badgeBox->setJustifyContent(brls::JustifyContent::CENTER);
+    badgeBox->setAlignItems(brls::AlignItems::CENTER);
+    badgeBox->setCornerRadius(4.0f);
+    badgeBox->setMarginRight(8.0f);
+    badgeLabel = new brls::Label();
+    badgeLabel->setFontSize(13.0f);
+    badgeLabel->setHorizontalAlign(brls::HorizontalAlign::CENTER);
+    badgeLabel->setSingleLine(true);
+    badgeBox->addView(badgeLabel);
+    infoBox->addView(badgeBox);
+
+    nameLabel = new brls::Label();
+    nameLabel->setFontSize(14.0f);
+    nameLabel->setSingleLine(true);
+    nameLabel->setGrow(1.0f);
+    nameLabel->setShrink(1.0f);
+    nameLabel->setMarginRight(6.0f);
+    infoBox->addView(nameLabel);
+
+    sdkPill = new brls::Box();
+    sdkPill->setCornerRadius(4.0f);
+    sdkPill->setPadding(2.0f, 5.0f, 2.0f, 5.0f);
+    sdkPill->setVisibility(brls::Visibility::GONE);
+    sdkPillLabel = new brls::Label();
+    sdkPillLabel->setFontSize(13.0f);
+    sdkPillLabel->setSingleLine(true);
+    sdkPill->addView(sdkPillLabel);
+    infoBox->addView(sdkPill);
+    rowBox->addView(infoBox);
+
+    // 1. Middle Progress Column (grow 1.0)
+    auto* progCol = new brls::Box();
+    progCol->setAxis(brls::Axis::COLUMN);
+    progCol->setJustifyContent(brls::JustifyContent::CENTER);
+    progCol->setGrow(1.0f);
+    progCol->setShrink(1.0f);
+    progCol->setMarginRight(12.0f);
+
+    summaryRow = new brls::Box();
+    summaryRow->setAxis(brls::Axis::ROW);
+    summaryRow->setAlignItems(brls::AlignItems::CENTER);
+    summaryRow->setWidthPercentage(100.0f);
+    summaryTxt = new brls::Label();
+    summaryTxt->setFontSize(14.0f);
+    summaryTxt->setSingleLine(true);
+    summaryTxt->setGrow(1.0f);
+    summaryTxt->setShrink(1.0f);
+    summaryRow->addView(summaryTxt);
+    progCol->addView(summaryRow);
+
+    dlRow = new brls::Box();
+    dlRow->setAxis(brls::Axis::ROW);
+    dlRow->setAlignItems(brls::AlignItems::CENTER);
+    dlRow->setWidthPercentage(100.0f);
+    dlRow->setMarginBottom(2.0f);
+    dlLbl = new brls::Label();
+    dlLbl->setFontSize(14.0f);
+    dlLbl->setWidth(120.0f);
+    dlLbl->setShrink(0.0f);
+    dlLbl->setSingleLine(true);
+    dlBarBg = new brls::Box();
+    dlBarBg->setWidth(kCompBarWidth);
+    dlBarBg->setShrink(0.0f);
+    dlBarBg->setHeight(6.0f);
+    dlBarBg->setCornerRadius(3.0f);
+    dlBarBg->setBackgroundColor(nvgRGB(50, 50, 50));
+    dlBar = new brls::Box();
+    dlBar->setWidth(0.0f);
+    dlBar->setHeight(6.0f);
+    dlBar->setCornerRadius(3.0f);
+    dlBar->setBackgroundColor(nvgRGB(76, 175, 80));
+    dlBarBg->addView(dlBar);
+    dlTxt = new brls::Label();
+    dlTxt->setFontSize(14.0f);
+    dlTxt->setMarginLeft(10.0f);
+    dlTxt->setGrow(1.0f);
+    dlTxt->setShrink(1.0f);
+    dlTxt->setSingleLine(true);
+    dlRow->addView(dlLbl);
+    dlRow->addView(dlBarBg);
+    dlRow->addView(dlTxt);
+    progCol->addView(dlRow);
+
+    instRow = new brls::Box();
+    instRow->setAxis(brls::Axis::ROW);
+    instRow->setAlignItems(brls::AlignItems::CENTER);
+    instRow->setWidthPercentage(100.0f);
+    instLbl = new brls::Label();
+    instLbl->setFontSize(14.0f);
+    instLbl->setWidth(120.0f);
+    instLbl->setShrink(0.0f);
+    instLbl->setSingleLine(true);
+    instBarBg = new brls::Box();
+    instBarBg->setWidth(kCompBarWidth);
+    instBarBg->setShrink(0.0f);
+    instBarBg->setHeight(6.0f);
+    instBarBg->setCornerRadius(3.0f);
+    instBarBg->setBackgroundColor(nvgRGB(50, 50, 50));
+    instBar = new brls::Box();
+    instBar->setWidth(0.0f);
+    instBar->setHeight(6.0f);
+    instBar->setCornerRadius(3.0f);
+    instBarBg->addView(instBar);
+    instTxt = new brls::Label();
+    instTxt->setFontSize(14.0f);
+    instTxt->setMarginLeft(10.0f);
+    instTxt->setGrow(1.0f);
+    instTxt->setShrink(1.0f);
+    instTxt->setSingleLine(true);
+    instRow->addView(instLbl);
+    instRow->addView(instBarBg);
+    instRow->addView(instTxt);
+    progCol->addView(instRow);
+
+    rowBox->addView(progCol);
+
+    // 2. Right Status & Time Column (fixed 155px, vertical stack)
+    auto* statusCol = new brls::Box();
+    statusCol->setAxis(brls::Axis::COLUMN);
+    statusCol->setAlignItems(brls::AlignItems::FLEX_END);
+    statusCol->setJustifyContent(brls::JustifyContent::CENTER);
+    statusCol->setWidth(155.0f);
+    statusCol->setShrink(0.0f);
+
+    compStatusLabel = new brls::Label();
+    compStatusLabel->setFontSize(14.0f);
+    compStatusLabel->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
+    compStatusLabel->setSingleLine(true);
+    statusCol->addView(compStatusLabel);
+
+    compTimeLabel = new brls::Label();
+    compTimeLabel->setFontSize(14.0f);
+    compTimeLabel->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
+    compTimeLabel->setSingleLine(true);
+    compTimeLabel->setMarginTop(2.0f);
+    statusCol->addView(compTimeLabel);
+
+    compModeLabel = new brls::Label();
+    compModeLabel->setFontSize(12.0f);
+    compModeLabel->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
+    compModeLabel->setSingleLine(true);
+    compModeLabel->setMarginTop(2.0f);
+    statusCol->addView(compModeLabel);
+
+    rowBox->addView(statusCol);
+    this->addView(rowBox);
+}
+
+DownloadComponentCell* DownloadComponentCell::create() {
+    return new DownloadComponentCell();
+}
+
+void DownloadComponentCell::clearRowActions() {
+    if (!rowBox) return;
+    while (!rowBox->getActions().empty()) {
+        rowBox->unregisterAction(rowBox->getActions().front()->getIdentifier());
     }
 }
 
-brls::View* DownloadCell::getNextFocus(brls::FocusDirection direction, brls::View* currentView) {
-    if (direction == brls::FocusDirection::DOWN) {
-        if (currentView == headerBox) {
-            if (componentsBox && componentsBox->getVisibility() == brls::Visibility::VISIBLE &&
-                !componentsBox->getChildren().empty()) {
-                for (auto* child : componentsBox->getChildren()) {
-                    if (child->isFocusable() && child->getVisibility() == brls::Visibility::VISIBLE) {
-                        return child;
-                    }
-                }
-            }
-            return getNextCellFocus(brls::FocusDirection::DOWN);
-        }
-
-        if (currentView == componentsBox) {
-            return getNextCellFocus(brls::FocusDirection::DOWN);
-        }
-
-        if (componentsBox && componentsBox->getVisibility() == brls::Visibility::VISIBLE) {
-            const auto& children = componentsBox->getChildren();
-            for (size_t i = 0; i < children.size(); ++i) {
-                if (children[i] == currentView) {
-                    for (size_t j = i + 1; j < children.size(); ++j) {
-                        if (children[j]->isFocusable() && children[j]->getVisibility() == brls::Visibility::VISIBLE) {
-                            return children[j];
-                        }
-                    }
-                    return getNextCellFocus(brls::FocusDirection::DOWN);
-                }
-            }
-        }
-
-        return getNextCellFocus(brls::FocusDirection::DOWN);
+brls::View* DownloadComponentCell::getDefaultFocus() {
+    if (rowBox && rowBox->isFocusable() && rowBox->getVisibility() == brls::Visibility::VISIBLE) {
+        return rowBox;
     }
+    return brls::RecyclerCell::getDefaultFocus();
+}
 
-    if (direction == brls::FocusDirection::UP) {
-        if (currentView == componentsBox) {
-            if (headerBox && headerBox->isFocusable() && headerBox->getVisibility() == brls::Visibility::VISIBLE) {
-                return headerBox;
-            }
-            return getNextCellFocus(brls::FocusDirection::UP);
-        }
-
-        if (componentsBox && componentsBox->getVisibility() == brls::Visibility::VISIBLE) {
-            const auto& children = componentsBox->getChildren();
-            for (size_t i = 0; i < children.size(); ++i) {
-                if (children[i] == currentView) {
-                    for (int j = static_cast<int>(i) - 1; j >= 0; --j) {
-                        if (children[j]->isFocusable() && children[j]->getVisibility() == brls::Visibility::VISIBLE) {
-                            return children[j];
-                        }
-                    }
-                    if (headerBox && headerBox->isFocusable() && headerBox->getVisibility() == brls::Visibility::VISIBLE) {
-                        return headerBox;
-                    }
-                    return getNextCellFocus(brls::FocusDirection::UP);
-                }
-            }
-        }
-
-        if (currentView == headerBox) {
-            return getNextCellFocus(brls::FocusDirection::UP);
-        }
-
-        return getNextCellFocus(brls::FocusDirection::UP);
+brls::View* DownloadComponentCell::getNextFocus(brls::FocusDirection direction, brls::View* currentView) {
+    if ((direction == brls::FocusDirection::DOWN || direction == brls::FocusDirection::UP) &&
+        currentView == rowBox) {
+        return nextDownloadRecyclerCellFocus(this, direction);
     }
-
     return brls::RecyclerCell::getNextFocus(direction, currentView);
 }
 
@@ -255,9 +363,73 @@ brls::View* DownloadCell::getNextFocus(brls::FocusDirection direction, brls::Vie
 DownloadsView::DownloadsView() {
 }
 
+void DownloadsView::refreshStaticStrings() {
+    strDownloadLabel_ = "app/downloads/download_label"_i18n;
+    strInstallLabel_ = "app/downloads/install_label"_i18n;
+    strExpand_ = "app/downloads/expand"_i18n;
+    strCollapse_ = "app/downloads/collapse"_i18n;
+    strModeResume_ = "app/downloads/mode_resume"_i18n;
+    strModeStream_ = "app/downloads/mode_stream"_i18n;
+}
+
+void DownloadsView::rebuildDisplayRows() {
+    std::vector<DownloadsGroupLayoutInput> layoutGroups;
+    layoutGroups.reserve(groups_.size());
+    for (const auto& g : groups_) {
+        layoutGroups.push_back(DownloadsGroupLayoutInput{
+            g.group_id,
+            g.is_expanded,
+            g.item_indices,
+        });
+    }
+    displayRows_ = buildDownloadsDisplayRows(layoutGroups, [this](size_t qidx) -> std::string {
+        return (qidx < queueSnapshot_.size()) ? queueSnapshot_[qidx].topic_id : std::string();
+    });
+}
+
+void DownloadsView::restoreFocusAfterReload() {
+    if (displayRows_.empty()) {
+        focusedRow_ = 0;
+        focusedRowKey_.clear();
+        return;
+    }
+    int targetRow = -1;
+    if (!focusedRowKey_.empty()) {
+        for (size_t i = 0; i < displayRows_.size(); ++i) {
+            if (displayRows_[i].stableKey == focusedRowKey_) {
+                targetRow = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+    if (targetRow < 0) {
+        targetRow = std::clamp(focusedRow_, 0, static_cast<int>(displayRows_.size()) - 1);
+    }
+    focusedRow_ = targetRow;
+    focusedRowKey_ = displayRows_[targetRow].stableKey;
+    recycler->setDefaultCellFocus(brls::IndexPath(0, targetRow));
+    recycler->selectRowAt(brls::IndexPath(0, targetRow), false);
+    brls::Application::giveFocus(recycler);
+}
+
+void DownloadsView::toggleGroupExpand(size_t groupIndex) {
+    if (groupIndex >= groups_.size()) return;
+    groups_[groupIndex].has_manual_toggle = true;
+    groups_[groupIndex].is_expanded = !groups_[groupIndex].is_expanded;
+    focusedRowKey_ = "G:" + groups_[groupIndex].group_id;
+    rebuildDisplayRows();
+    lastRowKeys_.clear();
+    lastRowKeys_.reserve(displayRows_.size());
+    for (const auto& dr : displayRows_) lastRowKeys_.push_back(dr.stableKey);
+    recycler->reloadData();
+    restoreFocusAfterReload();
+}
+
 void DownloadsView::onContentAvailable() {
+    refreshStaticStrings();
 
     recycler->registerCell("Download", []() { return DownloadCell::create(); });
+    recycler->registerCell("DownloadComponent", []() { return DownloadComponentCell::create(); });
     recycler->setDataSource(new DownloadsDataSource(this));
 
     // Register hidden button action to toggle screen backlight (shown in top-right header instead of footer)
@@ -267,10 +439,24 @@ void DownloadsView::onContentAvailable() {
     }, true /* hidden from footer */);
 
     auto inspectFocused = [this]() {
-        if (focusedRow_ >= 0 && static_cast<size_t>(focusedRow_) < groups_.size()) {
-            const auto& g = groups_[focusedRow_];
-            size_t idx = (g.active_item_idx >= 0) ? (size_t)g.active_item_idx : (!g.item_indices.empty() ? g.item_indices.front() : 0);
-            if (idx < queueSnapshot_.size()) {
+        if (focusedRow_ >= 0 && static_cast<size_t>(focusedRow_) < displayRows_.size()) {
+            const auto& dr = displayRows_[focusedRow_];
+            size_t idx = 0;
+            bool valid = false;
+            if (dr.kind == DownloadsDisplayRow::Kind::Component) {
+                idx = dr.itemIndex;
+                valid = (idx < queueSnapshot_.size());
+            } else if (dr.groupIndex < groups_.size()) {
+                const auto& g = groups_[dr.groupIndex];
+                if (g.active_item_idx >= 0) {
+                    idx = static_cast<size_t>(g.active_item_idx);
+                    valid = (idx < queueSnapshot_.size());
+                } else if (!g.item_indices.empty()) {
+                    idx = g.item_indices.front();
+                    valid = (idx < queueSnapshot_.size());
+                }
+            }
+            if (valid) {
                 showPeerInspector(queueSnapshot_[idx]);
             }
         }
@@ -311,15 +497,15 @@ void DownloadsView::registerProgressCallback() {
             }
 
             buildGroups(queueSnapshot_);
+            rebuildDisplayRows();
 
-            setEmpty(groups_.empty());
+            setEmpty(displayRows_.empty());
 
-            size_t currentRows = groups_.size();
-            std::vector<std::string> currentOrder;
-            currentOrder.reserve(groups_.size());
-            for (const auto& g : groups_) currentOrder.push_back(g.group_id);
+            std::vector<std::string> currentKeys;
+            currentKeys.reserve(displayRows_.size());
+            for (const auto& dr : displayRows_) currentKeys.push_back(dr.stableKey);
 
-            bool orderChanged = (currentOrder != lastOrder_);
+            bool layoutChanged = (currentKeys != lastRowKeys_);
 
             // Check if recycler actually has populated cells
             bool hasCells = false;
@@ -338,15 +524,11 @@ void DownloadsView::registerProgressCallback() {
                 return !stack.empty() && stack.back() == this;
             };
 
-            if (currentRows != lastRows_ || orderChanged || (!hasCells && !groups_.empty())) {
-                lastRows_ = currentRows;
-                lastOrder_ = std::move(currentOrder);
+            if (layoutChanged || (!hasCells && !displayRows_.empty())) {
+                lastRowKeys_ = std::move(currentKeys);
                 recycler->reloadData();
-                if (!groups_.empty() && isTopActivity()) {
-                    int validRow = std::clamp(focusedRow_, 0, static_cast<int>(groups_.size()) - 1);
-                    recycler->setDefaultCellFocus(brls::IndexPath(0, validRow));
-                    recycler->selectRowAt(brls::IndexPath(0, validRow), false);
-                    brls::Application::giveFocus(recycler);
+                if (!displayRows_.empty() && isTopActivity()) {
+                    restoreFocusAfterReload();
                 }
                 return;
             }
@@ -354,23 +536,28 @@ void DownloadsView::registerProgressCallback() {
             // Update visible cells in-place to avoid focus jumping
             if (contentBox) {
                 for (auto* cellView : contentBox->getChildren()) {
-                    DownloadCell* cell = dynamic_cast<DownloadCell*>(cellView);
-                    if (cell) {
-                        int row = cell->getIndexPath().row;
-                        if (row >= 0 && static_cast<size_t>(row) < groups_.size()) {
-                            updateCell(cell, groups_[row], queueSnapshot_, row);
+                    auto* rc = dynamic_cast<brls::RecyclerCell*>(cellView);
+                    if (!rc) continue;
+                    int row = rc->getIndexPath().row;
+                    if (row < 0 || static_cast<size_t>(row) >= displayRows_.size()) continue;
+                    const auto& dr = displayRows_[row];
+                    if (dr.groupIndex >= groups_.size()) continue;
+                    if (dr.kind == DownloadsDisplayRow::Kind::GroupHeader) {
+                        if (auto* cell = dynamic_cast<DownloadCell*>(rc)) {
+                            updateHeaderCell(cell, groups_[dr.groupIndex], queueSnapshot_, dr.groupIndex);
+                        }
+                    } else if (dr.itemIndex < queueSnapshot_.size()) {
+                        if (auto* compCell = dynamic_cast<DownloadComponentCell*>(rc)) {
+                            updateComponentCell(compCell, groups_[dr.groupIndex], queueSnapshot_[dr.itemIndex], queueSnapshot_);
                         }
                     }
                 }
             }
 
             // If focus was lost and queue is not empty, restore focus
-            if (!groups_.empty() && isTopActivity() &&
+            if (!displayRows_.empty() && isTopActivity() &&
                 (brls::Application::getCurrentFocus() == nullptr || brls::Application::getCurrentFocus() == recycler)) {
-                int validRow = std::clamp(focusedRow_, 0, static_cast<int>(groups_.size()) - 1);
-                recycler->setDefaultCellFocus(brls::IndexPath(0, validRow));
-                recycler->selectRowAt(brls::IndexPath(0, validRow), false);
-                brls::Application::giveFocus(recycler);
+                restoreFocusAfterReload();
             }
         });
     });
@@ -408,6 +595,7 @@ void DownloadsView::setEmpty(bool empty) {
 void DownloadsView::willAppear(bool resetState) {
     brls::Activity::willAppear(resetState);
     isVisible_ = true;
+    refreshStaticStrings();
     util::ScreenSleepManager::instance().resetActivity();
     registerProgressCallback();
     {
@@ -415,19 +603,17 @@ void DownloadsView::willAppear(bool resetState) {
         queueSnapshot_ = ui::DownloadManager::instance().getImpl().queue();
     }
     buildGroups(queueSnapshot_);
+    rebuildDisplayRows();
 
-    setEmpty(groups_.empty());
+    setEmpty(displayRows_.empty());
 
-    lastRows_ = groups_.size();
-    lastOrder_.clear();
-    for (const auto& g : groups_) lastOrder_.push_back(g.group_id);
+    lastRowKeys_.clear();
+    lastRowKeys_.reserve(displayRows_.size());
+    for (const auto& dr : displayRows_) lastRowKeys_.push_back(dr.stableKey);
     recycler->reloadData();
 
-    if (!groups_.empty()) {
-        int validRow = std::clamp(focusedRow_, 0, static_cast<int>(groups_.size()) - 1);
-        recycler->setDefaultCellFocus(brls::IndexPath(0, validRow));
-        recycler->selectRowAt(brls::IndexPath(0, validRow), false);
-        brls::Application::giveFocus(recycler);
+    if (!displayRows_.empty()) {
+        restoreFocusAfterReload();
     }
 }
 
@@ -1195,11 +1381,11 @@ void DownloadsView::buildGroups(const std::vector<download::DownloadItem>& queue
             g.elapsed_seconds = group_total_elapsed;
         }
 
-        // Auto expansion logic:
+        // Auto expansion logic: keep large groups (e.g. 279-DLC releases) collapsed initially
         if (!g.has_manual_toggle) {
-            if (has_active || has_failed) {
+            if (shouldAutoExpandDownloadGroup(has_active, has_failed, g.total_count)) {
                 g.is_expanded = true;
-            } else if (g.state == download::DownloadState::Completed) {
+            } else if (has_active || has_failed || g.state == download::DownloadState::Completed) {
                 g.is_expanded = false;
             }
         }
@@ -1221,20 +1407,17 @@ void DownloadsView::buildGroups(const std::vector<download::DownloadItem>& queue
 
 // DATASOURCE IMPLEMENTATION
 int DownloadsView::DownloadsDataSource::numberOfRows(brls::RecyclerFrame* recycler, int section) {
-    return parent_->groups_.size();
+    return static_cast<int>(parent_->displayRows_.size());
 }
 
 float DownloadsView::DownloadsDataSource::heightForRow(brls::RecyclerFrame* recycler, brls::IndexPath index) {
     int row = index.row;
-    if (row < 0 || static_cast<size_t>(row) >= parent_->groups_.size()) return 138.0f;
-    const auto& group = parent_->groups_[row];
-    if (!group.is_expanded || group.total_count <= 1) return 138.0f;
-    return 138.0f + 12.0f + static_cast<float>(group.total_count) * 62.0f;
+    if (row < 0 || static_cast<size_t>(row) >= parent_->displayRows_.size()) return 138.0f;
+    return parent_->displayRows_[row].kind == DownloadsDisplayRow::Kind::Component ? 62.0f : 138.0f;
 }
 
-void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, const std::vector<download::DownloadItem>& queue, int row) {
+void DownloadsView::updateHeaderCell(DownloadCell* cell, const DownloadGroup& group, const std::vector<download::DownloadItem>& queue, size_t groupIdx) {
     bool isLight = ThemeManager::instance().isCurrentThemeLight();
-    NVGcolor primaryText = ThemeManager::instance().getTextPrimaryColor();
     NVGcolor secondaryText = ThemeManager::instance().getTextSecondaryColor();
 
     cell->title->setText(group.title);
@@ -1343,7 +1526,8 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
             cell->modeText->setText("app/downloads/mode_mixed"_i18n);
             cell->modeText->setVisibility(brls::Visibility::VISIBLE);
         } else {
-            const std::string mode = installModeLabel(group.install_mode);
+            const std::string mode = (group.install_mode == 0) ? strModeResume_
+                                   : (group.install_mode == 1) ? strModeStream_ : std::string();
             cell->modeText->setText(mode);
             cell->modeText->setVisibility(mode.empty() ? brls::Visibility::GONE
                                                        : brls::Visibility::VISIBLE);
@@ -1432,8 +1616,8 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
 
     // Expand hint toggle label
     if (group.total_count > 1) {
-        cell->expandHint->setText(group.is_expanded ? "▲ " + brls::getStr("app/downloads/collapse")
-                                                    : "▼ " + formatFileCount(group.total_count));
+        cell->expandHint->setText(group.is_expanded ? ("▲ " + strCollapse_)
+                                                    : ("▼ " + formatFileCount(group.total_count)));
         cell->expandHint->setTextColor(isLight ? nvgRGB(0, 140, 225) : nvgRGB(0, 200, 245));
         cell->expandHint->setVisibility(brls::Visibility::VISIBLE);
     } else {
@@ -1481,532 +1665,12 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
         }
     }
 
-    // Accordion Component List Box
-    if (group.is_expanded && group.total_count > 1) {
-        constexpr float kCompBarWidth = 160.0f;
-        cell->componentsBox->setVisibility(brls::Visibility::VISIBLE);
-
-        NVGcolor compBg = isLight ? nvgRGBA(242, 245, 248, 220) : nvgRGBA(32, 35, 42, 180);
-        NVGcolor compBorder = isLight ? nvgRGBA(210, 218, 228, 200) : nvgRGBA(255, 255, 255, 25);
-
-        // Rebuild rows if structure changed or count mismatch
-        bool needsRebuild = (cell->componentsBox->getChildren().size() != group.item_indices.size());
-        if (!needsRebuild) {
-            for (auto* ch : cell->componentsBox->getChildren()) {
-                auto* rb = dynamic_cast<brls::Box*>(ch);
-                if (!rb || rb->getChildren().size() != 3) {
-                    needsRebuild = true;
-                    break;
-                }
-            }
-        }
-
-        if (needsRebuild) {
-            cell->componentsBox->clearViews();
-            for (size_t k = 0; k < group.item_indices.size(); ++k) {
-                auto* rowBox = new brls::Box();
-                // Subscribed once, when the row is created. updateCell() runs
-                // on every progress tick and used to add a new subscription
-                // each time. The row is read from the cell, which is recycled.
-                rowBox->getFocusEvent()->subscribe([this, cell](bool focused) {
-                    if (focused) {
-                        this->focusedRow_ = cell->getIndexPath().row;
-                    }
-                });
-                rowBox->setAxis(brls::Axis::ROW);
-                rowBox->setAlignItems(brls::AlignItems::CENTER);
-                rowBox->setHeight(58.0f);
-                rowBox->setCornerRadius(6.0f);
-                rowBox->setPadding(6.0f, 10.0f, 6.0f, 10.0f);
-                rowBox->setMarginBottom(4.0f);
-                rowBox->setFocusable(true);
-                rowBox->addGestureRecognizer(new brls::TapGestureRecognizer(rowBox));
-
-                // 0. Left Info Box (fixed width 290px): [Badge] [Name] [SDK pill]
-                auto* infoBox = new brls::Box();
-                infoBox->setAxis(brls::Axis::ROW);
-                infoBox->setAlignItems(brls::AlignItems::CENTER);
-                infoBox->setWidth(290.0f);
-                infoBox->setShrink(0.0f);
-                infoBox->setMarginRight(10.0f);
-
-                // Badge Box
-                auto* bBox = new brls::Box();
-                bBox->setWidth(48.0f);
-                bBox->setHeight(22.0f);
-                bBox->setJustifyContent(brls::JustifyContent::CENTER);
-                bBox->setAlignItems(brls::AlignItems::CENTER);
-                bBox->setCornerRadius(4.0f);
-                bBox->setMarginRight(8.0f);
-                auto* bLabel = new brls::Label();
-                bLabel->setFontSize(13.0f);
-                bLabel->setHorizontalAlign(brls::HorizontalAlign::CENTER);
-                bLabel->setSingleLine(true);
-                bBox->addView(bLabel);
-                infoBox->addView(bBox);
-
-                // Name Label
-                auto* nameLabel = new brls::Label();
-                nameLabel->setFontSize(14.0f);
-                nameLabel->setSingleLine(true);
-                nameLabel->setGrow(1.0f);
-                nameLabel->setShrink(1.0f);
-                nameLabel->setMarginRight(6.0f);
-                infoBox->addView(nameLabel);
-
-                // SDK Warning Pill
-                auto* sdkPill = new brls::Box();
-                sdkPill->setCornerRadius(4.0f);
-                sdkPill->setPadding(2.0f, 5.0f, 2.0f, 5.0f);
-                sdkPill->setVisibility(brls::Visibility::GONE);
-                auto* sdkPillLabel = new brls::Label();
-                sdkPillLabel->setFontSize(13.0f);
-                sdkPillLabel->setSingleLine(true);
-                sdkPill->addView(sdkPillLabel);
-                infoBox->addView(sdkPill);
-
-                rowBox->addView(infoBox);
-
-                                // 1. Middle Progress Column (grow 1.0)
-                auto* progCol = new brls::Box();
-                progCol->setAxis(brls::Axis::COLUMN);
-                progCol->setJustifyContent(brls::JustifyContent::CENTER);
-                progCol->setGrow(1.0f);
-                progCol->setShrink(1.0f);
-                progCol->setMarginRight(12.0f);
-
-                // Summary row (for queued / completed / idle states)
-                auto* summaryRow = new brls::Box();
-                summaryRow->setAxis(brls::Axis::ROW);
-                summaryRow->setAlignItems(brls::AlignItems::CENTER);
-                summaryRow->setWidthPercentage(100.0f);
-                auto* summaryTxt = new brls::Label();
-                summaryTxt->setFontSize(14.0f);
-                summaryTxt->setSingleLine(true);
-                summaryTxt->setGrow(1.0f);
-                summaryTxt->setShrink(1.0f);
-                summaryRow->addView(summaryTxt);
-                progCol->addView(summaryRow);
-
-                // Download mini-bar row
-                auto* dlRow = new brls::Box();
-                dlRow->setAxis(brls::Axis::ROW);
-                dlRow->setAlignItems(brls::AlignItems::CENTER);
-                dlRow->setWidthPercentage(100.0f);
-                dlRow->setMarginBottom(2.0f);
-                auto* dlLbl = new brls::Label();
-                dlLbl->setText("app/downloads/download_label"_i18n);
-                dlLbl->setFontSize(14.0f);
-                dlLbl->setWidth(120.0f);
-                dlLbl->setShrink(0.0f);
-                dlLbl->setSingleLine(true);
-                auto* dlBarBg = new brls::Box();
-                dlBarBg->setWidth(kCompBarWidth);
-                dlBarBg->setShrink(0.0f);
-                dlBarBg->setHeight(6.0f);
-                dlBarBg->setCornerRadius(3.0f);
-                dlBarBg->setBackgroundColor(nvgRGB(50, 50, 50));
-                auto* dlBar = new brls::Box();
-                dlBar->setWidth(0.0f);
-                dlBar->setHeight(6.0f);
-                dlBar->setCornerRadius(3.0f);
-                dlBar->setBackgroundColor(nvgRGB(76, 175, 80));
-                dlBarBg->addView(dlBar);
-                auto* dlTxt = new brls::Label();
-                dlTxt->setFontSize(14.0f);
-                dlTxt->setMarginLeft(10.0f);
-                dlTxt->setGrow(1.0f);
-                dlTxt->setShrink(1.0f);
-                dlTxt->setSingleLine(true);
-                dlRow->addView(dlLbl);
-                dlRow->addView(dlBarBg);
-                dlRow->addView(dlTxt);
-                progCol->addView(dlRow);
-
-                // Install mini-bar row
-                auto* instRow = new brls::Box();
-                instRow->setAxis(brls::Axis::ROW);
-                instRow->setAlignItems(brls::AlignItems::CENTER);
-                instRow->setWidthPercentage(100.0f);
-                auto* instLbl = new brls::Label();
-                instLbl->setText("app/downloads/install_label"_i18n);
-                instLbl->setFontSize(14.0f);
-                instLbl->setWidth(120.0f);
-                instLbl->setShrink(0.0f);
-                instLbl->setSingleLine(true);
-                auto* instBarBg = new brls::Box();
-                instBarBg->setWidth(kCompBarWidth);
-                instBarBg->setShrink(0.0f);
-                instBarBg->setHeight(6.0f);
-                instBarBg->setCornerRadius(3.0f);
-                instBarBg->setBackgroundColor(nvgRGB(50, 50, 50));
-                auto* instBar = new brls::Box();
-                instBar->setWidth(0.0f);
-                instBar->setHeight(6.0f);
-                instBar->setCornerRadius(3.0f);
-                instBar->setBackgroundColor(isLight ? nvgRGB(25, 118, 210) : nvgRGB(33, 150, 243));
-                instBarBg->addView(instBar);
-                auto* instTxt = new brls::Label();
-                instTxt->setFontSize(14.0f);
-                instTxt->setMarginLeft(10.0f);
-                instTxt->setGrow(1.0f);
-                instTxt->setShrink(1.0f);
-                instTxt->setSingleLine(true);
-                instRow->addView(instLbl);
-                instRow->addView(instBarBg);
-                instRow->addView(instTxt);
-                progCol->addView(instRow);
-
-                rowBox->addView(progCol);
-
-                // 2. Right Status & Time Column (fixed 155px, vertical stack)
-                auto* statusCol = new brls::Box();
-                statusCol->setAxis(brls::Axis::COLUMN);
-                statusCol->setAlignItems(brls::AlignItems::FLEX_END);
-                statusCol->setJustifyContent(brls::JustifyContent::CENTER);
-                statusCol->setWidth(155.0f);
-                statusCol->setShrink(0.0f);
-
-                // Status Label
-                auto* compStatusLabel = new brls::Label();
-                compStatusLabel->setFontSize(14.0f);
-                compStatusLabel->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
-                compStatusLabel->setSingleLine(true);
-                statusCol->addView(compStatusLabel);
-
-                // Elapsed Time Label
-                auto* compTimeLabel = new brls::Label();
-                compTimeLabel->setFontSize(14.0f);
-                compTimeLabel->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
-                compTimeLabel->setSingleLine(true);
-                compTimeLabel->setMarginTop(2.0f);
-                statusCol->addView(compTimeLabel);
-
-                auto* compModeLabel = new brls::Label();
-                compModeLabel->setFontSize(12.0f);
-                compModeLabel->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
-                compModeLabel->setSingleLine(true);
-                compModeLabel->setMarginTop(2.0f);
-                statusCol->addView(compModeLabel);
-
-                rowBox->addView(statusCol);
-
-                cell->componentsBox->addView(rowBox);
-            }
-        }
-
-        // Populate component rows
-        for (size_t i = 0; i < group.item_indices.size(); ++i) {
-            size_t qidx = group.item_indices[i];
-            if (qidx >= queue.size()) continue;
-            const auto& itm = queue[qidx];
-            auto* rowBox = dynamic_cast<brls::Box*>(cell->componentsBox->getChildren()[i]);
-            if (!rowBox || rowBox->getChildren().size() < 3) continue;
-
-            auto* infoBox = dynamic_cast<brls::Box*>(rowBox->getChildren()[0]);
-            auto* progCol = dynamic_cast<brls::Box*>(rowBox->getChildren()[1]);
-            auto* statusCol = dynamic_cast<brls::Box*>(rowBox->getChildren()[2]);
-            if (!infoBox || !progCol || !statusCol) continue;
-
-            bool isFailed = (itm.state == download::DownloadState::Failed || itm.state == download::DownloadState::Cancelled);
-
-            if (isFailed) {
-                rowBox->setBackgroundColor(isLight ? nvgRGBA(255, 235, 238, 220) : nvgRGBA(244, 67, 54, 35));
-                rowBox->setBorderThickness(1.0f);
-                rowBox->setBorderColor(isLight ? nvgRGB(211, 47, 47) : nvgRGB(244, 67, 54));
-            } else {
-                rowBox->setBackgroundColor(compBg);
-                rowBox->setBorderThickness(1.0f);
-                rowBox->setBorderColor(compBorder);
-            }
-
-            // 0. Info Box: Badge
-            auto* bBox = dynamic_cast<brls::Box*>(infoBox->getChildren()[0]);
-            auto* bLabel = bBox ? dynamic_cast<brls::Label*>(bBox->getChildren()[0]) : nullptr;
-            auto bStyle = getComponentBadgeStyle(itm.component_type, isLight);
-            if (bBox && bLabel) {
-                bBox->setBackgroundColor(bStyle.bg);
-                std::string badgeText = itm.component_label;
-                if (badgeText.empty() || badgeText == "Игра" || badgeText == "Базовая игра") badgeText = "MAIN";
-                else if (badgeText == "Обновление" || badgeText == "Патч") badgeText = "UPD";
-                else if (badgeText == "DLC" || badgeText == "Дополнение") badgeText = "DLC";
-                else if (badgeText == "Русификатор" || badgeText == "Порт" || badgeText == "Файл" || badgeText == "Бандл") badgeText = "OTH";
-                else if (badgeText != "MAIN" && badgeText != "UPD" && badgeText != "DLC" && badgeText != "OTH") {
-                    badgeText = bStyle.text;
-                }
-                bLabel->setText(badgeText);
-                bLabel->setTextColor(bStyle.textCol);
-            }
-
-            // 0. Info Box: Name
-            auto* nameLabel = dynamic_cast<brls::Label*>(infoBox->getChildren()[1]);
-            if (nameLabel) {
-                nameLabel->setText(componentDisplayName(itm));
-                nameLabel->setTextColor(primaryText);
-            }
-
-            auto* compModeLabel = statusCol->getChildren().size() > 2
-                ? dynamic_cast<brls::Label*>(statusCol->getChildren()[2]) : nullptr;
-            if (compModeLabel) {
-                const std::string mode = isSwitchInstallItem(itm)
-                    ? installModeLabel(itm.resume_enabled ? 0 : 1) : "";
-                compModeLabel->setText(mode);
-                compModeLabel->setVisibility(mode.empty() ? brls::Visibility::GONE
-                                                          : brls::Visibility::VISIBLE);
-                compModeLabel->setTextColor(secondaryText);
-            }
-
-            // 0. Info Box: SDK Warning Pill
-            auto* sdkPill = dynamic_cast<brls::Box*>(infoBox->getChildren()[2]);
-            if (sdkPill) {
-                if (itm.sdk_mismatch && itm.game_sdk.valid) {
-                    sdkPill->setVisibility(brls::Visibility::VISIBLE);
-                    sdkPill->setBackgroundColor(isLight ? nvgRGBA(255, 235, 238, 240) : nvgRGBA(244, 67, 54, 40));
-                    sdkPill->setBorderThickness(1.0f);
-                    sdkPill->setBorderColor(isLight ? nvgRGBA(239, 83, 80, 200) : nvgRGBA(255, 112, 67, 180));
-                    auto* sdkPillLabel = dynamic_cast<brls::Label*>(sdkPill->getChildren()[0]);
-                    if (sdkPillLabel) {
-                        sdkPillLabel->setText("SDK " + itm.game_sdk.toString());
-                        sdkPillLabel->setTextColor(isLight ? nvgRGB(211, 47, 47) : nvgRGB(255, 112, 67));
-                    }
-                } else {
-                    sdkPill->setVisibility(brls::Visibility::GONE);
-                }
-            }
-
-            // Calculate component sizes
-            unsigned long long itm_dl_w = 0;
-            unsigned long long itm_dl_t = 0;
-            if (itm.hybrid_installer) {
-                itm_dl_w = itm.hybrid_installer->bytesDownloaded();
-                itm_dl_t = itm.hybrid_installer->downloadTotalBytes();
-                if (itm_dl_t == 0) itm_dl_t = itm.download_total_bytes;
-            } else if (itm.is_port_auto_install && itm.port_install_state) {
-                itm_dl_w = itm.port_install_state->dl_written.load();
-                itm_dl_t = itm.port_install_state->dl_total.load();
-                if (itm_dl_t == 0) itm_dl_t = itm.download_total_bytes;
-                if (itm_dl_w == 0 && itm.state == download::DownloadState::Completed) {
-                    itm_dl_w = itm_dl_t;
-                }
-            } else if (itm.file_dl_state) {
-                itm_dl_w = itm.file_dl_state->written.load();
-                itm_dl_t = itm.file_dl_state->total.load();
-                if (itm_dl_t == 0) itm_dl_t = itm.file_dl_state->size;
-                if (itm_dl_t == 0) itm_dl_t = itm.download_total_bytes;
-            } else {
-                itm_dl_t = itm.download_total_bytes > 0 ? itm.download_total_bytes : itm.install_total;
-                if (itm.state == download::DownloadState::Completed) {
-                    itm_dl_w = itm_dl_t;
-                } else if (itm.bytes_downloaded > 0) {
-                    itm_dl_w = itm.bytes_downloaded;
-                } else {
-                    float norm_prog = std::clamp(itm.progress, 0.0f, 1.0f);
-                    itm_dl_w = (itm_dl_t > 0) ? static_cast<unsigned long long>(static_cast<double>(itm_dl_t) * norm_prog) : 0;
-                }
-            }
-
-            unsigned long long itm_inst_w = 0;
-            unsigned long long itm_inst_t = 0;
-            if (itm.hybrid_installer) {
-                itm_inst_w = itm.hybrid_installer->bytesInstalled();
-                itm_inst_t = itm.hybrid_installer->totalBytes();
-            } else if (itm.is_port_auto_install && itm.port_install_state) {
-                itm_inst_w = itm.port_install_state->inst_written.load();
-                itm_inst_t = itm.port_install_state->inst_total.load();
-            } else {
-                itm_inst_w = itm.install_written;
-                itm_inst_t = itm.install_total;
-            }
-            if (itm.state == download::DownloadState::Completed && itm_inst_t > 0) {
-                itm_inst_w = itm_inst_t;
-            }
-
-            // 1. Progress Col
-            bool isActive = (itm.state == download::DownloadState::Downloading ||
-                             itm.state == download::DownloadState::StreamPreparing ||
-                             itm.state == download::DownloadState::StreamInstalling ||
-                             itm.state == download::DownloadState::Installing);
-
-            auto* summaryRow = dynamic_cast<brls::Box*>(progCol->getChildren()[0]);
-            auto* summaryTxt = summaryRow ? dynamic_cast<brls::Label*>(summaryRow->getChildren()[0]) : nullptr;
-            auto* dlRow = dynamic_cast<brls::Box*>(progCol->getChildren()[1]);
-            auto* instRow = dynamic_cast<brls::Box*>(progCol->getChildren()[2]);
-
-            if (!isActive) {
-                if (summaryRow) summaryRow->setVisibility(brls::Visibility::VISIBLE);
-                if (dlRow) dlRow->setVisibility(brls::Visibility::GONE);
-                if (instRow) instRow->setVisibility(brls::Visibility::GONE);
-
-                if (summaryTxt) {
-                    if (itm.state == download::DownloadState::Completed) {
-                        unsigned long long displaySize = (itm_inst_t > 0) ? itm_inst_t : itm_dl_t;
-                        summaryTxt->setText(displaySize > 0 ? formatBytes(displaySize) : "");
-                        summaryTxt->setTextColor(isLight ? nvgRGB(46, 125, 50) : nvgRGB(129, 199, 132));
-                    } else if (itm.state == download::DownloadState::Queued) {
-                        unsigned long long displaySize = (itm_dl_t > 0) ? itm_dl_t : itm_inst_t;
-                        summaryTxt->setText(queuedStatusString(itm.slow_skipped) + (displaySize > 0 ? (" · " + formatBytes(displaySize)) : ""));
-                        summaryTxt->setTextColor(secondaryText);
-                    } else if (itm.state == download::DownloadState::Paused) {
-                        std::string pausedLbl = itm.paused_by_battery
-                            ? "app/downloads/state_paused_battery"_i18n
-                            : "app/downloads/state_paused"_i18n;
-                        summaryTxt->setText(pausedLbl + (itm_dl_t > 0 ? (" · " + formatProgressBytes(itm_dl_w, itm_dl_t)) : ""));
-                        summaryTxt->setTextColor(secondaryText);
-                    } else if (isFailed) {
-                        summaryTxt->setText(itm.error_message.empty() ? "app/downloads/state_failed"_i18n : friendlyInstallError(itm.error_message));
-                        summaryTxt->setTextColor(isLight ? nvgRGB(211, 47, 47) : nvgRGB(244, 67, 54));
-                    } else {
-                        summaryTxt->setText(getStatusString(itm.state));
-                        summaryTxt->setTextColor(secondaryText);
-                    }
-                }
-            } else {
-                if (summaryRow) summaryRow->setVisibility(brls::Visibility::GONE);
-                if (dlRow) dlRow->setVisibility(brls::Visibility::VISIBLE);
-
-                // Download bar
-                if (dlRow) {
-                    auto* dlBarBg = dynamic_cast<brls::Box*>(dlRow->getChildren()[1]);
-                    auto* dlBar = dlBarBg ? dynamic_cast<brls::Box*>(dlBarBg->getChildren()[0]) : nullptr;
-                    auto* dlTxt = dynamic_cast<brls::Label*>(dlRow->getChildren()[2]);
-
-                    float dl_prog = std::clamp(itm.progress, 0.0f, 1.0f);
-                    if (dlBar) dlBar->setWidth(dl_prog * kCompBarWidth);
-
-                    char buf[64];
-                    if (itm_dl_t > 0) {
-                        std::snprintf(buf, sizeof(buf), "%d%% (%s)", static_cast<int>(dl_prog * 100.0f), formatProgressBytes(itm_dl_w, itm_dl_t).c_str());
-                    } else {
-                        std::snprintf(buf, sizeof(buf), "%d%% (%s)", static_cast<int>(dl_prog * 100.0f), formatBytes(itm_dl_w).c_str());
-                    }
-                    if (dlTxt) {
-                        dlTxt->setText(buf);
-                        dlTxt->setTextColor(secondaryText);
-                    }
-                }
-
-                // Install bar
-                if (instRow) {
-                    bool canInstall = (itm.state == download::DownloadState::StreamPreparing ||
-                                       itm.state == download::DownloadState::StreamInstalling ||
-                                       itm.state == download::DownloadState::Installing ||
-                                       (itm.is_port_auto_install && itm.install_total > 0));
-                    instRow->setVisibility(canInstall ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
-
-                    if (canInstall) {
-                        auto* instBarBg = dynamic_cast<brls::Box*>(instRow->getChildren()[1]);
-                        auto* instBar = instBarBg ? dynamic_cast<brls::Box*>(instBarBg->getChildren()[0]) : nullptr;
-                        auto* instTxt = dynamic_cast<brls::Label*>(instRow->getChildren()[2]);
-
-                        float inst_prog = std::clamp(itm.install_progress, 0.0f, 1.0f);
-                        if (instBar) instBar->setWidth(inst_prog * kCompBarWidth);
-
-                        char buf[64];
-                        if (itm_inst_t > 0) {
-                            std::snprintf(buf, sizeof(buf), "%d%% (%s)", static_cast<int>(inst_prog * 100.0f), formatProgressBytes(itm_inst_w, itm_inst_t).c_str());
-                        } else {
-                            std::snprintf(buf, sizeof(buf), "%d%% (%s)", static_cast<int>(inst_prog * 100.0f), formatBytes(itm_inst_w).c_str());
-                        }
-                        if (instTxt) {
-                            instTxt->setText(buf);
-                            instTxt->setTextColor(secondaryText);
-                        }
-                    }
-                }
-            }
-
-            // 2. Right Status Col
-            auto* compStatusLabel = dynamic_cast<brls::Label*>(statusCol->getChildren()[0]);
-            if (compStatusLabel) {
-                std::string stStr = itm.state == download::DownloadState::Queued
-                    ? queuedStatusString(itm.slow_skipped)
-                    : ((itm.state == download::DownloadState::Paused && itm.paused_by_battery)
-                           ? "app/downloads/state_paused_battery"_i18n
-                           : getStatusString(itm.state));
-                compStatusLabel->setText(stStr);
-                compStatusLabel->setTextColor(getDownloadStateColor(itm.state, isLight));
-            }
-
-            auto* compTimeLabel = dynamic_cast<brls::Label*>(statusCol->getChildren()[1]);
-            if (compTimeLabel) {
-                int64_t itemSec = getItemElapsedSeconds(itm);
-                if (itemSec > 0 && itm.state != download::DownloadState::Queued) {
-                    compTimeLabel->setText(formatElapsedSeconds(itemSec));
-                    compTimeLabel->setTextColor(secondaryText);
-                    compTimeLabel->setVisibility(brls::Visibility::VISIBLE);
-                } else {
-                    compTimeLabel->setText("");
-                    compTimeLabel->setVisibility(brls::Visibility::GONE);
-                }
-            }
-
-            // Configure actions on individual component row
-            rowBox->setFocusable(true);
-            while (!rowBox->getActions().empty()) {
-                rowBox->unregisterAction(rowBox->getActions().front()->getIdentifier());
-            }
-
-            bool isItemFailedOrCancelled = (itm.state == download::DownloadState::Failed || itm.state == download::DownloadState::Cancelled);
-
-            if (isItemFailedOrCancelled) {
-                rowBox->registerAction("app/downloads/action_retry"_i18n, brls::ControllerButton::BUTTON_A, [topic_id = itm.topic_id](brls::View* view) {
-                    ui::DownloadManager::instance().retryDownload(topic_id);
-                    return true;
-                }, false, false, brls::SOUND_CLICK);
-
-                rowBox->registerAction("app/downloads/action_delete"_i18n, brls::ControllerButton::BUTTON_Y, [topic_id = itm.topic_id](brls::View* view) {
-                    ui::DownloadManager::instance().deleteDownload(topic_id);
-                    return true;
-                });
-            } else if (itm.state == download::DownloadState::Completed) {
-                rowBox->registerAction("app/downloads/action_delete"_i18n, brls::ControllerButton::BUTTON_Y, [topic_id = itm.topic_id](brls::View* view) {
-                    ui::DownloadManager::instance().deleteDownload(topic_id);
-                    return true;
-                });
-
-                if (isFileDownloadItem(itm)) {
-                    rowBox->registerAction("app/downloads/action_open_folder"_i18n, brls::ControllerButton::BUTTON_A, [itm](brls::View* view) {
-                        openDownloadsFolderForItem(itm);
-                        return true;
-                    }, false, false, brls::SOUND_CLICK);
-                }
-            } else {
-                // Cancel ONLY this specific file
-                rowBox->registerAction("app/downloads/action_cancel"_i18n, brls::ControllerButton::BUTTON_Y, [topic_id = itm.topic_id](brls::View* view) {
-                    ui::DownloadManager::instance().cancelDownload(topic_id);
-                    return true;
-                });
-            }
-
-            // Pause / resume / skip / move up the entire release
-            if (group.state != download::DownloadState::Completed &&
-                group.state != download::DownloadState::Failed &&
-                group.state != download::DownloadState::Cancelled) {
-                registerQueueAction(rowBox, group, queue);
-            }
-
-            rowBox->registerAction("", brls::ControllerButton::BUTTON_LB, [itm](brls::View* view) {
-                showPeerInspector(itm);
-                return true;
-            }, true /* hidden */, false, brls::SOUND_CLICK);
-
-            if (brls::Application::getCurrentFocus() == rowBox) {
-                brls::Application::getGlobalHintsUpdateEvent()->fire();
-            }
-        }
-    } else {
-        cell->componentsBox->setVisibility(brls::Visibility::GONE);
-    }
-
     // Configure Gamepad Controls on Header Box Focus
     cell->clearRegisteredActions();
     if (cell->headerBox) {
         while (!cell->headerBox->getActions().empty()) {
             cell->headerBox->unregisterAction(cell->headerBox->getActions().front()->getIdentifier());
         }
-
-        // The header's focus subscription is made once in cellForRow
-        // (focusSubscribed); subscribing here added one per progress tick.
 
         // Capture stable topic_ids rather than queue indices, since queue edits shift indices.
         std::vector<std::string> groupIds;
@@ -2024,14 +1688,8 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
             });
 
             if (group.total_count > 1) {
-                cell->headerBox->registerAction(brls::getStr(group.is_expanded ? "app/downloads/collapse" : "app/downloads/expand"), brls::ControllerButton::BUTTON_A, [this, row](brls::View* view) {
-                    if (row >= 0 && static_cast<size_t>(row) < groups_.size()) {
-                        groups_[row].has_manual_toggle = true;
-                        groups_[row].is_expanded = !groups_[row].is_expanded;
-                        this->focusedRow_ = row;
-                        recycler->setDefaultCellFocus(brls::IndexPath(0, row));
-                        recycler->reloadData();
-                    }
+                cell->headerBox->registerAction(group.is_expanded ? strCollapse_ : strExpand_, brls::ControllerButton::BUTTON_A, [this, groupIdx](brls::View* view) {
+                    toggleGroupExpand(groupIdx);
                     return true;
                 }, false, false, brls::SOUND_CLICK);
             } else if (!group.item_indices.empty()) {
@@ -2063,14 +1721,8 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
             });
 
             if (group.total_count > 1) {
-                cell->headerBox->registerAction(brls::getStr(group.is_expanded ? "app/downloads/collapse" : "app/downloads/expand"), brls::ControllerButton::BUTTON_X, [this, row](brls::View* view) {
-                    if (row >= 0 && static_cast<size_t>(row) < groups_.size()) {
-                        groups_[row].has_manual_toggle = true;
-                        groups_[row].is_expanded = !groups_[row].is_expanded;
-                        this->focusedRow_ = row;
-                        recycler->setDefaultCellFocus(brls::IndexPath(0, row));
-                        recycler->reloadData();
-                    }
+                cell->headerBox->registerAction(group.is_expanded ? strCollapse_ : strExpand_, brls::ControllerButton::BUTTON_X, [this, groupIdx](brls::View* view) {
+                    toggleGroupExpand(groupIdx);
                     return true;
                 }, false, false, brls::SOUND_CLICK);
             }
@@ -2086,14 +1738,8 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
             });
 
             if (group.total_count > 1) {
-                cell->headerBox->registerAction(brls::getStr(group.is_expanded ? "app/downloads/collapse" : "app/downloads/expand"), brls::ControllerButton::BUTTON_A, [this, row](brls::View* view) {
-                    if (row >= 0 && static_cast<size_t>(row) < groups_.size()) {
-                        groups_[row].has_manual_toggle = true;
-                        groups_[row].is_expanded = !groups_[row].is_expanded;
-                        this->focusedRow_ = row;
-                        recycler->setDefaultCellFocus(brls::IndexPath(0, row));
-                        recycler->reloadData();
-                    }
+                cell->headerBox->registerAction(group.is_expanded ? strCollapse_ : strExpand_, brls::ControllerButton::BUTTON_A, [this, groupIdx](brls::View* view) {
+                    toggleGroupExpand(groupIdx);
                     return true;
                 }, false, false, brls::SOUND_CLICK);
             }
@@ -2116,33 +1762,300 @@ void DownloadsView::updateCell(DownloadCell* cell, const DownloadGroup& group, c
     }
 }
 
+void DownloadsView::updateComponentCell(DownloadComponentCell* cell, const DownloadGroup& group,
+                                        const download::DownloadItem& itm,
+                                        const std::vector<download::DownloadItem>& queue) {
+    if (!cell || !cell->rowBox) return;
+
+    constexpr float kCompBarWidth = 160.0f;
+    bool isLight = ThemeManager::instance().isCurrentThemeLight();
+    NVGcolor primaryText = ThemeManager::instance().getTextPrimaryColor();
+    NVGcolor secondaryText = ThemeManager::instance().getTextSecondaryColor();
+    NVGcolor compBg = isLight ? nvgRGBA(242, 245, 248, 220) : nvgRGBA(32, 35, 42, 180);
+    NVGcolor compBorder = isLight ? nvgRGBA(210, 218, 228, 200) : nvgRGBA(255, 255, 255, 25);
+
+    cell->dlLbl->setText(strDownloadLabel_);
+    cell->instLbl->setText(strInstallLabel_);
+    cell->instBar->setBackgroundColor(isLight ? nvgRGB(25, 118, 210) : nvgRGB(33, 150, 243));
+
+    bool isFailed = (itm.state == download::DownloadState::Failed || itm.state == download::DownloadState::Cancelled);
+    if (isFailed) {
+        cell->rowBox->setBackgroundColor(isLight ? nvgRGBA(255, 235, 238, 220) : nvgRGBA(244, 67, 54, 35));
+        cell->rowBox->setBorderThickness(1.0f);
+        cell->rowBox->setBorderColor(isLight ? nvgRGB(211, 47, 47) : nvgRGB(244, 67, 54));
+    } else {
+        cell->rowBox->setBackgroundColor(compBg);
+        cell->rowBox->setBorderThickness(1.0f);
+        cell->rowBox->setBorderColor(compBorder);
+    }
+
+    auto bStyle = getComponentBadgeStyle(itm.component_type, isLight);
+    cell->badgeBox->setBackgroundColor(bStyle.bg);
+    std::string badgeText = itm.component_label;
+    if (badgeText.empty() || badgeText == "Игра" || badgeText == "Базовая игра") badgeText = "MAIN";
+    else if (badgeText == "Обновление" || badgeText == "Патч") badgeText = "UPD";
+    else if (badgeText == "DLC" || badgeText == "Дополнение") badgeText = "DLC";
+    else if (badgeText == "Русификатор" || badgeText == "Порт" || badgeText == "Файл" || badgeText == "Бандл") badgeText = "OTH";
+    else if (badgeText != "MAIN" && badgeText != "UPD" && badgeText != "DLC" && badgeText != "OTH") {
+        badgeText = bStyle.text;
+    }
+    cell->badgeLabel->setText(badgeText);
+    cell->badgeLabel->setTextColor(bStyle.textCol);
+
+    cell->nameLabel->setText(componentDisplayName(itm));
+    cell->nameLabel->setTextColor(primaryText);
+
+    const std::string mode = isSwitchInstallItem(itm)
+        ? (itm.resume_enabled ? strModeResume_ : strModeStream_) : std::string();
+    cell->compModeLabel->setText(mode);
+    cell->compModeLabel->setVisibility(mode.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+    cell->compModeLabel->setTextColor(secondaryText);
+
+    if (itm.sdk_mismatch && itm.game_sdk.valid) {
+        cell->sdkPill->setVisibility(brls::Visibility::VISIBLE);
+        cell->sdkPill->setBackgroundColor(isLight ? nvgRGBA(255, 235, 238, 240) : nvgRGBA(244, 67, 54, 40));
+        cell->sdkPill->setBorderThickness(1.0f);
+        cell->sdkPill->setBorderColor(isLight ? nvgRGBA(239, 83, 80, 200) : nvgRGBA(255, 112, 67, 180));
+        cell->sdkPillLabel->setText("SDK " + itm.game_sdk.toString());
+        cell->sdkPillLabel->setTextColor(isLight ? nvgRGB(211, 47, 47) : nvgRGB(255, 112, 67));
+    } else {
+        cell->sdkPill->setVisibility(brls::Visibility::GONE);
+    }
+
+    // Calculate component sizes
+    unsigned long long itm_dl_w = 0;
+    unsigned long long itm_dl_t = 0;
+    if (itm.hybrid_installer) {
+        itm_dl_w = itm.hybrid_installer->bytesDownloaded();
+        itm_dl_t = itm.hybrid_installer->downloadTotalBytes();
+        if (itm_dl_t == 0) itm_dl_t = itm.download_total_bytes;
+    } else if (itm.is_port_auto_install && itm.port_install_state) {
+        itm_dl_w = itm.port_install_state->dl_written.load();
+        itm_dl_t = itm.port_install_state->dl_total.load();
+        if (itm_dl_t == 0) itm_dl_t = itm.download_total_bytes;
+        if (itm_dl_w == 0 && itm.state == download::DownloadState::Completed) {
+            itm_dl_w = itm_dl_t;
+        }
+    } else if (itm.file_dl_state) {
+        itm_dl_w = itm.file_dl_state->written.load();
+        itm_dl_t = itm.file_dl_state->total.load();
+        if (itm_dl_t == 0) itm_dl_t = itm.file_dl_state->size;
+        if (itm_dl_t == 0) itm_dl_t = itm.download_total_bytes;
+    } else {
+        itm_dl_t = itm.download_total_bytes > 0 ? itm.download_total_bytes : itm.install_total;
+        if (itm.state == download::DownloadState::Completed) {
+            itm_dl_w = itm_dl_t;
+        } else if (itm.bytes_downloaded > 0) {
+            itm_dl_w = itm.bytes_downloaded;
+        } else {
+            float norm_prog = std::clamp(itm.progress, 0.0f, 1.0f);
+            itm_dl_w = (itm_dl_t > 0) ? static_cast<unsigned long long>(static_cast<double>(itm_dl_t) * norm_prog) : 0;
+        }
+    }
+
+    unsigned long long itm_inst_w = 0;
+    unsigned long long itm_inst_t = 0;
+    if (itm.hybrid_installer) {
+        itm_inst_w = itm.hybrid_installer->bytesInstalled();
+        itm_inst_t = itm.hybrid_installer->totalBytes();
+    } else if (itm.is_port_auto_install && itm.port_install_state) {
+        itm_inst_w = itm.port_install_state->inst_written.load();
+        itm_inst_t = itm.port_install_state->inst_total.load();
+    } else {
+        itm_inst_w = itm.install_written;
+        itm_inst_t = itm.install_total;
+    }
+    if (itm.state == download::DownloadState::Completed && itm_inst_t > 0) {
+        itm_inst_w = itm_inst_t;
+    }
+
+    bool isActive = (itm.state == download::DownloadState::Downloading ||
+                     itm.state == download::DownloadState::StreamPreparing ||
+                     itm.state == download::DownloadState::StreamInstalling ||
+                     itm.state == download::DownloadState::Installing);
+
+    if (!isActive) {
+        cell->summaryRow->setVisibility(brls::Visibility::VISIBLE);
+        cell->dlRow->setVisibility(brls::Visibility::GONE);
+        cell->instRow->setVisibility(brls::Visibility::GONE);
+
+        if (itm.state == download::DownloadState::Completed) {
+            unsigned long long displaySize = (itm_inst_t > 0) ? itm_inst_t : itm_dl_t;
+            cell->summaryTxt->setText(displaySize > 0 ? formatBytes(displaySize) : "");
+            cell->summaryTxt->setTextColor(isLight ? nvgRGB(46, 125, 50) : nvgRGB(129, 199, 132));
+        } else if (itm.state == download::DownloadState::Queued) {
+            unsigned long long displaySize = (itm_dl_t > 0) ? itm_dl_t : itm_inst_t;
+            cell->summaryTxt->setText(queuedStatusString(itm.slow_skipped) + (displaySize > 0 ? (" · " + formatBytes(displaySize)) : ""));
+            cell->summaryTxt->setTextColor(secondaryText);
+        } else if (itm.state == download::DownloadState::Paused) {
+            std::string pausedLbl = itm.paused_by_battery
+                ? "app/downloads/state_paused_battery"_i18n
+                : "app/downloads/state_paused"_i18n;
+            cell->summaryTxt->setText(pausedLbl + (itm_dl_t > 0 ? (" · " + formatProgressBytes(itm_dl_w, itm_dl_t)) : ""));
+            cell->summaryTxt->setTextColor(secondaryText);
+        } else if (isFailed) {
+            cell->summaryTxt->setText(itm.error_message.empty() ? "app/downloads/state_failed"_i18n : friendlyInstallError(itm.error_message));
+            cell->summaryTxt->setTextColor(isLight ? nvgRGB(211, 47, 47) : nvgRGB(244, 67, 54));
+        } else {
+            cell->summaryTxt->setText(getStatusString(itm.state));
+            cell->summaryTxt->setTextColor(secondaryText);
+        }
+    } else {
+        cell->summaryRow->setVisibility(brls::Visibility::GONE);
+        cell->dlRow->setVisibility(brls::Visibility::VISIBLE);
+
+        float dl_prog = std::clamp(itm.progress, 0.0f, 1.0f);
+        cell->dlBar->setWidth(dl_prog * kCompBarWidth);
+        char buf[64];
+        if (itm_dl_t > 0) {
+            std::snprintf(buf, sizeof(buf), "%d%% (%s)", static_cast<int>(dl_prog * 100.0f), formatProgressBytes(itm_dl_w, itm_dl_t).c_str());
+        } else {
+            std::snprintf(buf, sizeof(buf), "%d%% (%s)", static_cast<int>(dl_prog * 100.0f), formatBytes(itm_dl_w).c_str());
+        }
+        cell->dlTxt->setText(buf);
+        cell->dlTxt->setTextColor(secondaryText);
+
+        bool canInstall = (itm.state == download::DownloadState::StreamPreparing ||
+                           itm.state == download::DownloadState::StreamInstalling ||
+                           itm.state == download::DownloadState::Installing ||
+                           (itm.is_port_auto_install && itm.install_total > 0));
+        cell->instRow->setVisibility(canInstall ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        if (canInstall) {
+            float inst_prog = std::clamp(itm.install_progress, 0.0f, 1.0f);
+            cell->instBar->setWidth(inst_prog * kCompBarWidth);
+            if (itm_inst_t > 0) {
+                std::snprintf(buf, sizeof(buf), "%d%% (%s)", static_cast<int>(inst_prog * 100.0f), formatProgressBytes(itm_inst_w, itm_inst_t).c_str());
+            } else {
+                std::snprintf(buf, sizeof(buf), "%d%% (%s)", static_cast<int>(inst_prog * 100.0f), formatBytes(itm_inst_w).c_str());
+            }
+            cell->instTxt->setText(buf);
+            cell->instTxt->setTextColor(secondaryText);
+        }
+    }
+
+    std::string stStr = itm.state == download::DownloadState::Queued
+        ? queuedStatusString(itm.slow_skipped)
+        : ((itm.state == download::DownloadState::Paused && itm.paused_by_battery)
+               ? "app/downloads/state_paused_battery"_i18n
+               : getStatusString(itm.state));
+    cell->compStatusLabel->setText(stStr);
+    cell->compStatusLabel->setTextColor(getDownloadStateColor(itm.state, isLight));
+
+    int64_t itemSec = getItemElapsedSeconds(itm);
+    if (itemSec > 0 && itm.state != download::DownloadState::Queued) {
+        cell->compTimeLabel->setText(formatElapsedSeconds(itemSec));
+        cell->compTimeLabel->setTextColor(secondaryText);
+        cell->compTimeLabel->setVisibility(brls::Visibility::VISIBLE);
+    } else {
+        cell->compTimeLabel->setText("");
+        cell->compTimeLabel->setVisibility(brls::Visibility::GONE);
+    }
+
+    cell->clearRowActions();
+    if (isFailed) {
+        cell->rowBox->registerAction("app/downloads/action_retry"_i18n, brls::ControllerButton::BUTTON_A, [topic_id = itm.topic_id](brls::View* view) {
+            ui::DownloadManager::instance().retryDownload(topic_id);
+            return true;
+        }, false, false, brls::SOUND_CLICK);
+
+        cell->rowBox->registerAction("app/downloads/action_delete"_i18n, brls::ControllerButton::BUTTON_Y, [topic_id = itm.topic_id](brls::View* view) {
+            ui::DownloadManager::instance().deleteDownload(topic_id);
+            return true;
+        });
+    } else if (itm.state == download::DownloadState::Completed) {
+        cell->rowBox->registerAction("app/downloads/action_delete"_i18n, brls::ControllerButton::BUTTON_Y, [topic_id = itm.topic_id](brls::View* view) {
+            ui::DownloadManager::instance().deleteDownload(topic_id);
+            return true;
+        });
+
+        if (isFileDownloadItem(itm)) {
+            cell->rowBox->registerAction("app/downloads/action_open_folder"_i18n, brls::ControllerButton::BUTTON_A, [itm](brls::View* view) {
+                openDownloadsFolderForItem(itm);
+                return true;
+            }, false, false, brls::SOUND_CLICK);
+        }
+    } else {
+        cell->rowBox->registerAction("app/downloads/action_cancel"_i18n, brls::ControllerButton::BUTTON_Y, [topic_id = itm.topic_id](brls::View* view) {
+            ui::DownloadManager::instance().cancelDownload(topic_id);
+            return true;
+        });
+    }
+
+    if (group.state != download::DownloadState::Completed &&
+        group.state != download::DownloadState::Failed &&
+        group.state != download::DownloadState::Cancelled) {
+        registerQueueAction(cell->rowBox, group, queue);
+    }
+
+    cell->rowBox->registerAction("", brls::ControllerButton::BUTTON_LB, [itm](brls::View* view) {
+        showPeerInspector(itm);
+        return true;
+    }, true /* hidden */, false, brls::SOUND_CLICK);
+
+    if (brls::Application::getCurrentFocus() == cell->rowBox) {
+        brls::Application::getGlobalHintsUpdateEvent()->fire();
+    }
+}
+
 brls::RecyclerCell* DownloadsView::DownloadsDataSource::cellForRow(brls::RecyclerFrame* recycler, brls::IndexPath index) {
+    int row = index.row;
+    if (row < 0 || static_cast<size_t>(row) >= parent_->displayRows_.size()) {
+        return recycler->dequeueReusableCell("Download");
+    }
+
+    const auto& dr = parent_->displayRows_[row];
+    if (dr.kind == DownloadsDisplayRow::Kind::Component) {
+        auto* compCell = dynamic_cast<DownloadComponentCell*>(recycler->dequeueReusableCell("DownloadComponent"));
+        if (!compCell) return nullptr;
+
+        if (dr.groupIndex < parent_->groups_.size() && dr.itemIndex < parent_->queueSnapshot_.size()) {
+            parent_->updateComponentCell(compCell, parent_->groups_[dr.groupIndex], parent_->queueSnapshot_[dr.itemIndex], parent_->queueSnapshot_);
+        }
+
+        if (!compCell->focusSubscribed) {
+            compCell->focusSubscribed = true;
+            auto recordFocus = [this, compCell](bool focused) {
+                if (focused) {
+                    int r = compCell->getIndexPath().row;
+                    parent_->focusedRow_ = r;
+                    if (r >= 0 && static_cast<size_t>(r) < parent_->displayRows_.size()) {
+                        parent_->focusedRowKey_ = parent_->displayRows_[r].stableKey;
+                    }
+                }
+            };
+            compCell->getFocusEvent()->subscribe(recordFocus);
+            if (compCell->rowBox) {
+                compCell->rowBox->getFocusEvent()->subscribe(recordFocus);
+            }
+        }
+        return compCell;
+    }
+
     DownloadCell* cell = dynamic_cast<DownloadCell*>(recycler->dequeueReusableCell("Download"));
     if (!cell) return nullptr;
 
-    int row = index.row;
-    
     if (cell->imageToken) *(cell->imageToken) = false;
     cell->imageToken = std::make_shared<bool>(true);
     cell->loadedCoverUrl.clear();
 
-    if (row >= 0 && static_cast<size_t>(row) < parent_->groups_.size()) {
-        parent_->updateCell(cell, parent_->groups_[row], parent_->queueSnapshot_, row);
+    if (dr.groupIndex < parent_->groups_.size()) {
+        parent_->updateHeaderCell(cell, parent_->groups_[dr.groupIndex], parent_->queueSnapshot_, dr.groupIndex);
     }
 
     if (!cell->focusSubscribed) {
         cell->focusSubscribed = true;
-        cell->getFocusEvent()->subscribe([this, cell](bool focused) {
+        auto recordFocus = [this, cell](bool focused) {
             if (focused) {
-                parent_->focusedRow_ = cell->getIndexPath().row;
-            }
-        });
-        if (cell->headerBox) {
-            cell->headerBox->getFocusEvent()->subscribe([this, cell](bool focused) {
-                if (focused) {
-                    parent_->focusedRow_ = cell->getIndexPath().row;
+                int r = cell->getIndexPath().row;
+                parent_->focusedRow_ = r;
+                if (r >= 0 && static_cast<size_t>(r) < parent_->displayRows_.size()) {
+                    parent_->focusedRowKey_ = parent_->displayRows_[r].stableKey;
                 }
-            });
+            }
+        };
+        cell->getFocusEvent()->subscribe(recordFocus);
+        if (cell->headerBox) {
+            cell->headerBox->getFocusEvent()->subscribe(recordFocus);
         }
     }
 
@@ -2151,9 +2064,23 @@ brls::RecyclerCell* DownloadsView::DownloadsDataSource::cellForRow(brls::Recycle
 
 void DownloadsView::DownloadsDataSource::didSelectRowAt(brls::RecyclerFrame* recycler, brls::IndexPath index) {
     int row = index.row;
-    if (row < 0 || static_cast<size_t>(row) >= parent_->groups_.size()) return;
-    auto& group = parent_->groups_[row];
+    if (row < 0 || static_cast<size_t>(row) >= parent_->displayRows_.size()) return;
+    const auto dr = parent_->displayRows_[row];
     const auto& q = parent_->queueSnapshot_;
+
+    if (dr.kind == DownloadsDisplayRow::Kind::Component) {
+        if (dr.itemIndex >= q.size()) return;
+        const auto& item = q[dr.itemIndex];
+        if (item.state == download::DownloadState::Failed || item.state == download::DownloadState::Cancelled) {
+            ui::DownloadManager::instance().retryDownload(item.topic_id);
+        } else if (item.state == download::DownloadState::Completed && isFileDownloadItem(item)) {
+            openDownloadsFolderForItem(item);
+        }
+        return;
+    }
+
+    if (dr.groupIndex >= parent_->groups_.size()) return;
+    auto& group = parent_->groups_[dr.groupIndex];
     if (group.state == download::DownloadState::Failed && group.failed_item_idx >= 0) {
         std::string topic_id;
         if (static_cast<size_t>(group.failed_item_idx) < q.size()) {
@@ -2165,11 +2092,7 @@ void DownloadsView::DownloadsDataSource::didSelectRowAt(brls::RecyclerFrame* rec
         return;
     }
     if (group.total_count > 1) {
-        group.has_manual_toggle = true;
-        group.is_expanded = !group.is_expanded;
-        parent_->focusedRow_ = row;
-        recycler->setDefaultCellFocus(brls::IndexPath(0, row));
-        recycler->reloadData();
+        parent_->toggleGroupExpand(dr.groupIndex);
     } else if (!group.item_indices.empty()) {
         std::optional<download::DownloadItem> folderItem;
         std::string retryTopicId;

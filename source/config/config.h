@@ -14,6 +14,20 @@ public:
     void load();
     void save();
 
+    // Batches multiple setter calls into a single disk write when the outermost
+    // ScopedSaveBatch leaves scope.
+    class ScopedSaveBatch {
+    public:
+        explicit ScopedSaveBatch(ConfigManager& cfg);
+        ~ScopedSaveBatch();
+        ScopedSaveBatch(const ScopedSaveBatch&) = delete;
+        ScopedSaveBatch& operator=(const ScopedSaveBatch&) = delete;
+    private:
+        ConfigManager& cfg_;
+    };
+
+    uint64_t saveCountForTest() const;
+
     std::string getTorrServerUrl() const;
     void setTorrServerUrl(const std::string& url);
 
@@ -236,6 +250,9 @@ private:
     // Every Label reads the font scale on every frame: keep a lock-free copy.
     std::atomic<int> font_scale_fast_{0};
     std::mutex save_mutex_;  // one writer of config.ini at a time
+    int save_batch_depth_ = 0;
+    bool save_dirty_ = false;
+    std::atomic<uint64_t> save_count_{0};
 };
 
 } // namespace config
