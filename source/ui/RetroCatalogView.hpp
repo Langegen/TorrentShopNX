@@ -7,6 +7,7 @@
 #include "../GameData.hpp"
 #include "../catalog/retro_catalog_manager.h"
 #include "../catalog/filter_manager.hpp"
+#include "SectionHeaderCell.hpp"
 
 namespace ui {
 
@@ -152,10 +153,15 @@ private:
     std::vector<Game> allGames_;
     std::vector<Game> filteredRomsets_;
     std::vector<Game> filteredStandalone_;
+    std::vector<Game> filteredSimilar_;
 
     struct CatalogSection {
         std::string title;
+        std::string subtitle;
+        SectionHeaderStyle headerStyle = SectionHeaderStyle::Primary;
         bool isRomset = false;
+        bool forceHeader = false;
+        bool isSimilar = false;
         std::vector<Game>* games = nullptr;
     };
     std::vector<CatalogSection> sections_;

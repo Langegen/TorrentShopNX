@@ -1741,5 +1741,10 @@
         "hint_done": "完了",
         "hint_cancel": "キャンセル",
         "placeholder": "テキストを入力..."
+    },
+    "search": {
+        "exact_matches": "完全一致",
+        "similar_matches": "類似する候補",
+        "no_exact_matches": "完全一致なし"
     }
 }

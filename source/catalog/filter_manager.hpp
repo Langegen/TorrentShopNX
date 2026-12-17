@@ -10,6 +10,7 @@
 #include "../GameData.hpp"
 #include "genre_taxonomy.hpp"
 #include "game_stats_manager.h"
+#include "search_matcher.hpp"
 
 namespace catalog {
 
@@ -429,8 +430,12 @@ inline const PreparedQuery& preparedQuery(const std::string& q) {
 
 } // namespace filter_detail
 
-// Check if game matches filter state
-inline bool matchesGameFilter(const Game& game, const FilterSortState& state, bool isFavorite) {
+inline bool hasEffectiveSearchQuery(const std::string& rawQuery) {
+    return !search::preparedSearchQuery(rawQuery).norm.spaced.empty();
+}
+
+// Check non-text filters (favorites, romset/portable, genre, language, year, players)
+inline bool matchesNonSearchFilters(const Game& game, const FilterSortState& state, bool isFavorite) {
     // 1. Favorite filter
     if (state.onlyFavorites && !isFavorite) {
         return false;
@@ -517,61 +522,55 @@ inline bool matchesGameFilter(const Game& game, const FilterSortState& state, bo
         }
     }
 
-    // 6. Search query filter
-    if (!state.searchQuery.empty()) {
-        const auto& query = filter_detail::preparedQuery(state.searchQuery);
-        const std::string& lowerQuery = query.lower;
-        bool match = false;
+    return true;
+}
 
-        // Check Title ID (e.g. "01006F8002326000")
-        if (!game.title_id.empty()) {
-            std::string lowerTid = toLowerUtf8(game.title_id);
-            if (lowerTid.find(lowerQuery) != std::string::npos) {
-                match = true;
-            }
+inline search::SearchMatchResult evaluateGameSearch(const Game& game, const std::string& rawQuery) {
+    const auto& pq = search::preparedSearchQuery(rawQuery);
+    if (pq.norm.spaced.empty() && pq.lowerCompact.empty()) {
+        return {search::SearchMatchTier::Exact, 1000};
+    }
+
+    // Check Title ID (e.g. "01006F8002326000")
+    if (!game.title_id.empty() && pq.lowerCompact.size() >= 4) {
+        const std::string lowerTid = toLowerUtf8(game.title_id);
+        if (lowerTid == pq.lowerCompact) {
+            return {search::SearchMatchTier::Exact, 1000};
         }
-
-        if (!match) {
-            std::string lowerTitle = toLowerUtf8(game.title);
-            if (lowerTitle.find(lowerQuery) != std::string::npos) {
-                match = true;
-            } else {
-                auto stripPunct = [](const std::string& str) {
-                    std::string res;
-                    for (char c : str) {
-                        if (c != ':' && c != '-' && c != ',' && c != '.' && c != '\'' && c != '\"' && c != '!' && c != '?') {
-                            res.push_back(c);
-                        }
-                    }
-                    return res;
-                };
-                const std::string& normQuery = query.norm;
-                std::string normTitle = stripPunct(lowerTitle);
-                if (!normQuery.empty() && normTitle.find(normQuery) != std::string::npos) {
-                    match = true;
-                }
-            }
-        }
-
-        if (!match && !game.developer.empty()) {
-            std::string lowerDev = toLowerUtf8(game.developer);
-            if (lowerDev.find(lowerQuery) != std::string::npos) {
-                match = true;
-            }
-        }
-
-        if (!match && !game.publisher.empty()) {
-            std::string lowerPub = toLowerUtf8(game.publisher);
-            if (lowerPub.find(lowerQuery) != std::string::npos) {
-                match = true;
-            }
-        }
-
-        if (!match) {
-            return false;
+        if (lowerTid.find(pq.lowerCompact) != std::string::npos) {
+            return {search::SearchMatchTier::Exact, 920};
         }
     }
 
+    if (pq.norm.spaced.empty()) {
+        return {};
+    }
+
+    // Check cleaned title (strips [NSZ][RUS/ENG] release metadata while preserving localized (...) titles)
+    const search::SearchMatchResult titleMatch = search::evaluateTextMatch(cleanTitle(game.title), pq);
+    if (titleMatch.tier == search::SearchMatchTier::Exact) {
+        return titleMatch;
+    }
+
+    // Developer / publisher exact substring fallback (always ranks below exact title matches)
+    if (pq.norm.spaced.size() >= 3) {
+        if ((!game.developer.empty() && search::matchesExactSubstringOnly(game.developer, pq)) ||
+            (!game.publisher.empty() && search::matchesExactSubstringOnly(game.publisher, pq))) {
+            return {search::SearchMatchTier::Exact, 600};
+        }
+    }
+
+    return titleMatch;
+}
+
+// Check if game matches filter state (backward-compatible boolean wrapper)
+inline bool matchesGameFilter(const Game& game, const FilterSortState& state, bool isFavorite) {
+    if (!matchesNonSearchFilters(game, state, isFavorite)) {
+        return false;
+    }
+    if (!state.searchQuery.empty() && hasEffectiveSearchQuery(state.searchQuery)) {
+        return evaluateGameSearch(game, state.searchQuery).tier != search::SearchMatchTier::None;
+    }
     return true;
 }
 
@@ -786,6 +785,64 @@ inline void sortGamesBy(std::vector<T>& items, SortOption sort, GetGame getGame)
     sorted.reserve(items.size());
     for (const auto& e : entries) sorted.push_back(std::move(items[e.idx]));
     items = std::move(sorted);
+}
+
+template <typename T>
+struct ScoredSearchItem {
+    T item;
+    int score = 0;
+};
+
+// Sorts exact items (by relevance when sort == SortOption::DEFAULT && hasQuery,
+// otherwise via sortGamesBy) and finalizes similar items (relevance DESC,
+// adaptive noise pruning, capped at search::kMaxSimilarResults).
+template <typename T, typename GetGame>
+inline void finalizeSearchBuckets(std::vector<ScoredSearchItem<T>>& exactScored,
+                                  std::vector<ScoredSearchItem<T>>& similarScored,
+                                  std::vector<T>& outExact,
+                                  std::vector<T>& outSimilar,
+                                  SortOption sort,
+                                  bool hasQuery,
+                                  SortOption defaultBrowseSort,
+                                  GetGame getGame) {
+    outExact.clear();
+    outSimilar.clear();
+    static const std::string kEmptyKey;
+
+    if (hasQuery) {
+        if (sort == SortOption::DEFAULT && exactScored.size() >= 2) {
+            std::stable_sort(exactScored.begin(), exactScored.end(), [&](const ScoredSearchItem<T>& a, const ScoredSearchItem<T>& b) {
+                if (a.score != b.score) return a.score > b.score;
+                const Game* ga = getGame(a.item);
+                const Game* gb = getGame(b.item);
+                const std::string& ka = ga ? ga->sort_key : kEmptyKey;
+                const std::string& kb = gb ? gb->sort_key : kEmptyKey;
+                return ka < kb;
+            });
+        }
+        outExact.reserve(exactScored.size());
+        for (auto& e : exactScored) outExact.push_back(std::move(e.item));
+        if (sort != SortOption::DEFAULT) {
+            sortGamesBy(outExact, sort, getGame);
+        }
+
+        search::finalizeSimilarMatches(
+            similarScored,
+            [](const ScoredSearchItem<T>& s) { return s.score; },
+            [&](const ScoredSearchItem<T>& s) -> const std::string& {
+                const Game* g = getGame(s.item);
+                return g ? g->sort_key : kEmptyKey;
+            });
+        outSimilar.reserve(similarScored.size());
+        for (auto& s : similarScored) outSimilar.push_back(std::move(s.item));
+    } else {
+        outExact.reserve(exactScored.size());
+        for (auto& e : exactScored) outExact.push_back(std::move(e.item));
+        SortOption effective = (sort == SortOption::DEFAULT) ? defaultBrowseSort : sort;
+        if (effective != SortOption::DEFAULT) {
+            sortGamesBy(outExact, effective, getGame);
+        }
+    }
 }
 
 } // namespace catalog

@@ -1741,5 +1741,10 @@
         "hint_done": "Готово",
         "hint_cancel": "Скасувати",
         "placeholder": "Введіть текст..."
+    },
+    "search": {
+        "exact_matches": "Точні збіги",
+        "similar_matches": "Схожі збіги",
+        "no_exact_matches": "Точних збігів немає"
     }
 }

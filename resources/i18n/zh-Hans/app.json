@@ -1741,5 +1741,10 @@
         "hint_done": "完成",
         "hint_cancel": "取消",
         "placeholder": "请输入文本..."
+    },
+    "search": {
+        "exact_matches": "精确匹配",
+        "similar_matches": "相似匹配",
+        "no_exact_matches": "无精确匹配"
     }
 }

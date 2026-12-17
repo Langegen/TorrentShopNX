@@ -12,6 +12,7 @@
 #include "../catalog/game_stats_manager.h"
 #include "../catalog/filter_manager.hpp"
 #include "../net/image_downloader.h"
+#include "../utils/i18n_plural.h"
 #include "../utils/log.h"
 #include "../config/config.h"
 #include <algorithm>
@@ -22,9 +23,43 @@ class PcCatalogDataSource : public brls::RecyclerDataSource {
 public:
     explicit PcCatalogDataSource(PcCatalogView* parent) : parent_(parent) {}
 
+    int numberOfSections(brls::RecyclerFrame* recycler) override {
+        if (!parent_) return 1;
+        return std::max(1, static_cast<int>(parent_->sections_.size()));
+    }
+
     int numberOfRows(brls::RecyclerFrame* recycler, int section) override {
-        if (!parent_ || parent_->filteredGames_.empty()) return 0;
-        return (static_cast<int>(parent_->filteredGames_.size()) + 5) / 6;
+        if (!parent_ || section < 0 || section >= static_cast<int>(parent_->sections_.size())) return 0;
+        const auto& games = parent_->sections_[static_cast<size_t>(section)].games;
+        if (games.empty()) return 0;
+        return (static_cast<int>(games.size()) + 5) / 6;
+    }
+
+    std::string titleForHeader(brls::RecyclerFrame* recycler, int section) override {
+        if (!parent_ || section < 0 || section >= static_cast<int>(parent_->sections_.size())) return "";
+        return parent_->sections_[static_cast<size_t>(section)].title;
+    }
+
+    float heightForHeader(brls::RecyclerFrame* recycler, int section) override {
+        const std::string title = titleForHeader(recycler, section);
+        return SectionHeaderCell::preferredHeight(!title.empty(), section == 0);
+    }
+
+    brls::RecyclerCell* cellForHeader(brls::RecyclerFrame* recycler, int section) override {
+        auto* header = dynamic_cast<SectionHeaderCell*>(recycler->dequeueReusableCell("SectionHeader"));
+        if (!header) header = new SectionHeaderCell();
+        const std::string title = titleForHeader(recycler, section);
+        if (parent_ && !title.empty() && section >= 0 && section < static_cast<int>(parent_->sections_.size())) {
+            const auto& sec = parent_->sections_[static_cast<size_t>(section)];
+            header->configure(sec.title, util::pluralize("app/plural/games", static_cast<long long>(sec.games.size())),
+                              sec.style, section == 0, sec.subtitle);
+            header->setVisibility(brls::Visibility::VISIBLE);
+            header->setHeight(heightForHeader(recycler, section));
+        } else {
+            header->setVisibility(brls::Visibility::GONE);
+            header->setHeight(0.0f);
+        }
+        return header;
     }
 
     brls::RecyclerCell* cellForRow(brls::RecyclerFrame* recycler, brls::IndexPath indexPath) override {
@@ -35,6 +70,13 @@ public:
         rowCell->imageToken = std::make_shared<bool>(true);
 
         int row = indexPath.row;
+        int globalRow = row;
+        for (size_t s = 0; s < indexPath.section && s < parent_->sections_.size(); ++s) {
+            globalRow += static_cast<int>((parent_->sections_[s].games.size() + 5) / 6);
+        }
+        const std::vector<const Game*>* sectionGames =
+            (indexPath.section < parent_->sections_.size()) ? &parent_->sections_[indexPath.section].games : nullptr;
+
         struct CardViews {
             brls::Box* card;
             brls::Image* cover;
@@ -60,11 +102,11 @@ public:
 
         for (int i = 0; i < 6; ++i) {
             size_t gameIdx = static_cast<size_t>(row * 6 + i);
-            if (gameIdx < parent_->filteredGames_.size()) {
+            if (sectionGames && gameIdx < sectionGames->size()) {
                 brls::Box* cardBox = cards[i].card;
                 if (!cardBox) continue;
 
-                const auto& game = *parent_->filteredGames_[gameIdx];
+                const auto& game = *(*sectionGames)[gameIdx];
 
                 cardBox->setVisibility(brls::Visibility::VISIBLE);
                 cardBox->setFocusable(true);
@@ -76,12 +118,13 @@ public:
                 cardBox->getFocusEvent()->clear();
                 cardBox->getFocusLostEvent()->clear();
 
-                cardBox->getFocusEvent()->subscribe([this, titleLabel, row, i](brls::View* v) {
+                cardBox->getFocusEvent()->subscribe([this, titleLabel, sec = indexPath.section, row, globalRow, i](brls::View* v) {
                     if (v->isFocused()) {
+                        parent_->focusedSection_ = sec;
                         parent_->focusedRow_ = row;
                         parent_->focusedCol_ = i;
                         GameRowCell::s_lastFocusedColumn = i;
-                        net::ImageDownloader::instance().setFocusedPosition(row, i);
+                        net::ImageDownloader::instance().setFocusedPosition(globalRow, i);
                     }
                     titleLabel->setAnimated(true);
                 });
@@ -115,7 +158,7 @@ public:
                     cards[i].statsBox->setVisibility(brls::Visibility::GONE);
                 }
 
-                setImageFromHTTPS(cards[i].cover, game.cover, rowCell->imageToken, "romfs:/img/cover_blank.png", false, "", row, i);
+                setImageFromHTTPS(cards[i].cover, game.cover, rowCell->imageToken, "romfs:/img/cover_blank.png", false, "", globalRow, i);
 
                 cards[i].card->registerAction("app/actions/toggle_favorite"_i18n, brls::ControllerButton::BUTTON_Y, [game](brls::View* view) {
                     bool fav = catalog::FavoritesManager::instance().toggleFavorite(game);
@@ -130,6 +173,10 @@ public:
             } else {
                 cards[i].card->setVisibility(brls::Visibility::INVISIBLE);
                 cards[i].card->setFocusable(false);
+                cards[i].card->getFocusEvent()->clear();
+                cards[i].card->getFocusLostEvent()->clear();
+                cards[i].card->registerClickAction([](brls::View*) { return false; });
+                cards[i].card->registerAction("", brls::ControllerButton::BUTTON_Y, [](brls::View*) { return false; });
             }
         }
 
@@ -154,11 +201,24 @@ PcCatalogView::~PcCatalogView() {
     if (alive_) *alive_ = false;
 }
 
+size_t PcCatalogView::totalGamesCount() const {
+    size_t total = 0;
+    for (const auto& s : sections_) total += s.games.size();
+    return total;
+}
+
 void PcCatalogView::updateHeaderTitle() {
     if (!headerTitle) return;
     std::string base = !category_title_.empty() ? category_title_ : brls::getStr("app/pc/all_catalog");
     headerTitle->setSingleLine(true);
-    headerTitle->setText(filterBadgeLabel_.empty() ? base : (base + " \xC2\xB7 " + filterBadgeLabel_));
+    std::string badge = filterBadgeLabel_;
+    if (badge.empty() && catalog::hasEffectiveSearchQuery(filterState_.searchQuery)) {
+        std::string q = filterState_.searchQuery;
+        while (!q.empty() && std::isspace(static_cast<unsigned char>(q.front()))) q.erase(q.begin());
+        while (!q.empty() && std::isspace(static_cast<unsigned char>(q.back()))) q.pop_back();
+        badge = q;
+    }
+    headerTitle->setText(badge.empty() ? base : (base + " \xC2\xB7 " + badge));
 }
 
 void PcCatalogView::onContentAvailable() {
@@ -299,23 +359,38 @@ void PcCatalogView::onContentAvailable() {
         return true;
     });
 
-    recycler->registerCell("Row", []() { return GameRowCell::create(); });
+    recycler->registerCell("Row", []() { return new NoLineRowCell<GameRowCell>(); });
+    recycler->registerCell("SectionHeader", []() { return new SectionHeaderCell(); });
     recycler->setDataSource(new PcCatalogDataSource(this));
     TouchFastScrollbar::attach(recycler, [this](float t) -> std::string {
-        if (filteredGames_.empty()) return "";
-        const size_t idx = std::min(filteredGames_.size() - 1,
-            static_cast<size_t>(t * static_cast<float>(filteredGames_.size() - 1)));
+        const size_t total = totalGamesCount();
+        if (total == 0) return "";
+        size_t target = std::min(total - 1, static_cast<size_t>(t * static_cast<float>(total - 1)));
+        const size_t globalOneBased = target + 1;
+        const Game* found = nullptr;
+        for (const auto& sec : sections_) {
+            if (target < sec.games.size()) {
+                found = sec.games[target];
+                break;
+            }
+            target -= sec.games.size();
+        }
+        if (!found) return "";
+        const bool hasSearch = catalog::hasEffectiveSearchQuery(filterState_.searchQuery);
+        if (hasSearch && filterState_.sort == catalog::SortOption::DEFAULT) {
+            return std::to_string(globalOneBased);
+        }
         const catalog::SortOption effectiveSort = (filterState_.sort == catalog::SortOption::DEFAULT)
             ? catalog::SortOption::TITLE_ASC
             : filterState_.sort;
         if (effectiveSort == catalog::SortOption::TITLE_ASC ||
             effectiveSort == catalog::SortOption::TITLE_DESC) {
-            return extractSortInitial(cleanTitle(filteredGames_[idx]->title));
+            return extractSortInitial(cleanTitle(found->title));
         }
-        if (effectiveSort == catalog::SortOption::YEAR_DESC && !filteredGames_[idx]->year.empty()) {
-            return filteredGames_[idx]->year;
+        if (effectiveSort == catalog::SortOption::YEAR_DESC && !found->year.empty()) {
+            return found->year;
         }
-        return std::to_string(idx + 1);
+        return std::to_string(globalOneBased);
     });
 
     if (catalog::PcCatalogManager::instance().isLoaded()) {
@@ -336,41 +411,64 @@ void PcCatalogView::onResume() {
 }
 
 void PcCatalogView::filterCatalog() {
-    filteredGames_.clear();
+    sections_.clear();
 
-    const bool hasSearch = !filterState_.searchQuery.empty();
-    std::string lowerQuery;
-    if (hasSearch) lowerQuery = util::toLowerUtf8(filterState_.searchQuery);
+    const bool hasSearch = catalog::hasEffectiveSearchQuery(filterState_.searchQuery);
+    std::vector<catalog::ScoredSearchItem<const Game*>> exactScored;
+    std::vector<catalog::ScoredSearchItem<const Game*>> similarScored;
 
     for (const auto* gamePtr : allGames_) {
         if (!gamePtr) continue;
         const Game& game = *gamePtr;
 
         bool isFav = catalog::FavoritesManager::instance().isFavorite(game.topic_id);
-        if (!catalog::matchesGameFilter(game, filterState_, isFav)) {
+        if (!catalog::matchesNonSearchFilters(game, filterState_, isFav)) {
             continue;
         }
 
         if (hasSearch) {
-            std::string lowerTitle = util::toLowerUtf8(cleanTitle(game.title));
-            if (lowerTitle.find(lowerQuery) == std::string::npos) {
-                continue;
+            auto match = catalog::evaluateGameSearch(game, filterState_.searchQuery);
+            if (match.tier == catalog::search::SearchMatchTier::Exact) {
+                exactScored.push_back({gamePtr, match.score});
+            } else if (match.tier == catalog::search::SearchMatchTier::Similar) {
+                similarScored.push_back({gamePtr, match.score});
             }
+        } else {
+            exactScored.push_back({gamePtr, 0});
         }
-
-        filteredGames_.push_back(gamePtr);
     }
 
-    if (filterState_.sort != catalog::SortOption::DEFAULT) {
-        catalog::sortGamesBy(filteredGames_, filterState_.sort, [](const Game* g) { return g; });
+    std::vector<const Game*> exactGames;
+    std::vector<const Game*> similarGames;
+    catalog::finalizeSearchBuckets(
+        exactScored, similarScored, exactGames, similarGames,
+        filterState_.sort, hasSearch, catalog::SortOption::DEFAULT,
+        [](const Game* g) { return g; });
+
+    if (hasSearch) {
+        if (!exactGames.empty()) {
+            sections_.push_back({"app/search/exact_matches"_i18n, "", SectionHeaderStyle::Primary, std::move(exactGames)});
+        }
+        if (!similarGames.empty()) {
+            const bool noExact = sections_.empty();
+            sections_.push_back({
+                "app/search/similar_matches"_i18n,
+                noExact ? "app/search/no_exact_matches"_i18n : "",
+                noExact ? SectionHeaderStyle::Warning : SectionHeaderStyle::Secondary,
+                std::move(similarGames)
+            });
+        }
+    } else if (!exactGames.empty()) {
+        sections_.push_back({"", "", SectionHeaderStyle::Primary, std::move(exactGames)});
     }
 
+    const size_t shownCount = totalGamesCount();
     if (statsHint) {
         std::string countStr;
-        if (filteredGames_.size() != allGames_.size()) {
-            countStr = brls::getStr("app/catalog/shown_of", std::to_string(filteredGames_.size()), std::to_string(allGames_.size()));
+        if (shownCount != allGames_.size()) {
+            countStr = brls::getStr("app/catalog/shown_of", std::to_string(shownCount), std::to_string(allGames_.size()));
         } else {
-            countStr = brls::getStr("app/catalog/games_count", std::to_string(filteredGames_.size()));
+            countStr = brls::getStr("app/catalog/games_count", std::to_string(shownCount));
         }
         statsHint->setText(ui::style::headerMeta(countStr, {
             ui::style::buttonHint(brls::ControllerButton::BUTTON_LT, brls::ControllerButton::BUTTON_RT, "app/header_hint/jump_az"_i18n),
@@ -380,7 +478,7 @@ void PcCatalogView::filterCatalog() {
     }
 
     if (emptyHolder && recycler) {
-        const bool empty = filteredGames_.empty();
+        const bool empty = (shownCount == 0);
         if (empty && !emptyState_) {
             emptyState_ = new EmptyState();
             emptyState_->setContent(DashboardIcon::Kind::Search, "app/empty/search_title"_i18n,
@@ -399,6 +497,9 @@ void PcCatalogView::filterCatalog() {
         }
     }
 
+    focusedSection_ = 0;
+    focusedRow_ = 0;
+    focusedCol_ = 0;
     GameRowCell::s_lastFocusedColumn = 0;
     if (recycler) {
         recycler->setDefaultCellFocus(brls::IndexPath(0, 0));
@@ -422,10 +523,34 @@ void PcCatalogView::resetFilters() {
 }
 
 void PcCatalogView::jumpToNextLetter(bool forward) {
-    if (filteredGames_.empty() || !recycler) return;
+    if (sections_.empty() || !recycler) return;
+
+    const bool hasSearch = catalog::hasEffectiveSearchQuery(filterState_.searchQuery);
+    if (hasSearch && filterState_.sort == catalog::SortOption::DEFAULT) {
+        if (sections_.size() >= 2) {
+            const size_t nextSec = forward
+                ? ((focusedSection_ + 1) % sections_.size())
+                : ((focusedSection_ + sections_.size() - 1) % sections_.size());
+            focusedSection_ = nextSec;
+            focusedRow_ = 0;
+            focusedCol_ = 0;
+            GameRowCell::s_lastFocusedColumn = 0;
+            recycler->setDefaultCellFocus(brls::IndexPath(nextSec, 0));
+            recycler->selectRowAt(brls::IndexPath(nextSec, 0), false);
+            brls::Application::giveFocus(recycler);
+            brls::Application::clearNotifications();
+            brls::Application::notify(sections_[nextSec].title);
+        }
+        return;
+    }
+
+    size_t sec = focusedSection_;
+    if (sec >= sections_.size()) sec = 0;
+    const auto& games = sections_[sec].games;
+    if (games.empty()) return;
 
     size_t currentIdx = static_cast<size_t>(std::max(0, focusedRow_ * 6 + focusedCol_));
-    if (currentIdx >= filteredGames_.size()) currentIdx = 0;
+    if (currentIdx >= games.size()) currentIdx = 0;
 
     auto getFirstChar = [](const std::string& title) -> char32_t {
         std::string cleaned = cleanTitle(title);
@@ -434,35 +559,37 @@ void PcCatalogView::jumpToNextLetter(bool forward) {
         return static_cast<char32_t>(static_cast<unsigned char>(std::toupper(cleaned[0])));
     };
 
-    char32_t currentChar = getFirstChar(filteredGames_[currentIdx]->title);
+    char32_t currentChar = getFirstChar(games[currentIdx]->title);
 
     if (forward) {
-        for (size_t i = currentIdx + 1; i < filteredGames_.size(); ++i) {
-            char32_t c = getFirstChar(filteredGames_[i]->title);
+        for (size_t i = currentIdx + 1; i < games.size(); ++i) {
+            char32_t c = getFirstChar(games[i]->title);
             if (c != currentChar && c != 0) {
                 int targetRow = static_cast<int>(i / 6);
                 int targetCol = static_cast<int>(i % 6);
+                focusedSection_ = sec;
                 focusedRow_ = targetRow;
                 focusedCol_ = targetCol;
                 GameRowCell::s_lastFocusedColumn = targetCol;
-                recycler->selectRowAt(brls::IndexPath(0, targetRow), true);
+                recycler->selectRowAt(brls::IndexPath(sec, targetRow), true);
                 return;
             }
         }
     } else {
         if (currentIdx == 0) return;
         for (int i = static_cast<int>(currentIdx) - 1; i >= 0; --i) {
-            char32_t c = getFirstChar(filteredGames_[i]->title);
+            char32_t c = getFirstChar(games[i]->title);
             if (c != currentChar && c != 0) {
-                while (i > 0 && getFirstChar(filteredGames_[i - 1]->title) == c) {
+                while (i > 0 && getFirstChar(games[i - 1]->title) == c) {
                     --i;
                 }
                 int targetRow = i / 6;
                 int targetCol = i % 6;
+                focusedSection_ = sec;
                 focusedRow_ = targetRow;
                 focusedCol_ = targetCol;
                 GameRowCell::s_lastFocusedColumn = targetCol;
-                recycler->selectRowAt(brls::IndexPath(0, targetRow), true);
+                recycler->selectRowAt(brls::IndexPath(sec, targetRow), true);
                 return;
             }
         }

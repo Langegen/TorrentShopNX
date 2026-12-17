@@ -1741,5 +1741,10 @@
         "hint_done": "Xong",
         "hint_cancel": "Hủy",
         "placeholder": "Nhập văn bản..."
+    },
+    "search": {
+        "exact_matches": "Kết quả chính xác",
+        "similar_matches": "Kết quả tương tự",
+        "no_exact_matches": "Không có kết quả chính xác"
     }
 }

@@ -1741,5 +1741,10 @@
         "hint_done": "Fatto",
         "hint_cancel": "Annulla",
         "placeholder": "Inserisci testo..."
+    },
+    "search": {
+        "exact_matches": "Risultati esatti",
+        "similar_matches": "Risultati simili",
+        "no_exact_matches": "Nessun risultato esatto"
     }
 }

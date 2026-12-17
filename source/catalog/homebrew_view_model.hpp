@@ -21,6 +21,7 @@ struct ViewItem {
     Status status = Status::NotInstalled;
     bool untracked = false;  // installed by hand, version unknown
     bool is_new = false;     // auto-found in the last 14 days
+    bool is_similar = false; // matched via typo-tolerant/fuzzy similarity
 };
 
 // A package can be in several tabs: sys-clk is an app, an overlay and a sysmodule.

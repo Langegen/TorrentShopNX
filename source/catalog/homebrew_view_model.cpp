@@ -1,4 +1,5 @@
 #include "homebrew_view_model.hpp"
+#include "search_matcher.hpp"
 #include "../utils/metadata_locale.h"
 
 #include <algorithm>
@@ -15,18 +16,88 @@ std::string lower(std::string s) {
     return s;
 }
 
+std::string lowerUtf8(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) {
+            out.push_back(static_cast<char>(std::tolower(c)));
+            ++i;
+        } else if (c == 0xD0 && i + 1 < s.size()) {
+            unsigned char c2 = static_cast<unsigned char>(s[i + 1]);
+            if (c2 == 0x81) {
+                out.push_back(static_cast<char>(0xD1));
+                out.push_back(static_cast<char>(0x91));
+            } else if (c2 >= 0x90 && c2 <= 0x9F) {
+                out.push_back(static_cast<char>(0xD0));
+                out.push_back(static_cast<char>(c2 + 0x20));
+            } else if (c2 >= 0xA0 && c2 <= 0xAF) {
+                out.push_back(static_cast<char>(0xD1));
+                out.push_back(static_cast<char>(c2 - 0x20));
+            } else {
+                out.push_back(s[i]);
+                out.push_back(s[i + 1]);
+            }
+            i += 2;
+        } else {
+            out.push_back(s[i]);
+            ++i;
+        }
+    }
+    return out;
+}
+
 const Installed* lookup(const InstalledMap& m, const std::string& name) {
     auto it = m.find(lower(name));
     return it == m.end() ? nullptr : &it->second;
 }
 
-bool matches(const Package& p, const std::string& q) {
-    if (q.empty()) return true;
-    auto has = [&](const std::string& s) { return lower(s).find(q) != std::string::npos; };
-    if (has(p.title) || has(p.name) || has(p.author) || has(p.description)) return true;
-    for (const auto& d : p.description_i18n)
-        if (has(d.second)) return true;
-    return false;
+catalog::search::SearchMatchResult evaluatePackageMatch(const Package& p,
+                                                        const catalog::search::PreparedSearchQuery& pq,
+                                                        const std::string& lowerUtf8Query) {
+    using namespace catalog::search;
+    if (pq.norm.spaced.empty() && lowerUtf8Query.empty()) {
+        return {SearchMatchTier::Exact, 1000};
+    }
+
+    SearchMatchResult best;
+    auto takeBetter = [&](const SearchMatchResult& cand) {
+        if (cand.tier == SearchMatchTier::None) return;
+        if (best.tier == SearchMatchTier::None ||
+            (cand.tier == SearchMatchTier::Exact && best.tier != SearchMatchTier::Exact) ||
+            (cand.tier == best.tier && cand.score > best.score)) {
+            best = cand;
+        }
+    };
+
+    if (!pq.norm.spaced.empty()) {
+        takeBetter(evaluateTextMatch(p.title, pq));
+        takeBetter(evaluateTextMatch(p.name, pq));
+    }
+
+    if (best.tier == SearchMatchTier::Exact) {
+        return best;
+    }
+
+    auto hasFieldMatch = [&](const std::string& s) {
+        if (s.empty()) return false;
+        if (!lowerUtf8Query.empty() && lowerUtf8(s).find(lowerUtf8Query) != std::string::npos) {
+            return true;
+        }
+        return !pq.norm.spaced.empty() && matchesExactSubstringOnly(s, pq);
+    };
+
+    if (hasFieldMatch(p.author) || hasFieldMatch(p.description)) {
+        return {SearchMatchTier::Exact, 600};
+    }
+    for (const auto& d : p.description_i18n) {
+        if (hasFieldMatch(d.second)) {
+            return {SearchMatchTier::Exact, 600};
+        }
+    }
+
+    return best;
 }
 
 }  // namespace
@@ -51,29 +122,53 @@ bool inCategory(const Package& pkg, Category c, Status status) {
 
 std::vector<ViewItem> buildView(const PackageList& pkgs, const InstalledMap& installed, Category c, SortMode sort,
                                 const std::string& query, const std::string& today) {
-    std::string q = lower(query);
-    while (!q.empty() && std::isspace(static_cast<unsigned char>(q.back()))) q.pop_back();
-    while (!q.empty() && std::isspace(static_cast<unsigned char>(q.front()))) q.erase(q.begin());
+    std::string trimmed = query;
+    while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.back()))) trimmed.pop_back();
+    while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.front()))) trimmed.erase(trimmed.begin());
 
-    std::vector<ViewItem> out;
+    const auto& pq = catalog::search::preparedSearchQuery(trimmed);
+    const std::string lowerUtf8Query = lowerUtf8(trimmed);
+    const bool hasQuery = !trimmed.empty() && (!pq.norm.spaced.empty() || !lowerUtf8Query.empty());
+
+    struct ScoredItem {
+        ViewItem item;
+        int score = 0;
+        std::string tieKey;
+    };
+    std::vector<ScoredItem> exactItems;
+    std::vector<ScoredItem> similarItems;
+
     for (const Package& p : pkgs) {
         const Installed* in = lookup(installed, p.name);
         const Status st = in ? statusFor(p, *in) : Status::NotInstalled;
-        if (!inCategory(p, c, st) || !matches(p, q)) continue;
+        if (!inCategory(p, c, st)) continue;
+
+        catalog::search::SearchMatchResult match;
+        if (hasQuery) {
+            match = evaluatePackageMatch(p, pq, lowerUtf8Query);
+            if (match.tier == catalog::search::SearchMatchTier::None) continue;
+        }
+
         ViewItem it;
         it.pkg = &p;
         it.status = st;
         it.untracked = in && in->untracked;
         it.is_new = isNew(p, today);
-        out.push_back(it);
+        it.is_similar = (match.tier == catalog::search::SearchMatchTier::Similar);
+
+        if (it.is_similar) {
+            similarItems.push_back({it, match.score, lower(p.title)});
+        } else {
+            exactItems.push_back({it, match.score, lower(p.title)});
+        }
     }
 
-    auto by_name = [](const ViewItem& a, const ViewItem& b) { return lower(a.pkg->title) < lower(b.pkg->title); };
-    auto by_updated = [&](const ViewItem& a, const ViewItem& b) {
-        if (a.pkg->updated != b.pkg->updated) return a.pkg->updated > b.pkg->updated;
-        return by_name(a, b);
-    };
-    std::stable_sort(out.begin(), out.end(), [&](const ViewItem& a, const ViewItem& b) {
+    auto cmpItems = [&](const ViewItem& a, const ViewItem& b) {
+        auto by_name = [](const ViewItem& x, const ViewItem& y) { return lower(x.pkg->title) < lower(y.pkg->title); };
+        auto by_updated = [&](const ViewItem& x, const ViewItem& y) {
+            if (x.pkg->updated != y.pkg->updated) return x.pkg->updated > y.pkg->updated;
+            return by_name(x, y);
+        };
         if (c == Category::Installed) {
             const bool ua = a.status == Status::UpdateAvailable, ub = b.status == Status::UpdateAvailable;
             if (ua != ub) return ua;
@@ -91,7 +186,32 @@ std::vector<ViewItem> buildView(const PackageList& pkgs, const InstalledMap& ins
             case SortMode::Count: break;
         }
         return by_name(a, b);
-    });
+    };
+
+    if (hasQuery) {
+        std::stable_sort(exactItems.begin(), exactItems.end(), [&](const ScoredItem& a, const ScoredItem& b) {
+            if (c == Category::Installed) {
+                const bool ua = a.item.status == Status::UpdateAvailable;
+                const bool ub = b.item.status == Status::UpdateAvailable;
+                if (ua != ub) return ua;
+            }
+            if (a.score != b.score) return a.score > b.score;
+            return cmpItems(a.item, b.item);
+        });
+        catalog::search::finalizeSimilarMatches(
+            similarItems,
+            [](const ScoredItem& s) { return s.score; },
+            [](const ScoredItem& s) -> const std::string& { return s.tieKey; });
+    } else {
+        std::stable_sort(exactItems.begin(), exactItems.end(), [&](const ScoredItem& a, const ScoredItem& b) {
+            return cmpItems(a.item, b.item);
+        });
+    }
+
+    std::vector<ViewItem> out;
+    out.reserve(exactItems.size() + similarItems.size());
+    for (auto& e : exactItems) out.push_back(std::move(e.item));
+    for (auto& s : similarItems) out.push_back(std::move(s.item));
     return out;
 }
 

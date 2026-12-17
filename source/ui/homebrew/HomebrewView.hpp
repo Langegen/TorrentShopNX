@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "../HubTabPane.hpp"
+#include "../SectionHeaderCell.hpp"
 #include "../../catalog/homebrew_installer.hpp"
 #include "../../catalog/homebrew_view_model.hpp"
 
@@ -117,6 +118,13 @@ private:
     std::shared_ptr<const homebrew::PackageList> packages_;
     std::shared_ptr<const homebrew::InstalledMap> installed_;
     std::vector<homebrew::ViewItem> items_;
+    struct Section {
+        std::string title;
+        std::string subtitle;
+        SectionHeaderStyle style = SectionHeaderStyle::Primary;
+        std::vector<homebrew::ViewItem> items;
+    };
+    std::vector<Section> sections_;
     std::array<int, homebrew::kCategoryCount> counts_{};
 
     homebrew::Category category_ = homebrew::Category::All;

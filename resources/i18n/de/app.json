@@ -1741,5 +1741,10 @@
         "hint_done": "Fertig",
         "hint_cancel": "Abbrechen",
         "placeholder": "Text eingeben..."
+    },
+    "search": {
+        "exact_matches": "Genaue Treffer",
+        "similar_matches": "Ähnliche Treffer",
+        "no_exact_matches": "Keine genauen Treffer"
     }
 }

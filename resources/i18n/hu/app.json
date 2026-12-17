@@ -1741,5 +1741,10 @@
         "hint_done": "Kész",
         "hint_cancel": "Mégse",
         "placeholder": "Szöveg megadása..."
+    },
+    "search": {
+        "exact_matches": "Pontos találatok",
+        "similar_matches": "Hasonló találatok",
+        "no_exact_matches": "Nincs pontos találat"
     }
 }

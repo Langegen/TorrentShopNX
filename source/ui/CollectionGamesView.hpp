@@ -7,6 +7,7 @@
 #include "../GameData.hpp"
 #include "../catalog/collections_manager.h"
 #include "../catalog/filter_manager.hpp"
+#include "SectionHeaderCell.hpp"
 
 namespace ui {
 
@@ -104,6 +105,14 @@ private:
     void ensureAllMatches();
     void resetFilters();
     void updateHeaderTitle();
+    size_t totalDisplayCount() const;
+
+    struct CollectionSection {
+        std::string title;
+        std::string subtitle;
+        SectionHeaderStyle style = SectionHeaderStyle::Primary;
+        std::vector<int> indices;
+    };
 
     catalog::CollectionInfo info_;
     catalog::FilterSortState filterState_;
@@ -113,7 +122,7 @@ private:
     std::vector<Game> matchedGames_;
     std::vector<bool> matchedComputed_;
     catalog::CollectionMatchIndex matchIndex_;
-    std::vector<int> displayIdx_;
+    std::vector<CollectionSection> sections_;
     bool loading_ = false;
     int coverLogBudget_ = 3;
     std::shared_ptr<std::atomic<bool>> alive_flag_;
@@ -123,14 +132,18 @@ private:
     BRLS_BIND(brls::Label, statsHint, "statsHint");
     BRLS_BIND(brls::Label, loadingLabel, "loadingLabel");
     BRLS_BIND(brls::Box, emptyHolder, "emptyHolder");
+    class EmptyState* emptyState_ = nullptr;
     void showEmpty(bool failed);
 
     class GamesDataSource : public brls::RecyclerDataSource {
     public:
         GamesDataSource(CollectionGamesView* parent) : parent_(parent) {}
 
-        int numberOfSections(brls::RecyclerFrame* recycler) override { return 1; }
+        int numberOfSections(brls::RecyclerFrame* recycler) override;
         int numberOfRows(brls::RecyclerFrame* recycler, int section) override;
+        std::string titleForHeader(brls::RecyclerFrame* recycler, int section) override;
+        float heightForHeader(brls::RecyclerFrame* recycler, int section) override;
+        brls::RecyclerCell* cellForHeader(brls::RecyclerFrame* recycler, int section) override;
         brls::RecyclerCell* cellForRow(brls::RecyclerFrame* recycler, brls::IndexPath index) override;
         float heightForRow(brls::RecyclerFrame* recycler, brls::IndexPath index) override { return 320; }
 
