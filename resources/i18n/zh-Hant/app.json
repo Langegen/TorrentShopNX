@@ -1160,7 +1160,15 @@
         "version_original": "原版",
         "version_hack": "改版 / 模組",
         "version_voice_tag": "語音",
-        "version_text_tag": "文字"
+        "version_text_tag": "文字",
+        "upgrading_to_v2": "正在升級目錄至 v2...",
+        "upgraded_to_v2_notify": "目錄已升級至 v2：共 {0} 款遊戲",
+        "v2_upgrade_prompt_title": "新版 v2 遊戲目錄可用",
+        "v2_upgrade_prompt_desc": "發現 {0} 個舊版 v1 快取目錄。v2 目錄將單機遊戲與合集分離，支援翻譯/改版選擇、封面顯示以及從合集中單獨安裝 ROM。",
+        "v2_upgrade_now_btn": "升級至 v2 ({0})",
+        "v2_available_summary": "可升級至 v2 的舊版 v1 目錄：{0} 個。",
+        "badge_v2_available": "可升級 v2",
+        "hint_update_v2": "升級至 v2"
     },
     "dashboard": {
         "catalog_title": "目錄新品",

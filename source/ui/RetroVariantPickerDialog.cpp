@@ -7,6 +7,7 @@
 #include "../utils/string_utils.h"
 
 #include <borealis.hpp>
+#include <algorithm>
 #include <vector>
 
 using namespace brls::literals;
@@ -25,6 +26,21 @@ std::string joinMetaParts(const std::vector<std::string>& parts) {
     return out;
 }
 
+bool isRegionRedundantWithLang(const std::string& region, const std::string& voice, const std::string& lang) {
+    if (region.empty()) return true;
+    const std::string r = util::toLowerUtf8(region);
+    const std::string v = util::toLowerUtf8(voice);
+    const std::string l = util::toLowerUtf8(lang);
+    auto hasIn = [&](const std::string& token) {
+        return v.find(token) != std::string::npos || l.find(token) != std::string::npos;
+    };
+    if (hasIn(r)) return true;
+    if (r == "rus" && (hasIn("\xD1\x80\xD1\x83\xD1\x81") || hasIn("rus"))) return true;
+    if (r == "eng" && (hasIn("\xD0\xB0\xD0\xBD\xD0\xB3\xD0\xBB") || hasIn("eng"))) return true;
+    if (r == "jpn" && (hasIn("\xD1\x8F\xD0\xBF") || hasIn("jpn") || hasIn("jap"))) return true;
+    return false;
+}
+
 } // namespace
 
 void RetroVariantPickerDialog::open(const Game& game,
@@ -36,20 +52,30 @@ void RetroVariantPickerDialog::open(const Game& game,
 
     auto* root = new brls::Box();
     root->setAxis(brls::Axis::COLUMN);
-    root->setWidth(780.0f);
+    root->setWidth(720.0f);
     root->setPadding(20.0f, 24.0f, 12.0f, 24.0f);
 
     auto* titleLbl = new brls::Label();
-    titleLbl->setFontSize(21.0f);
+    titleLbl->setFontSize(20.0f);
     titleLbl->setSingleLine(true);
+    titleLbl->setWidthPercentage(100.0f);
     titleLbl->setTextColor(style::textPrimary());
-    titleLbl->setText("app/retro/version_picker_title"_i18n + " — " + cleanRetroTitle(game.title));
-    titleLbl->setMarginBottom(12.0f);
+    titleLbl->setText("app/retro/version_picker_title"_i18n);
     root->addView(titleLbl);
+
+    auto* subTitleLbl = new brls::Label();
+    subTitleLbl->setFontSize(14.0f);
+    subTitleLbl->setSingleLine(true);
+    subTitleLbl->setWidthPercentage(100.0f);
+    subTitleLbl->setTextColor(style::textSecondary());
+    subTitleLbl->setText(cleanRetroTitle(game.title));
+    subTitleLbl->setMarginTop(3.0f);
+    subTitleLbl->setMarginBottom(10.0f);
+    root->addView(subTitleLbl);
 
     auto* scroll = new brls::ScrollingFrame();
     scroll->setWidthPercentage(100.0f);
-    scroll->setHeight(430.0f);
+    scroll->setHeight(320.0f);
 
     auto* list = new brls::Box();
     list->setAxis(brls::Axis::COLUMN);
@@ -60,6 +86,10 @@ void RetroVariantPickerDialog::open(const Game& game,
     auto* dialog = new brls::Dialog(root);
     dialog->setCancelable(true);
     dialog->addButton("app/common/cancel"_i18n, []() {});
+    if (auto* applet = dialog->getAppletFrame()) {
+        applet->setWidth(720.0f);
+        applet->setCornerRadius(14.0f);
+    }
 
     struct GroupSpec {
         std::string title;
@@ -77,6 +107,8 @@ void RetroVariantPickerDialog::open(const Game& game,
     statsMgr.ensureLoaded();
 
     brls::View* initialFocus = nullptr;
+    size_t groupCount = 0;
+    size_t rowCount = 0;
 
     for (const auto& grp : groups) {
         std::vector<size_t> indices;
@@ -87,10 +119,12 @@ void RetroVariantPickerDialog::open(const Game& game,
             else if (grp.kind == "hack" && v.isHack()) indices.push_back(i);
         }
         if (indices.empty()) continue;
+        ++groupCount;
 
         auto* header = new brls::Label();
         header->setFontSize(13.0f);
         header->setSingleLine(true);
+        header->setWidthPercentage(100.0f);
         header->setTextColor(grp.accent);
         header->setText(grp.title + " (" + std::to_string(indices.size()) + ")");
         header->setMarginTop(8.0f);
@@ -98,6 +132,7 @@ void RetroVariantPickerDialog::open(const Game& game,
         list->addView(header);
 
         for (size_t idx : indices) {
+            ++rowCount;
             const auto& v = game.variants[idx];
             const bool isSelected = (idx == selectedIndex);
             const bool onSd = !installedMgr.findInstalledVariantKey(game, v).empty();
@@ -111,7 +146,9 @@ void RetroVariantPickerDialog::open(const Game& game,
             row->setMarginBottom(6.0f);
             row->setCornerRadius(10.0f);
             row->setFocusable(true);
-            row->setBackgroundColor(isSelected ? ThemeManager::instance().getDimAccentColor() : style::cardBg());
+            row->setBackgroundColor(isSelected
+                ? ThemeManager::instance().getDimAccentColor()
+                : (style::isLight() ? nvgRGBA(15, 23, 42, 10) : style::cardBg()));
             row->setBorderThickness(isSelected ? 1.5f : 1.0f);
             row->setBorderColor(isSelected ? ThemeManager::instance().getAccentColor() : style::cardBorder());
 
@@ -119,11 +156,13 @@ void RetroVariantPickerDialog::open(const Game& game,
             leftCol->setAxis(brls::Axis::COLUMN);
             leftCol->setGrow(1.0f);
             leftCol->setShrink(1.0f);
-            leftCol->setMarginRight(10.0f);
+            leftCol->setMinWidth(0.0f);
+            leftCol->setMarginRight(onSd ? 10.0f : 0.0f);
 
             auto* rowTitle = new brls::Label();
             rowTitle->setFontSize(16.0f);
             rowTitle->setSingleLine(true);
+            rowTitle->setWidthPercentage(100.0f);
             rowTitle->setTextColor(isSelected ? ThemeManager::instance().getAccentColor() : style::textPrimary());
             std::string labelText = v.label.empty()
                 ? (v.isTranslation() ? "app/retro/version_translation"_i18n
@@ -133,7 +172,7 @@ void RetroVariantPickerDialog::open(const Game& game,
             leftCol->addView(rowTitle);
 
             std::vector<std::string> metaParts;
-            if (!v.region.empty()) metaParts.push_back(v.region);
+            if (!isRegionRedundantWithLang(v.region, v.voice, v.lang)) metaParts.push_back(v.region);
             if (!v.author.empty() && labelText.find(v.author) == std::string::npos) metaParts.push_back(v.author);
             if (!v.voice.empty()) metaParts.push_back("app/retro/version_voice_tag"_i18n + ": " + v.voice);
             else if (!v.lang.empty()) metaParts.push_back("app/retro/version_text_tag"_i18n + ": " + v.lang);
@@ -151,6 +190,7 @@ void RetroVariantPickerDialog::open(const Game& game,
             auto* metaLbl = new brls::Label();
             metaLbl->setFontSize(13.0f);
             metaLbl->setSingleLine(true);
+            metaLbl->setWidthPercentage(100.0f);
             metaLbl->setTextColor(style::textSecondary());
             metaLbl->setMarginTop(3.0f);
             metaLbl->setText(joinMetaParts(metaParts));
@@ -185,6 +225,12 @@ void RetroVariantPickerDialog::open(const Game& game,
             list->addView(row);
         }
     }
+
+    const float computedHeight = std::clamp(
+        static_cast<float>(groupCount) * 32.0f + static_cast<float>(rowCount) * 68.0f + 12.0f,
+        96.0f,
+        410.0f);
+    scroll->setHeight(computedHeight);
 
     dialog->open();
     if (initialFocus) {

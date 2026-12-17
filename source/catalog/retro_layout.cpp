@@ -826,6 +826,7 @@ std::vector<int> resolveVariantTorrentFiles(const std::vector<TorrentFileRef>& f
         std::string norm;
         std::string lower;
         std::string withoutRootLower;
+        std::string baseLower;
     };
     std::vector<NormFile> normFiles;
     normFiles.reserve(files.size());
@@ -836,6 +837,8 @@ std::vector<int> resolveVariantTorrentFiles(const std::vector<TorrentFileRef>& f
         nf.lower = toLower(nf.norm);
         size_t sl = nf.lower.find('/');
         if (sl != std::string::npos) nf.withoutRootLower = nf.lower.substr(sl + 1);
+        size_t lastSl = nf.lower.rfind('/');
+        nf.baseLower = (lastSl != std::string::npos) ? nf.lower.substr(lastSl + 1) : nf.lower;
         normFiles.push_back(std::move(nf));
     }
 
@@ -849,10 +852,19 @@ std::vector<int> resolveVariantTorrentFiles(const std::vector<TorrentFileRef>& f
         if (token.empty()) continue;
 
         const std::string tokenLow = toLower(token);
+        size_t tokSl = tokenLow.find('/');
+        const std::string tokenWithoutRootLow = (tokSl != std::string::npos) ? tokenLow.substr(tokSl + 1) : std::string();
+        size_t tokLastSl = tokenLow.rfind('/');
+        const std::string tokenBaseLow = (tokLastSl != std::string::npos) ? tokenLow.substr(tokLastSl + 1) : tokenLow;
+
         if (token.back() == '/') {
             for (const auto& nf : normFiles) {
-                if (nf.lower.rfind(tokenLow, 0) == 0 ||
-                    (!nf.withoutRootLower.empty() && nf.withoutRootLower.rfind(tokenLow, 0) == 0)) {
+                const bool matchFull = nf.lower.rfind(tokenLow, 0) == 0 ||
+                                       (!nf.withoutRootLower.empty() && nf.withoutRootLower.rfind(tokenLow, 0) == 0);
+                const bool matchStripped = !tokenWithoutRootLow.empty() &&
+                    (nf.lower.rfind(tokenWithoutRootLow, 0) == 0 ||
+                     (!nf.withoutRootLower.empty() && nf.withoutRootLower.rfind(tokenWithoutRootLow, 0) == 0));
+                if (matchFull || matchStripped) {
                     selected.insert(nf.index);
                 }
             }
@@ -878,13 +890,38 @@ std::vector<int> resolveVariantTorrentFiles(const std::vector<TorrentFileRef>& f
         }
         if (matched) continue;
 
-        // 3. Suffix match ("/<token>") or top-folder-stripped match
+        // 3. Symmetric root-stripped & '/' -bounded suffix match (handles viewtorrent.php
+        //    including info.name while torrent engine stores info.files without root dir).
         const std::string suffix = "/" + tokenLow;
+        const bool tokenSubIsPath = tokenWithoutRootLow.find('/') != std::string::npos;
         for (const auto& nf : normFiles) {
-            if (nf.withoutRootLower == tokenLow ||
+            const std::string nfSuffix = "/" + nf.lower;
+            const bool matchSuffix =
+                nf.withoutRootLower == tokenLow ||
+                (!tokenWithoutRootLow.empty() &&
+                 (nf.lower == tokenWithoutRootLow ||
+                  (tokenSubIsPath && nf.withoutRootLower == tokenWithoutRootLow))) ||
                 (nf.lower.size() > suffix.size() &&
-                 nf.lower.compare(nf.lower.size() - suffix.size(), suffix.size(), suffix) == 0)) {
+                 nf.lower.compare(nf.lower.size() - suffix.size(), suffix.size(), suffix) == 0) ||
+                (tokenLow.size() > nfSuffix.size() &&
+                 tokenLow.compare(tokenLow.size() - nfSuffix.size(), nfSuffix.size(), nfSuffix) == 0);
+            if (matchSuffix) {
                 selected.insert(nf.index);
+                matched = true;
+            }
+        }
+        if (matched) continue;
+
+        // 4. Safe unique basename fallback (only when filename appears once in torrent)
+        if (!tokenBaseLow.empty()) {
+            std::vector<int> baseMatches;
+            for (const auto& nf : normFiles) {
+                if (nf.baseLower == tokenBaseLow) {
+                    baseMatches.push_back(nf.index);
+                }
+            }
+            if (baseMatches.size() == 1) {
+                selected.insert(baseMatches.front());
             }
         }
     }

@@ -1160,7 +1160,15 @@
         "version_original": "Original",
         "version_hack": "Hack / Mod",
         "version_voice_tag": "Voz",
-        "version_text_tag": "Texto"
+        "version_text_tag": "Texto",
+        "upgrading_to_v2": "Atualizando catálogo para v2...",
+        "upgraded_to_v2_notify": "Catálogo atualizado para v2: {0} jogos",
+        "v2_upgrade_prompt_title": "Novo catálogo de jogos v2 disponível",
+        "v2_upgrade_prompt_desc": "Encontrados {0} caches v1 antigos. O catálogo v2 separa jogos de coletâneas, adiciona escolha de traduções/hacks, capas e instalação individual de ROMs.",
+        "v2_upgrade_now_btn": "Atualizar para v2 ({0})",
+        "v2_available_summary": "Catálogos v1 prontos para atualizar para v2: {0}.",
+        "badge_v2_available": "v2 disponível",
+        "hint_update_v2": "Atualizar para v2"
     },
     "dashboard": {
         "catalog_title": "NOVIDADES DO CATÁLOGO",

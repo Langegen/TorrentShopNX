@@ -387,6 +387,36 @@ void RetroPane::onActivated() {
         BannerArtCache::instance().prewarm(paths);
     }
     refreshData();
+
+    static bool s_promptedV2Upgrade = false;
+    if (!s_promptedV2Upgrade) {
+        s_promptedV2Upgrade = true;
+        auto flag = alive_;
+        brls::async([this, flag]() {
+            auto& mgr = catalog::RetroCatalogManager::instance();
+            mgr.preloadCachedCounts();
+            auto legacyIds = mgr.getLegacyV1CachedConsoles();
+            if (legacyIds.empty()) return;
+            brls::sync([this, flag, count = legacyIds.size()]() {
+                if (!flag->load() || !isPaneVisibleOnTopActivity()) return;
+                std::string msg = "app/retro/v2_upgrade_prompt_title"_i18n + "\n\n" +
+                                  brls::getStr("app/retro/v2_upgrade_prompt_desc", std::to_string(count));
+                auto* dialog = new brls::Dialog(msg);
+                dialog->setCancelable(true);
+                dialog->addButton(brls::getStr("app/retro/v2_upgrade_now_btn", std::to_string(count)), [this, flag]() {
+                    runRetroCatalogV2Upgrade([this, flag](int updated) {
+                        if (!flag->load()) return;
+                        if (updated > 0) {
+                            previewCache_.clear();
+                            refreshData();
+                        }
+                    });
+                });
+                dialog->addButton("app/common/later"_i18n, []() {});
+                dialog->open();
+            });
+        });
+    }
 }
 
 void RetroPane::onResumePane() {
@@ -416,8 +446,11 @@ std::string RetroPane::headerStats() const {
     std::string stats = games > 0
         ? brls::getStr("app/retro/consoles_stats_fmt", systems, std::to_string(games))
         : brls::getStr("app/retro/consoles_count_fmt", systems);
+    const std::string refreshHint = mgr.countLegacyV1CachedConsoles() > 0
+        ? "app/retro/hint_update_v2"_i18n
+        : "app/header_hint/refresh"_i18n;
     return style::headerMeta(stats, {
-        style::buttonHint(brls::ControllerButton::BUTTON_BACK, "app/header_hint/refresh"_i18n)
+        style::buttonHint(brls::ControllerButton::BUTTON_BACK, refreshHint)
     });
 }
 
@@ -849,6 +882,9 @@ void RetroPane::updateBanner(bool animateCrossfade) {
                     ChipTone::OnBannerGold
                 });
             }
+        }
+        if (mgr.isConsoleCatalogCached(cid) && !mgr.isConsoleCatalogV2(cid)) {
+            content.chips.push_back({"app/retro/badge_v2_available"_i18n, ChipTone::OnBannerGold});
         }
         content.ctaText = "app/collections/open_all"_i18n + "  \u2192";
         content.onCta = [cInfo]() { brls::Application::pushActivity(new RetroConsoleHubView(cInfo)); };

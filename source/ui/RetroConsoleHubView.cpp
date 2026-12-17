@@ -272,8 +272,11 @@ void RetroConsoleHubView::loadCatalogAsync(bool forceRefresh) {
 
     auto flag = alive_;
     const std::string cid = consoleInfo_.id;
+    const bool wasLegacy = !forceRefresh &&
+        catalog::RetroCatalogManager::instance().isConsoleCatalogCached(cid) &&
+        !catalog::RetroCatalogManager::instance().isConsoleCatalogV2(cid);
 
-    brls::async([this, flag, cid, forceRefresh]() {
+    brls::async([this, flag, cid, forceRefresh, wasLegacy]() {
         std::vector<Game> loaded;
         auto progCb = [this, flag](float prog, const std::string& status) {
             if (!flag->load()) return;
@@ -296,7 +299,7 @@ void RetroConsoleHubView::loadCatalogAsync(bool forceRefresh) {
 
         if (!flag->load()) return;
 
-        brls::sync([this, flag, ok, forceRefresh, games = std::move(loaded)]() mutable {
+        brls::sync([this, flag, ok, forceRefresh, wasLegacy, cid, games = std::move(loaded)]() mutable {
             if (!flag->load()) return;
             loading_ = false;
             if (loadingBox) loadingBox->setVisibility(brls::Visibility::GONE);
@@ -348,6 +351,8 @@ void RetroConsoleHubView::loadCatalogAsync(bool forceRefresh) {
             returnFocusToSidebar();
             if (forceRefresh) {
                 brls::Application::notify("app/retro/db_updated_count"_i18n + std::to_string(loadedGames_->size()));
+            } else if (wasLegacy && catalog::RetroCatalogManager::instance().isConsoleCatalogV2(cid)) {
+                brls::Application::notify(brls::getStr("app/retro/upgraded_to_v2_notify", std::to_string(loadedGames_->size())));
             }
         });
     });
@@ -719,6 +724,10 @@ void RetroConsoleHubView::updateBanner(bool animateCrossfade) {
     if (!runner.empty()) {
         content.chips.push_back({runner, ChipTone::OnBanner});
     }
+    auto& mgr = catalog::RetroCatalogManager::instance();
+    if (mgr.isConsoleCatalogCached(consoleInfo_.id) && !mgr.isConsoleCatalogV2(consoleInfo_.id)) {
+        content.chips.push_back({"app/retro/badge_v2_available"_i18n, ChipTone::OnBannerGold});
+    }
 
     content.ctaText = "app/collections/open_all"_i18n + "  \u2192";
     content.onCta = [this, secCopy]() { openSectionCatalog(secCopy); };
@@ -880,8 +889,12 @@ void RetroConsoleHubView::updateHeaderStats() {
     if (compCount > 0) {
         countStr += "app/retro/romsets_prefix"_i18n + std::to_string(compCount) + ")";
     }
+    auto& mgr = catalog::RetroCatalogManager::instance();
+    const std::string refreshHint = (mgr.isConsoleCatalogCached(consoleInfo_.id) && !mgr.isConsoleCatalogV2(consoleInfo_.id))
+        ? "app/retro/hint_update_v2"_i18n
+        : "app/header_hint/refresh"_i18n;
     statsHint->setText(ui::style::headerMeta(countStr, {
-        ui::style::buttonHint(brls::ControllerButton::BUTTON_BACK, "app/header_hint/refresh"_i18n)
+        ui::style::buttonHint(brls::ControllerButton::BUTTON_BACK, refreshHint)
     }));
 }
 

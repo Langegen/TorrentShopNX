@@ -1185,7 +1185,15 @@
         "version_original": "أصلي",
         "version_hack": "هاك / تعديل",
         "version_voice_tag": "الصوت",
-        "version_text_tag": "النص"
+        "version_text_tag": "النص",
+        "upgrading_to_v2": "جارٍ الترقية إلى فهرس v2...",
+        "upgraded_to_v2_notify": "تمت الترقية إلى v2: {0} لعبة",
+        "v2_upgrade_prompt_title": "فهرس الألعاب الجديد v2 متاح",
+        "v2_upgrade_prompt_desc": "تم العثور على {0} ذاكرة تخزين مؤقت قديمة v1. يفصل فهرس v2 الألعاب عن التجميعات ويضيف اختيار الترجمات والتعديلات والأغلفة وتثبيت ملفات ROM فردياً.",
+        "v2_upgrade_now_btn": "ترقية إلى v2 ({0})",
+        "v2_available_summary": "فهارس v1 جاهزة للترقية إلى v2: {0}.",
+        "badge_v2_available": "v2 متاح",
+        "hint_update_v2": "ترقية إلى v2"
     },
     "dashboard": {
         "catalog_title": "جديد الكتالوج",

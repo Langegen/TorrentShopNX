@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <functional>
 #include <atomic>
 #include <cstdint>
@@ -73,7 +74,11 @@ public:
     std::string getConsoleDownloadUrl(const std::string& console_id) const;
     std::string getConsoleV2DownloadUrl(const std::string& console_id) const;
 
+    static bool isJsonFileV2(const std::string& jsonPath);
     bool isConsoleCatalogCached(const std::string& console_id) const;
+    bool isConsoleCatalogV2(const std::string& console_id) const;
+    std::vector<std::string> getLegacyV1CachedConsoles() const;
+    int countLegacyV1CachedConsoles() const;
     int getCachedGameCount(const std::string& console_id);
     void preloadCachedCounts();
     bool areCachedCountsReady() const;
@@ -110,6 +115,10 @@ private:
     std::mutex preload_mutex_;
     bool counts_dir_scanned_ = false;
     std::unordered_map<std::string, int> cached_counts_;
+    mutable std::unordered_map<std::string, bool> v2_flags_;
+
+    std::mutex v2_upgrade_mutex_;
+    std::unordered_set<std::string> v2_auto_upgrade_attempted_;
 
     std::mutex mem_cache_mutex_;
     std::string last_loaded_id_;

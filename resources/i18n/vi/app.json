@@ -1185,7 +1185,15 @@
         "version_original": "Bản gốc",
         "version_hack": "Hack / Mod",
         "version_voice_tag": "Lồng tiếng",
-        "version_text_tag": "Văn bản"
+        "version_text_tag": "Văn bản",
+        "upgrading_to_v2": "Đang nâng cấp danh mục lên v2...",
+        "upgraded_to_v2_notify": "Đã nâng cấp danh mục lên v2: {0} trò chơi",
+        "v2_upgrade_prompt_title": "Đã có danh mục trò chơi v2 mới",
+        "v2_upgrade_prompt_desc": "Tìm thấy {0} bộ nhớ đệm v1 cũ. Danh mục v2 tách riêng trò chơi lẻ khỏi tuyển tập, thêm chọn bản dịch/hack, ảnh bìa và cài đặt ROM riêng lẻ.",
+        "v2_upgrade_now_btn": "Nâng cấp lên v2 ({0})",
+        "v2_available_summary": "Danh mục v1 cũ sẵn sàng nâng cấp lên v2: {0}.",
+        "badge_v2_available": "Có bản v2",
+        "hint_update_v2": "Nâng cấp lên v2"
     },
     "dashboard": {
         "catalog_title": "MỚI TRONG DANH MỤC",

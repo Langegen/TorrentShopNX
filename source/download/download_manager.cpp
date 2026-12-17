@@ -847,7 +847,10 @@ static void fileCopyWorker(std::shared_ptr<datasource::IDataSource> source,
         if (target_indices.empty()) {
             st->failed = true;
             st->error = brls::getStr("app/retro/error_file_not_in_romset");
-            util::logLine("download: variant file_path not found in romset: " + forced_stream_name);
+            std::string firstPath = allRefs.empty() ? "<empty>" : allRefs.front().path;
+            util::logLine("download: variant file_path not found in romset: " + forced_stream_name +
+                          " (torrent_files=" + std::to_string(allRefs.size()) +
+                          ", first=" + firstPath + ")");
             return;
         }
     } else {

@@ -1185,7 +1185,15 @@
         "version_original": "Оригинал",
         "version_hack": "Хак / Мод",
         "version_voice_tag": "Озвучка",
-        "version_text_tag": "Текст"
+        "version_text_tag": "Текст",
+        "upgrading_to_v2": "Обновление каталога до v2...",
+        "upgraded_to_v2_notify": "Каталог обновлён до v2: игр {0}",
+        "v2_upgrade_prompt_title": "Доступен новый каталог игр v2",
+        "v2_upgrade_prompt_desc": "Найдено устаревших кэшей v1: {0}. Каталог v2 отделяет игры от сборников, добавляет выбор переводов и хаков, обложки и точечную установку ROM из ромсетов.",
+        "v2_upgrade_now_btn": "Обновить на v2 ({0})",
+        "v2_available_summary": "Найдено баз v1 для обновления до v2: {0}.",
+        "badge_v2_available": "Доступна v2",
+        "hint_update_v2": "Обновить до v2"
     },
     "dashboard": {
         "catalog_title": "НОВИНКИ КАТАЛОГА",

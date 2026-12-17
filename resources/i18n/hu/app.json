@@ -1185,7 +1185,15 @@
         "version_original": "Eredeti",
         "version_hack": "Hack / Mod",
         "version_voice_tag": "Hang",
-        "version_text_tag": "Szöveg"
+        "version_text_tag": "Szöveg",
+        "upgrading_to_v2": "Katalógus frissítése v2-re...",
+        "upgraded_to_v2_notify": "Katalógus frissítve v2-re: {0} játék",
+        "v2_upgrade_prompt_title": "Új v2 játékkatalógus érhető el",
+        "v2_upgrade_prompt_desc": "{0} régi v1 gyorsítótár található. A v2 különválasztja az egyes játékokat a gyűjteményektől, fordítás/hack választót, borítókat és egyedi ROM-telepítést kínál.",
+        "v2_upgrade_now_btn": "Frissítés v2-re ({0})",
+        "v2_available_summary": "v2-re frissíthető régi v1 katalógusok: {0}.",
+        "badge_v2_available": "v2 elérhető",
+        "hint_update_v2": "Frissítés v2-re"
     },
     "dashboard": {
         "catalog_title": "ÚJDONSÁGOK A KATALÓGUSBAN",

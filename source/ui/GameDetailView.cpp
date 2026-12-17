@@ -1183,6 +1183,31 @@ std::string GameDetailView::activeRetroInstallKey() const {
     return game_.topic_id;
 }
 
+namespace {
+
+std::string ellipsizeUtf8(const std::string& s, size_t maxChars) {
+    if (s.empty() || maxChars == 0) return "";
+    size_t count = 0;
+    size_t cutByte = 0;
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t clen = 1;
+        if ((c & 0xE0) == 0xC0) clen = 2;
+        else if ((c & 0xF0) == 0xE0) clen = 3;
+        else if ((c & 0xF8) == 0xF0) clen = 4;
+        if (i + clen > s.size()) clen = s.size() - i;
+        if (count + 1 == maxChars) cutByte = i;
+        ++count;
+        i += clen;
+        if (count > maxChars) {
+            return s.substr(0, cutByte) + "\xE2\x80\xA6";
+        }
+    }
+    return s;
+}
+
+} // namespace
+
 void GameDetailView::applySelectedRetroVariant() {
     rebuildMetaBox();
     if (btnVersion && hasRetroVariants_ && selectedVariantIdx_ < game_.variants.size()) {
@@ -1191,6 +1216,7 @@ void GameDetailView::applySelectedRetroVariant() {
             ? (rv.isTranslation() ? "app/retro/version_translation"_i18n
                : (rv.isHack() ? "app/retro/version_hack"_i18n : "app/retro/version_original"_i18n))
             : rv.label;
+        shortLbl = ellipsizeUtf8(shortLbl, 20);
         btnVersion->setText(brls::getStr("app/retro/version_btn_fmt",
                                          shortLbl,
                                          std::to_string(selectedVariantIdx_ + 1),

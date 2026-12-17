@@ -1,12 +1,14 @@
 #include "GameData.hpp"
 #include "catalog/filter_manager.hpp"
 #include "catalog/genre_taxonomy.hpp"
+#include "catalog/retro_catalog_manager.h"
 #include "catalog/retro_catalog_normalizer.hpp"
 #include "catalog/retro_layout.h"
 
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -303,6 +305,9 @@ static void testRomsetFileResolution() {
         {1, "NES/Contra (USA).nes", 131088},
         {2, "PS1/MGS/MGS (Disc 1).cue", 120},
         {3, "PS1/MGS/MGS (Disc 1).bin", 450000000},
+        {4, "Dendy Translation into Russian/Addams Family, The - Pugsley's Scavenger Hunt (U) [T-Rus uBAH009 (15.08.2013)].7z", 115422},
+        {5, "DirA/DuplicateName.nes", 4096},
+        {6, "DirB/DuplicateName.nes", 4096},
     };
 
     auto exact = resolveVariantTorrentFiles(files, "NES/Contra (USA).nes");
@@ -320,8 +325,34 @@ static void testRomsetFileResolution() {
         CHECK_EQ(folder[1], 3);
     }
 
+    auto folderExtraRoot = resolveVariantTorrentFiles(files, "RootWrap/PS1/MGS/");
+    CHECK_EQ(folderExtraRoot.size(), static_cast<size_t>(2));
+
     auto pipe = resolveVariantTorrentFiles(files, "NES/Contra (USA).nes|NES/Super Mario Bros. (World).nes");
     CHECK_EQ(pipe.size(), static_cast<size_t>(2));
+
+    // Real-world case: viewtorrent.php includes torrent info.name root folder while libtorrent stores info.files without root.
+    auto viewtorrentPath = resolveVariantTorrentFiles(
+        files,
+        "Dendy (NES)[Ver. 24.08.2023][RUS][ENG][UNL]/Dendy Translation into Russian/Addams Family, The - Pugsley's Scavenger Hunt (U) [T-Rus uBAH009 (15.08.2013)].7z");
+    CHECK_EQ(viewtorrentPath.size(), static_cast<size_t>(1));
+    if (viewtorrentPath.size() == 1) CHECK_EQ(viewtorrentPath[0], 4);
+
+    // Multi-level wrapper directory in file_path
+    auto multiWrap = resolveVariantTorrentFiles(
+        files,
+        "ExtraOuter/Dendy (NES)[Ver. 24.08.2023][RUS][ENG][UNL]/Dendy Translation into Russian/Addams Family, The - Pugsley's Scavenger Hunt (U) [T-Rus uBAH009 (15.08.2013)].7z");
+    CHECK_EQ(multiWrap.size(), static_cast<size_t>(1));
+    if (multiWrap.size() == 1) CHECK_EQ(multiWrap[0], 4);
+
+    // Unique basename fallback succeeds cleanly even if intermediate folders changed
+    auto uniqBase = resolveVariantTorrentFiles(files, "OldSubfolder/Contra (USA).nes");
+    CHECK_EQ(uniqBase.size(), static_cast<size_t>(1));
+    if (uniqBase.size() == 1) CHECK_EQ(uniqBase[0], 1);
+
+    // Ambiguous basename does not guess blindly
+    auto ambigBase = resolveVariantTorrentFiles(files, "OtherDir/DuplicateName.nes");
+    CHECK(ambigBase.empty());
 
     auto missing = resolveVariantTorrentFiles(files, "NES/NonExistentGame.nes");
     CHECK(missing.empty());
@@ -372,12 +403,45 @@ static void testGenresAndFilters() {
     CHECK(catalog::evaluateGameSearch(g, "Shedevr").tier != catalog::search::SearchMatchTier::None);
 }
 
+static void testIsJsonFileV2() {
+    using catalog::RetroCatalogManager;
+    const fs::path tmpDir = fs::temp_directory_path() / "tsnx_v2_header_probe";
+    std::error_code ec;
+    fs::create_directories(tmpDir, ec);
+
+    auto writeBytes = [](const fs::path& p, const std::string& data) {
+        std::ofstream out(p, std::ios::binary);
+        out.write(data.data(), static_cast<std::streamsize>(data.size()));
+    };
+
+    const fs::path v1Path = tmpDir / "v1.json";
+    writeBytes(v1Path, "[{\"title\":\"Game\",\"topic_id\":\"1\"}]");
+    CHECK(!RetroCatalogManager::isJsonFileV2(v1Path.string()));
+
+    const fs::path v2Path = tmpDir / "v2.json";
+    writeBytes(v2Path, "{\"schema_version\":2,\"console\":\"ps1\",\"games\":[]}");
+    CHECK(RetroCatalogManager::isJsonFileV2(v2Path.string()));
+
+    const fs::path v2BomPath = tmpDir / "v2_bom.json";
+    writeBytes(v2BomPath, "\xEF\xBB\xBF   \n{\n  \"schema_version\": 2,\n  \"console\": \"nes\"\n}");
+    CHECK(RetroCatalogManager::isJsonFileV2(v2BomPath.string()));
+
+    const fs::path v20Path = tmpDir / "v20.json";
+    writeBytes(v20Path, "{\"schema_version\":20,\"games\":[]}");
+    CHECK(!RetroCatalogManager::isJsonFileV2(v20Path.string()));
+
+    CHECK(!RetroCatalogManager::isJsonFileV2((tmpDir / "does_not_exist.json").string()));
+
+    fs::remove_all(tmpDir, ec);
+}
+
 int main(int argc, char** argv) {
     testNoiseAndCompilations();
     testCanonicalGroupingAndNormalization();
     testSchemaV2SaxAndBinaryCache();
     testRomsetFileResolution();
     testGenresAndFilters();
+    testIsJsonFileV2();
 
     for (int i = 1; i < argc; ++i) {
         const std::string path = argv[i];

@@ -1160,7 +1160,15 @@
         "version_original": "原版",
         "version_hack": "改版 / 模组",
         "version_voice_tag": "语音",
-        "version_text_tag": "文本"
+        "version_text_tag": "文本",
+        "upgrading_to_v2": "正在升级目录至 v2...",
+        "upgraded_to_v2_notify": "目录已升级至 v2：共 {0} 款游戏",
+        "v2_upgrade_prompt_title": "新版 v2 游戏目录可用",
+        "v2_upgrade_prompt_desc": "发现 {0} 个旧版 v1 缓存目录。v2 目录将单机游戏与合集分离，支持翻译/改版选择、封面显示以及从合集中单独安装 ROM。",
+        "v2_upgrade_now_btn": "升级至 v2 ({0})",
+        "v2_available_summary": "可升级至 v2 的旧版 v1 目录：{0} 个。",
+        "badge_v2_available": "可升级 v2",
+        "hint_update_v2": "升级至 v2"
     },
     "dashboard": {
         "catalog_title": "目录新品",

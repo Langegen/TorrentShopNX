@@ -1160,7 +1160,15 @@
         "version_original": "オリジナル",
         "version_hack": "ハック / MOD",
         "version_voice_tag": "音声",
-        "version_text_tag": "テキスト"
+        "version_text_tag": "テキスト",
+        "upgrading_to_v2": "カタログをv2に更新中...",
+        "upgraded_to_v2_notify": "カタログをv2に更新しました: {0}本",
+        "v2_upgrade_prompt_title": "新しいv2ゲームカタログが利用可能です",
+        "v2_upgrade_prompt_desc": "古いv1キャッシュが{0}件見つかりました。v2では単品ゲームとセット集を分離し、翻訳・ハック選択、ジャケット画像、個別ROMインストールに対応します。",
+        "v2_upgrade_now_btn": "v2に更新 ({0})",
+        "v2_available_summary": "v2へ更新可能な旧v1カタログ: {0}件。",
+        "badge_v2_available": "v2利用可能",
+        "hint_update_v2": "v2に更新"
     },
     "dashboard": {
         "catalog_title": "カタログの新着",
