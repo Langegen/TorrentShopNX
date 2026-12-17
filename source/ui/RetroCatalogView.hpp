@@ -11,6 +11,12 @@
 
 namespace ui {
 
+enum class RetroCatalogMode {
+    StandaloneOnly = 0,
+    CompilationsOnly = 1,
+    All = 2
+};
+
 class RetroGridRowCell : public brls::RecyclerCell {
 public:
     RetroGridRowCell();
@@ -119,6 +125,11 @@ public:
     RetroCatalogView(const catalog::RetroConsoleInfo& consoleInfo,
                      const catalog::FilterSortState& initialFilter = {},
                      const std::string& filterBadgeLabel = "");
+    RetroCatalogView(const catalog::RetroConsoleInfo& consoleInfo,
+                     std::shared_ptr<const std::vector<Game>> preloadedGames,
+                     RetroCatalogMode mode,
+                     const catalog::FilterSortState& initialFilter = {},
+                     const std::string& filterBadgeLabel = "");
     ~RetroCatalogView() override;
 
     void onContentAvailable() override;
@@ -147,7 +158,10 @@ private:
     void updateHeaderStats();
     void updateEmulatorBadge();
     void triggerEmulatorAction();
+    std::vector<Game> gamesForCurrentMode() const;
     catalog::RetroConsoleInfo consoleInfo_;
+    RetroCatalogMode mode_ = RetroCatalogMode::All;
+    std::shared_ptr<const std::vector<Game>> preloadedGames_;
     catalog::FilterSortState filterState_;
     std::string filterBadgeLabel_;
     std::vector<Game> allGames_;

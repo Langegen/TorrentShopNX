@@ -25,7 +25,8 @@ static std::string formatMultiSummary(const std::vector<std::string>& names, con
 void FilterSortDialog::show(const catalog::FilterSortState& currentState,
                             const std::vector<Game>& games,
                             std::function<void(const catalog::FilterSortState&)> onApply,
-                            std::function<void()> onReset) {
+                            std::function<void()> onReset,
+                            FilterSortDialogOptions options) {
     auto statePtr = std::make_shared<catalog::FilterSortState>(currentState);
 
     brls::Box* content = new brls::Box();
@@ -51,7 +52,7 @@ void FilterSortDialog::show(const catalog::FilterSortState& currentState,
 
     // 2. Genre option (Multi-select)
     brls::DetailCell* genreCell = new brls::DetailCell();
-    std::vector<catalog::GenreFilterItem> genreItems = catalog::getGenreFilterItems(games, 5);
+    std::vector<catalog::GenreFilterItem> genreItems = catalog::getGenreFilterItems(games, options.minGenreCount);
     std::vector<ui::MultiSelectItem> genreOptions;
     genreOptions.reserve(genreItems.size());
     for (const auto& item : genreItems) {
@@ -150,6 +151,20 @@ void FilterSortDialog::show(const catalog::FilterSortState& currentState,
         statePtr->onlyFavorites = value;
     });
     content->addView(favCell);
+
+    if (options.showRetroFilters) {
+        brls::BooleanCell* hacksCell = new brls::BooleanCell();
+        hacksCell->init("app/filter/only_hacks"_i18n, statePtr->onlyHacks, [statePtr](bool value) {
+            statePtr->onlyHacks = value;
+        });
+        content->addView(hacksCell);
+
+        brls::BooleanCell* installedCell = new brls::BooleanCell();
+        installedCell->init("app/filter/only_installed"_i18n, statePtr->onlyInstalled, [statePtr](bool value) {
+            statePtr->onlyInstalled = value;
+        });
+        content->addView(installedCell);
+    }
 
     // 5. Year option (Multi-select)
     brls::DetailCell* yearCell = new brls::DetailCell();

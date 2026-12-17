@@ -53,13 +53,35 @@ inline void setCatalogSnapshot(std::vector<Game> games) {
 }
 
 // Cleans retro game titles by preserving leading compilation tags like [2 in 1] or [3 in 1],
-// but stripping trailing release metadata like [SLUS-00123], [NTSC], [RUS], [ENG], etc.
+// stripping leading NDS/3DS release numbers ("1627 - ", "XXXX - "),
+// and stripping trailing release metadata like [SLUS-00123], [NTSC], [RUS], [ENG], etc.
 inline std::string cleanRetroTitle(const std::string& title) {
     if (title.empty()) return "";
     
     std::string s = title;
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
         s.erase(s.begin());
+    }
+
+    // Strip leading NDS/3DS scene release number ("1627 - Title" or "XXXX - Title")
+    {
+        size_t dash = s.find(" - ");
+        if (dash >= 3 && dash <= 5) {
+            bool allReleasePrefix = true;
+            for (size_t i = 0; i < dash; ++i) {
+                unsigned char ch = static_cast<unsigned char>(s[i]);
+                if (!(std::isdigit(ch) || ch == 'X' || ch == 'x')) {
+                    allReleasePrefix = false;
+                    break;
+                }
+            }
+            if (allReleasePrefix) {
+                s = s.substr(dash + 3);
+                while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
+                    s.erase(s.begin());
+                }
+            }
+        }
     }
 
     // Strip leading corrupted / empty brackets like [?] or [ ]
@@ -172,6 +194,28 @@ struct ReleaseTitle {
     std::string version;            // "1.2" from the file names, "" = unknown
 };
 
+// One playable variant of a retro game (original region dump, translation, or hack).
+struct RetroVariant {
+    std::string id;        // stable variant key (e.g. "rv_<topic>_<hash>" or "rv_<topic>")
+    std::string kind;      // "original" | "translation" | "hack"
+    std::string label;     // human-readable label for variant picker
+    std::string region;    // "USA", "EUR", "JPN", "RUS", "World"
+    std::string lang;      // "ru", "en", "ja", ...
+    std::string voice;     // "ru", "en", "ja", ""
+    std::string author;    // translation team or hack author
+    std::string format;    // "CHD", "BIN/CUE", "ISO", "NES", "GBA", ...
+    std::string size;      // "1.37 GB", "128 KB"
+    std::string topic_id;  // tracker topic id (for stats lookup)
+    std::string magnet;    // magnet link (or resolved from sources.romsets)
+    std::string url;       // topic url (for QR)
+    std::string file_path; // empty = full torrent; non-empty = file/folder path(s) inside romset
+    std::string notes;     // short differentiator (voiceover, 60fps, MSU-1, undub...)
+
+    bool isOriginal() const { return kind.empty() || kind == "original"; }
+    bool isTranslation() const { return kind == "translation"; }
+    bool isHack() const { return kind == "hack"; }
+};
+
 struct Game {
     std::string title;
     std::string title_id;
@@ -203,7 +247,27 @@ struct Game {
     // Every game in the release (catalog field "titles"), empty in older
     // catalogs. See catalog::releaseAppIds / catalog::titleVersion.
     std::vector<ReleaseTitle> titles;
+    // Retro catalog v2 fields (empty for Switch/PC releases).
+    std::vector<RetroVariant> variants;
+    uint8_t rating = 0;
+    std::string alt_titles;
 };
+
+inline bool isRetroGame(const Game& g) {
+    return g.content_type.rfind("retro:", 0) == 0 ||
+           g.content_type.rfind("retro_romset:", 0) == 0 ||
+           !g.variants.empty();
+}
+
+inline std::string getRetroConsoleId(const Game& g) {
+    if (g.content_type.rfind("retro:", 0) == 0) {
+        return g.content_type.substr(6);
+    }
+    if (g.content_type.rfind("retro_romset:", 0) == 0) {
+        return g.content_type.substr(13);
+    }
+    return "";
+}
 
 // Catalog field "titles": "ID:update:version;ID:update:version", e.g.
 // "010066200E1E6000:524288:;01004670193D6000:196608:1.2". The update is
@@ -331,12 +395,49 @@ inline std::string safeGetStr(const nlohmann::json& j, const std::string& key) {
 }
 
 // nlohmann::json deserialization
+inline void from_json(const nlohmann::json& j, RetroVariant& v) {
+    v.id = safeGetStr(j, "id");
+    v.kind = safeGetStr(j, "kind");
+    v.label = safeGetStr(j, "label");
+    v.region = safeGetStr(j, "region");
+    v.lang = safeGetStr(j, "lang");
+    v.voice = safeGetStr(j, "voice");
+    v.author = safeGetStr(j, "author");
+    v.format = safeGetStr(j, "format");
+    v.size = safeGetStr(j, "size");
+    v.topic_id = safeGetStr(j, "topic_id");
+    v.magnet = safeGetStr(j, "magnet");
+    v.url = safeGetStr(j, "url");
+    v.file_path = safeGetStr(j, "file_path");
+    v.notes = safeGetStr(j, "notes");
+}
+
+inline void to_json(nlohmann::json& j, const RetroVariant& v) {
+    j = nlohmann::json{
+        {"id", v.id},
+        {"kind", v.kind},
+        {"label", v.label},
+        {"region", v.region},
+        {"lang", v.lang},
+        {"voice", v.voice},
+        {"author", v.author},
+        {"format", v.format},
+        {"size", v.size},
+        {"topic_id", v.topic_id},
+        {"magnet", v.magnet},
+        {"url", v.url},
+        {"file_path", v.file_path},
+        {"notes", v.notes}
+    };
+}
+
 inline void from_json(const nlohmann::json& j, Game& g) {
     g.title = safeGetStr(j, "title");
     g.title_id = safeGetStr(j, "title_id");
     g.size = safeGetStr(j, "size");
     g.magnet = safeGetStr(j, "magnet");
     g.topic_id = safeGetStr(j, "topic_id");
+    if (g.topic_id.empty()) g.topic_id = safeGetStr(j, "id");
     g.url = safeGetStr(j, "url");
     g.year = safeGetStr(j, "year");
     g.genre = safeGetStr(j, "genre");
@@ -365,6 +466,25 @@ inline void from_json(const nlohmann::json& j, Game& g) {
     }
     g.version = safeGetStr(j, "version");
     g.titles = parseReleaseTitles(safeGetStr(j, "titles"));
+
+    g.variants.clear();
+    if (j.contains("variants") && j["variants"].is_array()) {
+        for (const auto& item : j["variants"]) {
+            if (item.is_object()) {
+                g.variants.push_back(item.get<RetroVariant>());
+            }
+        }
+    }
+    g.rating = 0;
+    if (j.contains("rating")) {
+        try {
+            int r = 0;
+            if (j["rating"].is_number()) r = static_cast<int>(j["rating"].get<double>());
+            else if (j["rating"].is_string()) r = std::atoi(j["rating"].get<std::string>().c_str());
+            g.rating = static_cast<uint8_t>(std::clamp(r, 0, 100));
+        } catch (...) {}
+    }
+    g.alt_titles = safeGetStr(j, "alt_titles");
 
     g.is_romset = false;
     if (j.contains("is_romset")) {
@@ -408,6 +528,9 @@ inline void to_json(nlohmann::json& j, const Game& g) {
     };
     if (!g.titles.empty()) j["titles"] = releaseTitlesToString(g.titles);
     if (!g.languages.empty()) j["languages"] = g.languages;
+    if (!g.variants.empty()) j["variants"] = g.variants;
+    if (g.rating > 0) j["rating"] = g.rating;
+    if (!g.alt_titles.empty()) j["alt_titles"] = g.alt_titles;
 }
 
 
@@ -595,63 +718,115 @@ inline bool readFileFast(const std::string& path, std::string& out) {
 // SAX Consumer for streaming JSON directly into Game structs (zero DOM/AST allocations)
 class GameSaxConsumer {
 public:
+    struct RomsetSource {
+        std::string id;
+        std::string topic_id;
+        std::string magnet;
+        std::string url;
+    };
+
     std::vector<Game>& games;
     Game currentGame;
+    RetroVariant currentVariant;
+    std::string currentVariantSourceId;
+    RomsetSource currentRomset;
+    std::unordered_map<std::string, RomsetSource> romsetSources;
+
     std::string currentKey;
     int arrayDepth = 0;
     int objectDepth = 0;
     int gameObjectDepth = -1;
+    int gamesArrayDepth = -1;
+    int screenshotsArrayDepth = -1;
+    int variantsArrayDepth = -1;
+    int variantObjectDepth = -1;
+    int sourcesObjectDepth = -1;
+    int romsetsArrayDepth = -1;
+    int romsetObjectDepth = -1;
+
     bool inGamesArray = false;
     bool inGameObject = false;
     bool inScreenshots = false;
+    bool inVariants = false;
+    bool inVariantObject = false;
+    bool inSources = false;
+    bool inRomsets = false;
+    bool inRomsetObject = false;
 
     explicit GameSaxConsumer(std::vector<Game>& out_games) : games(out_games) {}
 
     bool null() { return true; }
 
     bool boolean(bool val) {
-        if (inGameObject && !inScreenshots) {
+        if (inGameObject && objectDepth == gameObjectDepth && !inScreenshots && !inVariants) {
             if (currentKey == "is_romset") {
                 currentGame.is_romset = val;
             } else {
-                assignValue(val ? "true" : "false");
+                assignGameValue(val ? "true" : "false");
             }
         }
         return true;
     }
 
     bool number_integer(int64_t val) {
-        if (inGameObject && !inScreenshots) {
+        if (inVariantObject && objectDepth == variantObjectDepth) {
+            assignVariantValue(std::to_string(val));
+        } else if (inRomsetObject && objectDepth == romsetObjectDepth) {
+            assignRomsetValue(std::to_string(val));
+        } else if (inGameObject && objectDepth == gameObjectDepth && !inScreenshots && !inVariants) {
             if (currentKey == "is_romset") {
                 currentGame.is_romset = (val != 0);
+            } else if (currentKey == "rating") {
+                currentGame.rating = static_cast<uint8_t>(std::clamp<int64_t>(val, 0, 100));
             } else {
-                assignValue(std::to_string(val));
+                assignGameValue(std::to_string(val));
             }
         }
         return true;
     }
 
     bool number_unsigned(uint64_t val) {
-        if (inGameObject && !inScreenshots) {
+        if (inVariantObject && objectDepth == variantObjectDepth) {
+            assignVariantValue(std::to_string(val));
+        } else if (inRomsetObject && objectDepth == romsetObjectDepth) {
+            assignRomsetValue(std::to_string(val));
+        } else if (inGameObject && objectDepth == gameObjectDepth && !inScreenshots && !inVariants) {
             if (currentKey == "is_romset") {
                 currentGame.is_romset = (val != 0);
+            } else if (currentKey == "rating") {
+                currentGame.rating = static_cast<uint8_t>(std::min<uint64_t>(val, 100));
             } else {
-                assignValue(std::to_string(val));
+                assignGameValue(std::to_string(val));
             }
         }
         return true;
     }
 
     bool number_float(double val, const std::string& s) {
-        if (inGameObject && !inScreenshots) assignValue(s.empty() ? std::to_string(val) : s);
+        if (inVariantObject && objectDepth == variantObjectDepth) {
+            assignVariantValue(s.empty() ? std::to_string(val) : s);
+        } else if (inRomsetObject && objectDepth == romsetObjectDepth) {
+            assignRomsetValue(s.empty() ? std::to_string(val) : s);
+        } else if (inGameObject && objectDepth == gameObjectDepth && !inScreenshots && !inVariants) {
+            if (currentKey == "rating") {
+                int r = static_cast<int>(val + 0.5);
+                currentGame.rating = static_cast<uint8_t>(std::clamp(r, 0, 100));
+            } else {
+                assignGameValue(s.empty() ? std::to_string(val) : s);
+            }
+        }
         return true;
     }
 
     bool string(std::string& val) {
-        if (inScreenshots) {
+        if (inScreenshots && arrayDepth == screenshotsArrayDepth) {
             currentGame.screenshots.push_back(std::move(val));
-        } else if (inGameObject) {
-            assignValue(std::move(val));
+        } else if (inVariantObject && objectDepth == variantObjectDepth) {
+            assignVariantValue(std::move(val));
+        } else if (inRomsetObject && objectDepth == romsetObjectDepth) {
+            assignRomsetValue(std::move(val));
+        } else if (inGameObject && objectDepth == gameObjectDepth && !inVariants) {
+            assignGameValue(std::move(val));
         }
         return true;
     }
@@ -660,7 +835,19 @@ public:
 
     bool start_object(std::size_t /*elements*/) {
         objectDepth++;
-        if (inGamesArray && !inGameObject && !inScreenshots) {
+        if (inRomsets && !inRomsetObject && arrayDepth == romsetsArrayDepth) {
+            inRomsetObject = true;
+            romsetObjectDepth = objectDepth;
+            currentRomset = RomsetSource{};
+        } else if (!inGamesArray && objectDepth == 2 && currentKey == "sources") {
+            inSources = true;
+            sourcesObjectDepth = objectDepth;
+        } else if (inVariants && !inVariantObject && arrayDepth == variantsArrayDepth) {
+            inVariantObject = true;
+            variantObjectDepth = objectDepth;
+            currentVariant = RetroVariant{};
+            currentVariantSourceId.clear();
+        } else if (inGamesArray && !inGameObject && !inScreenshots && !inVariants && arrayDepth == gamesArrayDepth) {
             inGameObject = true;
             gameObjectDepth = objectDepth;
             currentGame = Game{};
@@ -674,7 +861,30 @@ public:
     }
 
     bool end_object() {
-        if (inGameObject && objectDepth == gameObjectDepth) {
+        if (inRomsetObject && objectDepth == romsetObjectDepth) {
+            if (!currentRomset.id.empty()) {
+                romsetSources[currentRomset.id] = std::move(currentRomset);
+            }
+            inRomsetObject = false;
+            romsetObjectDepth = -1;
+        } else if (inSources && objectDepth == sourcesObjectDepth) {
+            inSources = false;
+            sourcesObjectDepth = -1;
+        } else if (inVariantObject && objectDepth == variantObjectDepth) {
+            if (!currentVariantSourceId.empty()) {
+                auto it = romsetSources.find(currentVariantSourceId);
+                if (it != romsetSources.end()) {
+                    if (currentVariant.magnet.empty()) currentVariant.magnet = it->second.magnet;
+                    if (currentVariant.topic_id.empty()) currentVariant.topic_id = it->second.topic_id;
+                    if (currentVariant.url.empty()) currentVariant.url = it->second.url;
+                }
+            }
+            if (!currentVariant.magnet.empty() || !currentVariant.topic_id.empty() || !currentVariant.label.empty()) {
+                currentGame.variants.push_back(std::move(currentVariant));
+            }
+            inVariantObject = false;
+            variantObjectDepth = -1;
+        } else if (inGameObject && objectDepth == gameObjectDepth) {
             if (!currentGame.title.empty()) {
                 if (!currentGame.is_romset && isRomsetGame(currentGame)) {
                     currentGame.is_romset = true;
@@ -691,25 +901,44 @@ public:
 
     bool start_array(std::size_t /*elements*/) {
         arrayDepth++;
-        if (!inGamesArray) {
+        if (inSources && !inRomsets && objectDepth == sourcesObjectDepth && currentKey == "romsets") {
+            inRomsets = true;
+            romsetsArrayDepth = arrayDepth;
+        } else if (!inGamesArray && !inSources) {
             if (arrayDepth == 1 && objectDepth == 0) {
                 // Root is an array of games: [ { ... }, { ... } ]
                 inGamesArray = true;
+                gamesArrayDepth = arrayDepth;
             } else if (objectDepth == 1 && (currentKey == "games" || currentKey == "entries")) {
                 // Root is an object containing "games" or "entries": { "games": [ ... ] }
                 inGamesArray = true;
+                gamesArrayDepth = arrayDepth;
             }
-        } else if (inGameObject && currentKey == "screenshots") {
-            inScreenshots = true;
+        } else if (inGameObject && objectDepth == gameObjectDepth) {
+            if (currentKey == "screenshots") {
+                inScreenshots = true;
+                screenshotsArrayDepth = arrayDepth;
+            } else if (currentKey == "variants") {
+                inVariants = true;
+                variantsArrayDepth = arrayDepth;
+            }
         }
         return true;
     }
 
     bool end_array() {
-        if (inScreenshots) {
+        if (inScreenshots && arrayDepth == screenshotsArrayDepth) {
             inScreenshots = false;
-        } else if (inGamesArray && ((arrayDepth == 1 && objectDepth == 0) || (objectDepth == 1))) {
+            screenshotsArrayDepth = -1;
+        } else if (inVariants && arrayDepth == variantsArrayDepth) {
+            inVariants = false;
+            variantsArrayDepth = -1;
+        } else if (inRomsets && arrayDepth == romsetsArrayDepth) {
+            inRomsets = false;
+            romsetsArrayDepth = -1;
+        } else if (inGamesArray && arrayDepth == gamesArrayDepth) {
             inGamesArray = false;
+            gamesArrayDepth = -1;
         }
         arrayDepth--;
         return true;
@@ -721,12 +950,13 @@ public:
     }
 
 private:
-    void assignValue(std::string val) {
+    void assignGameValue(std::string val) {
         if (currentKey == "title") currentGame.title = std::move(val);
         else if (currentKey == "title_id") currentGame.title_id = std::move(val);
         else if (currentKey == "size") currentGame.size = std::move(val);
         else if (currentKey == "magnet") currentGame.magnet = std::move(val);
         else if (currentKey == "topic_id") currentGame.topic_id = std::move(val);
+        else if (currentKey == "id" && currentGame.topic_id.empty()) currentGame.topic_id = std::move(val);
         else if (currentKey == "url") currentGame.url = std::move(val);
         else if (currentKey == "year") currentGame.year = std::move(val);
         else if (currentKey == "genre") currentGame.genre = std::move(val);
@@ -744,6 +974,36 @@ private:
         else if (currentKey == "update_version") currentGame.update_version = static_cast<uint32_t>(std::strtoul(val.c_str(), nullptr, 10));
         else if (currentKey == "version") currentGame.version = std::move(val);
         else if (currentKey == "titles") currentGame.titles = parseReleaseTitles(val);
+        else if (currentKey == "alt_titles") currentGame.alt_titles = std::move(val);
+        else if (currentKey == "rating") {
+            int r = std::atoi(val.c_str());
+            currentGame.rating = static_cast<uint8_t>(std::clamp(r, 0, 100));
+        }
+    }
+
+    void assignVariantValue(std::string val) {
+        if (currentKey == "id") currentVariant.id = std::move(val);
+        else if (currentKey == "kind") currentVariant.kind = std::move(val);
+        else if (currentKey == "label") currentVariant.label = std::move(val);
+        else if (currentKey == "region") currentVariant.region = std::move(val);
+        else if (currentKey == "lang") currentVariant.lang = std::move(val);
+        else if (currentKey == "voice") currentVariant.voice = std::move(val);
+        else if (currentKey == "author") currentVariant.author = std::move(val);
+        else if (currentKey == "format") currentVariant.format = std::move(val);
+        else if (currentKey == "size") currentVariant.size = std::move(val);
+        else if (currentKey == "topic_id") currentVariant.topic_id = std::move(val);
+        else if (currentKey == "magnet") currentVariant.magnet = std::move(val);
+        else if (currentKey == "url") currentVariant.url = std::move(val);
+        else if (currentKey == "file_path") currentVariant.file_path = std::move(val);
+        else if (currentKey == "notes") currentVariant.notes = std::move(val);
+        else if (currentKey == "source_id") currentVariantSourceId = std::move(val);
+    }
+
+    void assignRomsetValue(std::string val) {
+        if (currentKey == "id") currentRomset.id = std::move(val);
+        else if (currentKey == "topic_id") currentRomset.topic_id = std::move(val);
+        else if (currentKey == "magnet") currentRomset.magnet = std::move(val);
+        else if (currentKey == "url") currentRomset.url = std::move(val);
     }
 };
 
@@ -843,7 +1103,7 @@ inline bool saveGamesToBinaryFile(const std::string& binPath, const std::vector<
 
     const char magic[8] = {'T', 'S', 'N', 'X', 'B', 'I', 'N', '2'};
     writeRaw(magic, 8);
-    uint32_t version = 8;
+    uint32_t version = 9;
     writeRaw(&version, sizeof(version));
     uint32_t count = static_cast<uint32_t>(games.size());
     writeRaw(&count, sizeof(count));
@@ -901,6 +1161,28 @@ inline bool saveGamesToBinaryFile(const std::string& binPath, const std::vector<
         }
         // v8: normalized TitleDB languages string
         writeStr(g.languages);
+        // v9: retro rating, alt_titles, and variants
+        writeRaw(&g.rating, sizeof(g.rating));
+        writeStr(g.alt_titles);
+        uint16_t vCount = static_cast<uint16_t>(std::min<size_t>(g.variants.size(), 65535));
+        writeRaw(&vCount, sizeof(vCount));
+        for (size_t i = 0; i < vCount; ++i) {
+            const RetroVariant& rv = g.variants[i];
+            writeStr(rv.id);
+            writeStr(rv.kind);
+            writeStr(rv.label);
+            writeStr(rv.region);
+            writeStr(rv.lang);
+            writeStr(rv.voice);
+            writeStr(rv.author);
+            writeStr(rv.format);
+            writeStr(rv.size);
+            writeStr(rv.topic_id);
+            writeStr(rv.magnet);
+            writeStr(rv.url);
+            writeStr(rv.file_path);
+            writeStr(rv.notes);
+        }
     }
 
     if (fflush(f) != 0) writeError = true;
@@ -941,12 +1223,12 @@ inline bool loadGamesFromBinaryFile(const std::string& binPath, std::vector<Game
     uint32_t version = 0;
     std::memcpy(&version, ptr, sizeof(version));
     ptr += sizeof(version);
-    if (version < 1 || version > 8) {
+    if (version < 1 || version > 9) {
         util::logLine("GameData: bin cache unsupported version " + std::to_string(version));
         return false;
     }
     if (out_needs_upgrade) {
-        *out_needs_upgrade = (version < 8);
+        *out_needs_upgrade = (version < 9);
     }
 
     uint32_t count = 0;
@@ -1050,6 +1332,35 @@ inline bool loadGamesFromBinaryFile(const std::string& binPath, std::vector<Game
         }
         if (version >= 8) {
             if (!readStr(g.languages)) return false;
+        }
+        if (version >= 9) {
+            if (ptr + sizeof(uint8_t) > end) return false;
+            std::memcpy(&g.rating, ptr, sizeof(uint8_t));
+            ptr += sizeof(uint8_t);
+            if (!readStr(g.alt_titles)) return false;
+            if (ptr + sizeof(uint16_t) > end) return false;
+            uint16_t vCount = 0;
+            std::memcpy(&vCount, ptr, sizeof(vCount));
+            ptr += sizeof(vCount);
+            g.variants.reserve(vCount);
+            for (uint16_t v = 0; v < vCount; ++v) {
+                RetroVariant rv;
+                if (!readStr(rv.id)) return false;
+                if (!readStr(rv.kind)) return false;
+                if (!readStr(rv.label)) return false;
+                if (!readStr(rv.region)) return false;
+                if (!readStr(rv.lang)) return false;
+                if (!readStr(rv.voice)) return false;
+                if (!readStr(rv.author)) return false;
+                if (!readStr(rv.format)) return false;
+                if (!readStr(rv.size)) return false;
+                if (!readStr(rv.topic_id)) return false;
+                if (!readStr(rv.magnet)) return false;
+                if (!readStr(rv.url)) return false;
+                if (!readStr(rv.file_path)) return false;
+                if (!readStr(rv.notes)) return false;
+                g.variants.push_back(std::move(rv));
+            }
         }
         if (g.sort_key.empty()) {
             g.sort_key = computeSortKey(g.title);

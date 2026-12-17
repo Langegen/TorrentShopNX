@@ -1,4 +1,5 @@
 #include "installed_retro_games.h"
+#include "retro_catalog_normalizer.hpp"
 
 #include "../utils/app_paths.h"
 #include "../utils/log.h"
@@ -57,6 +58,13 @@ InstalledRetroGames::InstalledRetroGames() {
 }
 
 std::string InstalledRetroGames::keyFor(const std::string& topic_id, const std::string& title) {
+    if (topic_id.rfind("rv_", 0) == 0) {
+        std::string k;
+        for (char c : topic_id) {
+            if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') k += c;
+        }
+        if (k.size() > 3) return k;
+    }
     std::string k;
     for (char c : topic_id) {
         if (std::isalnum(static_cast<unsigned char>(c))) k += c;
@@ -86,6 +94,8 @@ void InstalledRetroGames::loadKeys() {
 bool InstalledRetroGames::save(const InstalledRetroGame& game) {
     nlohmann::json j;
     j["topic_id"] = game.topic_id;
+    if (!game.variant_id.empty()) j["variant_id"] = game.variant_id;
+    if (!game.variant_label.empty()) j["variant_label"] = game.variant_label;
     j["title"] = game.title;
     j["console"] = game.console_id;
     j["launch"] = game.launch_path;
@@ -120,6 +130,8 @@ bool InstalledRetroGames::load(const std::string& key, InstalledRetroGame& out) 
     out = InstalledRetroGame();
     out.key = key;
     out.topic_id = j.value("topic_id", "");
+    out.variant_id = j.value("variant_id", "");
+    out.variant_label = j.value("variant_label", "");
     out.title = j.value("title", "");
     out.console_id = j.value("console", "");
     out.launch_path = j.value("launch", "");
@@ -159,6 +171,40 @@ bool InstalledRetroGames::isPresentOnCard(const std::string& topic_id) const {
     if (!load(key, g) || g.paths.empty()) return false;
     std::error_code ec;
     return fs::exists(g.launch_path.empty() ? g.paths.front() : g.launch_path, ec);
+}
+
+bool InstalledRetroGames::isVariantInstalled(const std::string& variant_key) const {
+    return isInstalled(variant_key);
+}
+
+bool InstalledRetroGames::isVariantPresentOnCard(const std::string& variant_key) const {
+    return isPresentOnCard(variant_key);
+}
+
+std::string InstalledRetroGames::findInstalledVariantKey(const Game& game, const RetroVariant& v) const {
+    const std::string vk = catalog::retro::variantInstallKey(game, v);
+    if (!vk.empty() && isPresentOnCard(vk)) {
+        return keyFor(vk, "");
+    }
+    if (v.file_path.empty() && !v.topic_id.empty() && isPresentOnCard(v.topic_id)) {
+        return keyFor(v.topic_id, "");
+    }
+    return {};
+}
+
+bool InstalledRetroGames::isAnyVariantInstalled(const Game& game) const {
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        if (!game.topic_id.empty() && keys_.count(keyFor(game.topic_id, "")) > 0) {
+            return true;
+        }
+        for (const auto& v : game.variants) {
+            const std::string vk = catalog::retro::variantInstallKey(game, v);
+            if (!vk.empty() && keys_.count(keyFor(vk, "")) > 0) return true;
+            if (v.file_path.empty() && !v.topic_id.empty() && keys_.count(keyFor(v.topic_id, "")) > 0) return true;
+        }
+    }
+    return false;
 }
 
 bool InstalledRetroGames::uninstall(const std::string& key, std::string& out_error) {

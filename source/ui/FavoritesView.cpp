@@ -476,7 +476,7 @@ brls::RecyclerCell* FavoritesView::FavoritesDataSource::cellForRow(brls::Recycle
             });
 
             cards[i].card->registerClickAction([game](brls::View* view) {
-                brls::Application::pushActivity(new GameDetailView(game));
+                brls::Application::pushActivity(new GameDetailView(game, getRetroConsoleId(game)));
                 return true;
             });
         } else {

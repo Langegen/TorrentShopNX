@@ -818,6 +818,177 @@ void drawVectorIcon(NVGcontext* vg,
         nvgLineTo(vg, -4.0f, 9.0f);
         nvgClosePath(vg);
         nvgFill(vg);
+    } else if (id == "favorites") {
+        // 5-point star
+        nvgBeginPath(vg);
+        for (int i = 0; i < 5; ++i) {
+            float a1 = i * (kPi * 2.0f / 5.0f) - kPi * 0.5f;
+            float a2 = a1 + kPi / 5.0f;
+            float x1 = std::cos(a1) * 17.5f, y1 = std::sin(a1) * 17.5f;
+            float x2 = std::cos(a2) * 7.5f, y2 = std::sin(a2) * 7.5f;
+            if (i == 0) nvgMoveTo(vg, x1, y1);
+            else nvgLineTo(vg, x1, y1);
+            nvgLineTo(vg, x2, y2);
+        }
+        nvgClosePath(vg);
+        nvgFill(vg);
+    } else if (id == "top_100") {
+        // Trophy cup
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, -11.0f, -16.0f, 22.0f, 15.0f, 3.0f);
+        nvgRect(vg, -3.5f, -1.0f, 7.0f, 10.0f);
+        nvgRoundedRect(vg, -12.0f, 9.0f, 24.0f, 5.0f, 1.5f);
+        nvgFill(vg);
+        nvgStrokeWidth(vg, 2.6f);
+        nvgBeginPath(vg);
+        nvgCircle(vg, -11.0f, -9.0f, 5.5f);
+        nvgCircle(vg, 11.0f, -9.0f, 5.5f);
+        nvgStroke(vg);
+    } else if (id == "russian") {
+        // Globe meridians
+        nvgStrokeWidth(vg, 2.6f);
+        nvgBeginPath(vg);
+        nvgCircle(vg, 0.0f, 0.0f, 15.5f);
+        nvgMoveTo(vg, -15.5f, 0.0f); nvgLineTo(vg, 15.5f, 0.0f);
+        nvgMoveTo(vg, -12.0f, -7.5f); nvgLineTo(vg, 12.0f, -7.5f);
+        nvgMoveTo(vg, -12.0f, 7.5f); nvgLineTo(vg, 12.0f, 7.5f);
+        nvgStroke(vg);
+        nvgBeginPath(vg);
+        nvgEllipse(vg, 0.0f, 0.0f, 7.0f, 15.5f);
+        nvgStroke(vg);
+    } else if (id == "hacks") {
+        // Lightning bolt / mod spark
+        nvgBeginPath(vg);
+        nvgMoveTo(vg, 3.0f, -17.0f);
+        nvgLineTo(vg, -11.0f, 1.0f);
+        nvgLineTo(vg, -1.0f, 1.0f);
+        nvgLineTo(vg, -4.0f, 17.0f);
+        nvgLineTo(vg, 11.0f, -2.0f);
+        nvgLineTo(vg, 1.0f, -2.0f);
+        nvgClosePath(vg);
+        nvgFill(vg);
+    } else if (id == "platformer") {
+        // Jump arc over platform
+        nvgBeginPath(vg);
+        nvgRect(vg, -15.0f, 9.5f, 30.0f, 5.0f);
+        nvgFill(vg);
+        nvgStrokeWidth(vg, 3.2f);
+        nvgBeginPath(vg);
+        nvgMoveTo(vg, -12.0f, 3.0f);
+        nvgQuadTo(vg, 0.0f, -19.0f, 12.0f, 3.0f);
+        nvgStroke(vg);
+    } else if (id == "fighting") {
+        // Boxing / clash fist diamond
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, -15.0f, -11.0f, 13.0f, 20.0f, 4.0f);
+        nvgRoundedRect(vg, 2.0f, -9.0f, 13.0f, 20.0f, 4.0f);
+        nvgFill(vg);
+        nvgStrokeColor(vg, cutoutColor);
+        nvgStrokeWidth(vg, 2.2f);
+        nvgBeginPath(vg);
+        nvgMoveTo(vg, 0.0f, -16.0f); nvgLineTo(vg, 0.0f, 16.0f);
+        nvgStroke(vg);
+    } else if (id == "sports") {
+        // Ball with seams
+        nvgBeginPath(vg);
+        nvgCircle(vg, 0.0f, 0.0f, 15.5f);
+        nvgFill(vg);
+        nvgStrokeColor(vg, cutoutColor);
+        nvgStrokeWidth(vg, 2.6f);
+        nvgBeginPath(vg);
+        nvgMoveTo(vg, -15.0f, 0.0f); nvgLineTo(vg, 15.0f, 0.0f);
+        nvgMoveTo(vg, 0.0f, -15.0f); nvgLineTo(vg, 0.0f, 15.0f);
+        nvgStroke(vg);
+    } else if (id == "music") {
+        // Musical eighth note
+        nvgBeginPath(vg);
+        nvgCircle(vg, -7.0f, 10.0f, 5.5f);
+        nvgCircle(vg, 8.0f, 7.0f, 5.5f);
+        nvgFill(vg);
+        nvgStrokeWidth(vg, 3.2f);
+        nvgBeginPath(vg);
+        nvgMoveTo(vg, -2.5f, 10.0f); nvgLineTo(vg, -2.5f, -13.0f);
+        nvgLineTo(vg, 12.5f, -16.0f); nvgLineTo(vg, 12.5f, 7.0f);
+        nvgStroke(vg);
+    } else if (id == "stealth") {
+        // Eye / mask stealth icon
+        nvgStrokeWidth(vg, 3.0f);
+        nvgBeginPath(vg);
+        nvgMoveTo(vg, -17.0f, 0.0f);
+        nvgQuadTo(vg, 0.0f, -13.0f, 17.0f, 0.0f);
+        nvgQuadTo(vg, 0.0f, 13.0f, -17.0f, 0.0f);
+        nvgFill(vg);
+        nvgFillColor(vg, cutoutColor);
+        nvgBeginPath(vg);
+        nvgCircle(vg, 0.0f, 0.0f, 5.5f);
+        nvgFill(vg);
+    } else if (id == "metroidvania") {
+        // Concentric rings
+        nvgStrokeWidth(vg, 3.4f);
+        nvgBeginPath(vg);
+        nvgCircle(vg, 0.0f, 0.0f, 15.0f);
+        nvgStroke(vg);
+        nvgBeginPath(vg);
+        nvgCircle(vg, 0.0f, 0.0f, 7.5f);
+        nvgStroke(vg);
+    } else if (id == "party") {
+        // Overlapping cards/tiles
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, -15.5f, -11.0f, 19.0f, 13.0f, 3.0f);
+        nvgRoundedRect(vg, -3.5f, 1.0f, 19.0f, 13.0f, 3.0f);
+        nvgFill(vg);
+    } else if (id == "visual_novel") {
+        // Speech bubble
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, -16.0f, -13.0f, 32.0f, 21.0f, 5.0f);
+        nvgMoveTo(vg, -6.0f, 8.0f);
+        nvgLineTo(vg, -11.0f, 16.0f);
+        nvgLineTo(vg, 2.0f, 8.0f);
+        nvgFill(vg);
+    } else if (id == "roguelike") {
+        // Die with 5 pips
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, -13.0f, -13.0f, 26.0f, 26.0f, 5.0f);
+        nvgFill(vg);
+        nvgFillColor(vg, cutoutColor);
+        nvgBeginPath(vg);
+        nvgCircle(vg, -6.5f, -6.5f, 2.4f);
+        nvgCircle(vg, 6.5f, 6.5f, 2.4f);
+        nvgCircle(vg, 0.0f, 0.0f, 2.4f);
+        nvgCircle(vg, 6.5f, -6.5f, 2.4f);
+        nvgCircle(vg, -6.5f, 6.5f, 2.4f);
+        nvgFill(vg);
+    } else if (id == "card_board") {
+        // Playing card with diamond
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, -12.0f, -16.0f, 24.0f, 32.0f, 3.5f);
+        nvgFill(vg);
+        nvgFillColor(vg, cutoutColor);
+        nvgBeginPath(vg);
+        nvgMoveTo(vg, 0.0f, -7.0f);
+        nvgLineTo(vg, 6.0f, 0.0f);
+        nvgLineTo(vg, 0.0f, 7.0f);
+        nvgLineTo(vg, -6.0f, 0.0f);
+        nvgClosePath(vg);
+        nvgFill(vg);
+    } else if (id == "education") {
+        // Open book
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, -16.0f, -11.0f, 14.5f, 22.0f, 2.5f);
+        nvgRoundedRect(vg, 1.5f, -11.0f, 14.5f, 22.0f, 2.5f);
+        nvgFill(vg);
+    } else if (id == "point_and_click") {
+        // Pointer cursor arrow
+        nvgBeginPath(vg);
+        nvgMoveTo(vg, -9.0f, -15.0f);
+        nvgLineTo(vg, 12.0f, 1.0f);
+        nvgLineTo(vg, 2.0f, 3.0f);
+        nvgLineTo(vg, 7.0f, 14.0f);
+        nvgLineTo(vg, 2.0f, 16.0f);
+        nvgLineTo(vg, -3.0f, 5.0f);
+        nvgLineTo(vg, -9.0f, 11.0f);
+        nvgClosePath(vg);
+        nvgFill(vg);
     } else {
         // Generic gamepad fallback (also covers "pc_generic" and unknown)
         nvgBeginPath(vg);

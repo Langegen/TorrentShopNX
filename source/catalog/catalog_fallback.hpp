@@ -239,6 +239,11 @@ inline std::vector<std::string> getRetroDataFallbackUrls(const std::string& orig
     return detail::buildMirrorUrls(originalUrl, "retro/data/", true);
 }
 
+// Mirror order for Retro Catalog v2 schemas stored under retro/data/v2/
+inline std::vector<std::string> getRetroV2DataFallbackUrls(const std::string& originalUrl) {
+    return detail::buildMirrorUrls(originalUrl, "retro/data/v2/", true);
+}
+
 // Mirror list for GitHub-hosted files that are NOT mirrored on i3sey/catalog-data
 // (e.g. PC catalog JSONs, subforums.json, pc_games_stats.json).
 inline std::vector<std::string> getGithubMirrorFallbackUrls(const std::string& originalUrl) {

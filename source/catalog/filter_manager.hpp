@@ -112,6 +112,9 @@ struct FilterSortState {
     std::vector<LanguageFilter> langs; // multiple language filters
     bool onlyFavorites = false;
     bool onlyRomsets = false;     // Retro: only compilations / romsets
+    bool excludeRomsets = false;  // Retro: exclude compilations / romsets
+    bool onlyHacks = false;       // Retro: only games with hack/mod variants
+    bool onlyInstalled = false;   // Retro: only games installed on SD
     bool onlyPortable = false;    // PC: only Portable releases
     std::string year = "";        // empty means "All years"
     std::vector<std::string> years; // multiple year strings
@@ -124,7 +127,7 @@ struct FilterSortState {
                genre.empty() && genres.empty() &&
                lang == LanguageFilter::ALL && langs.empty() &&
                !onlyFavorites &&
-               !onlyRomsets && !onlyPortable &&
+               !onlyRomsets && !excludeRomsets && !onlyHacks && !onlyInstalled && !onlyPortable &&
                year.empty() && years.empty() &&
                players == PlayersFilter::ALL && playersList.empty() &&
                searchQuery.empty();
@@ -138,6 +141,9 @@ struct FilterSortState {
         langs.clear();
         onlyFavorites = false;
         onlyRomsets = false;
+        excludeRomsets = false;
+        onlyHacks = false;
+        onlyInstalled = false;
         onlyPortable = false;
         year.clear();
         years.clear();
@@ -280,6 +286,10 @@ inline util::LanguageMask gameLanguageMask(const Game& game) {
     auto mask = util::metadataLanguageMask(toLowerUtf8(game.interface_lang))
               | util::metadataLanguageMask(toLowerUtf8(game.voice_lang))
               | util::metadataLanguageMask(toLowerUtf8(game.languages));
+    for (const auto& v : game.variants) {
+        mask |= util::metadataLanguageMask(toLowerUtf8(v.lang))
+              | util::metadataLanguageMask(toLowerUtf8(v.voice));
+    }
     // Only explicit bracketed tags are a fallback, never arbitrary title words.
     if (!mask &&
         util::isPlaceholderValue(game.interface_lang) &&
@@ -434,13 +444,63 @@ inline bool hasEffectiveSearchQuery(const std::string& rawQuery) {
     return !search::preparedSearchQuery(rawQuery).norm.spaced.empty();
 }
 
-// Check non-text filters (favorites, romset/portable, genre, language, year, players)
-inline bool matchesNonSearchFilters(const Game& game, const FilterSortState& state, bool isFavorite) {
-    // 1. Favorite filter
+inline std::optional<GameStats> getEffectiveGameStats(const Game& game) {
+    auto& statsMgr = GameStatsManager::instance();
+    if (game.variants.empty()) {
+        return statsMgr.getAnyStats(game.topic_id);
+    }
+
+    bool anyFound = false;
+    GameStats agg;
+    agg.seeds = -1;
+    std::unordered_set<std::string> seenTopics;
+    auto mergeTopic = [&](const std::string& tid) {
+        if (tid.empty() || !seenTopics.insert(tid).second) return;
+        auto st = statsMgr.getAnyStats(tid);
+        if (!st) return;
+        anyFound = true;
+        if (st->seeds > agg.seeds) {
+            agg.seeds = st->seeds;
+            agg.leeches = st->leeches;
+        }
+        if (st->downloads > 0) agg.downloads += st->downloads;
+        if (st->latest_timestamp > agg.latest_timestamp) {
+            agg.latest_timestamp = st->latest_timestamp;
+            agg.registered_at = st->registered_at;
+            agg.updated_at = st->updated_at;
+        }
+    };
+    for (const auto& v : game.variants) {
+        mergeTopic(v.topic_id);
+    }
+    if (!anyFound) {
+        mergeTopic(game.topic_id);
+    }
+    if (!anyFound) return std::nullopt;
+    if (agg.seeds < 0) agg.seeds = 0;
+    return agg;
+}
+
+// Check non-text filters (favorites, romset/portable/hacks/installed, genre, language, year, players)
+inline bool matchesNonSearchFilters(const Game& game, const FilterSortState& state, bool isFavorite, bool isInstalled = false) {
+    // 1. Favorite / retro / PC flags
     if (state.onlyFavorites && !isFavorite) {
         return false;
     }
     if (state.onlyRomsets && !isRomsetGame(game)) {
+        return false;
+    }
+    if (state.excludeRomsets && isRomsetGame(game)) {
+        return false;
+    }
+    if (state.onlyHacks) {
+        bool hasHack = false;
+        for (const auto& v : game.variants) {
+            if (v.isHack()) { hasHack = true; break; }
+        }
+        if (!hasHack) return false;
+    }
+    if (state.onlyInstalled && !isInstalled) {
         return false;
     }
     if (state.onlyPortable && !isPortablePcGame(game)) {
@@ -547,9 +607,41 @@ inline search::SearchMatchResult evaluateGameSearch(const Game& game, const std:
     }
 
     // Check cleaned title (strips [NSZ][RUS/ENG] release metadata while preserving localized (...) titles)
-    const search::SearchMatchResult titleMatch = search::evaluateTextMatch(cleanTitle(game.title), pq);
-    if (titleMatch.tier == search::SearchMatchTier::Exact) {
-        return titleMatch;
+    search::SearchMatchResult bestMatch = search::evaluateTextMatch(cleanTitle(game.title), pq);
+    if (bestMatch.tier == search::SearchMatchTier::Exact) {
+        return bestMatch;
+    }
+
+    // Check alt_titles (semicolon-separated localized/regional aliases)
+    if (!game.alt_titles.empty()) {
+        size_t pos = 0;
+        while (pos < game.alt_titles.size()) {
+            size_t semi = game.alt_titles.find(';', pos);
+            if (semi == std::string::npos) semi = game.alt_titles.size();
+            std::string alt = trimString(game.alt_titles.substr(pos, semi - pos));
+            pos = semi + 1;
+            if (alt.empty()) continue;
+            auto altMatch = search::evaluateTextMatch(alt, pq);
+            if (altMatch.tier == search::SearchMatchTier::Exact) {
+                altMatch.score = std::max(650, altMatch.score - 40);
+                return altMatch;
+            }
+            if (altMatch.tier == search::SearchMatchTier::Similar &&
+                (bestMatch.tier == search::SearchMatchTier::None || altMatch.score - 30 > bestMatch.score)) {
+                bestMatch = {altMatch.tier, altMatch.score - 30};
+            }
+        }
+    }
+
+    // Check variant labels, translation authors, and hack notes (e.g. "FreedomHell", "Undub", "MSU-1")
+    if (pq.norm.spaced.size() >= 3 && !game.variants.empty()) {
+        for (const auto& v : game.variants) {
+            if ((!v.label.empty() && search::matchesExactSubstringOnly(v.label, pq)) ||
+                (!v.author.empty() && search::matchesExactSubstringOnly(v.author, pq)) ||
+                (!v.notes.empty() && search::matchesExactSubstringOnly(v.notes, pq))) {
+                return {search::SearchMatchTier::Exact, 620};
+            }
+        }
     }
 
     // Developer / publisher exact substring fallback (always ranks below exact title matches)
@@ -560,7 +652,7 @@ inline search::SearchMatchResult evaluateGameSearch(const Game& game, const std:
         }
     }
 
-    return titleMatch;
+    return bestMatch;
 }
 
 // Check if game matches filter state (backward-compatible boolean wrapper)
@@ -643,40 +735,40 @@ inline bool compareGames(const Game& a, const Game& b, SortOption sort) {
             return a.sort_key < b.sort_key;
         }
         case SortOption::SEEDS_DESC: {
-            const auto sA = GameStatsManager::instance().getAnyStats(a.topic_id);
-            const auto sB = GameStatsManager::instance().getAnyStats(b.topic_id);
+            const auto sA = getEffectiveGameStats(a);
+            const auto sB = getEffectiveGameStats(b);
             int32_t valA = sA ? sA->seeds : -1;
             int32_t valB = sB ? sB->seeds : -1;
             if (valA != valB) return valA > valB;
             return a.sort_key < b.sort_key;
         }
         case SortOption::SEEDS_ASC: {
-            const auto sA = GameStatsManager::instance().getAnyStats(a.topic_id);
-            const auto sB = GameStatsManager::instance().getAnyStats(b.topic_id);
+            const auto sA = getEffectiveGameStats(a);
+            const auto sB = getEffectiveGameStats(b);
             int32_t valA = (sA && sA->seeds > 0) ? sA->seeds : INT32_MAX;
             int32_t valB = (sB && sB->seeds > 0) ? sB->seeds : INT32_MAX;
             if (valA != valB) return valA < valB;
             return a.sort_key < b.sort_key;
         }
         case SortOption::DOWNLOADS_DESC: {
-            const auto sA = GameStatsManager::instance().getAnyStats(a.topic_id);
-            const auto sB = GameStatsManager::instance().getAnyStats(b.topic_id);
+            const auto sA = getEffectiveGameStats(a);
+            const auto sB = getEffectiveGameStats(b);
             int64_t valA = sA ? sA->downloads : -1;
             int64_t valB = sB ? sB->downloads : -1;
             if (valA != valB) return valA > valB;
             return a.sort_key < b.sort_key;
         }
         case SortOption::DOWNLOADS_ASC: {
-            const auto sA = GameStatsManager::instance().getAnyStats(a.topic_id);
-            const auto sB = GameStatsManager::instance().getAnyStats(b.topic_id);
+            const auto sA = getEffectiveGameStats(a);
+            const auto sB = getEffectiveGameStats(b);
             int64_t valA = (sA && sA->downloads > 0) ? sA->downloads : INT64_MAX;
             int64_t valB = (sB && sB->downloads > 0) ? sB->downloads : INT64_MAX;
             if (valA != valB) return valA < valB;
             return a.sort_key < b.sort_key;
         }
         case SortOption::DATE_DESC: {
-            const auto sA = GameStatsManager::instance().getAnyStats(a.topic_id);
-            const auto sB = GameStatsManager::instance().getAnyStats(b.topic_id);
+            const auto sA = getEffectiveGameStats(a);
+            const auto sB = getEffectiveGameStats(b);
             int64_t valA = (sA && sA->latest_timestamp > 0) ? sA->latest_timestamp : -1;
             int64_t valB = (sB && sB->latest_timestamp > 0) ? sB->latest_timestamp : -1;
             if (valA != valB) return valA > valB;
@@ -686,8 +778,8 @@ inline bool compareGames(const Game& a, const Game& b, SortOption sort) {
             return a.sort_key < b.sort_key;
         }
         case SortOption::DATE_ASC: {
-            const auto sA = GameStatsManager::instance().getAnyStats(a.topic_id);
-            const auto sB = GameStatsManager::instance().getAnyStats(b.topic_id);
+            const auto sA = getEffectiveGameStats(a);
+            const auto sB = getEffectiveGameStats(b);
             int64_t valA = (sA && sA->latest_timestamp > 0) ? sA->latest_timestamp : INT64_MAX;
             int64_t valB = (sB && sB->latest_timestamp > 0) ? sB->latest_timestamp : INT64_MAX;
             if (valA != valB) return valA < valB;
@@ -735,7 +827,7 @@ inline GameSortKeys makeGameSortKeys(const Game& g, SortOption sort) {
         case SortOption::DOWNLOADS_ASC:
         case SortOption::DATE_DESC:
         case SortOption::DATE_ASC: {
-            const auto st = GameStatsManager::instance().getAnyStats(g.topic_id);
+            const auto st = getEffectiveGameStats(g);
             if (sort == SortOption::SEEDS_DESC) {
                 k.k1 = -(int64_t)(st ? st->seeds : -1);
             } else if (sort == SortOption::SEEDS_ASC) {

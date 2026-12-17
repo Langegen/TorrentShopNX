@@ -1,4 +1,5 @@
 #include "retro_catalog_manager.h"
+#include "retro_catalog_normalizer.hpp"
 #include "catalog_fallback.hpp"
 #include "game_stats_manager.h"
 #include "../utils/app_paths.h"
@@ -313,6 +314,12 @@ std::string RetroCatalogManager::getConsoleDownloadUrl(const std::string& consol
     return "https://raw.githubusercontent.com/Langegen/console-games/main/data/" + fn;
 }
 
+std::string RetroCatalogManager::getConsoleV2DownloadUrl(const std::string& console_id) const {
+    const auto* info = findConsole(console_id);
+    std::string fn = (info ? info->filename : (console_id + "_games.json"));
+    return "https://raw.githubusercontent.com/Langegen/console-games/main/data/v2/" + fn;
+}
+
 bool RetroCatalogManager::isConsoleCatalogCached(const std::string& console_id) const {
     struct stat st;
     if (stat(getConsoleBinPath(console_id).c_str(), &st) == 0 && st.st_size > 16) return true;
@@ -417,7 +424,8 @@ int RetroCatalogManager::getTotalCachedGamesCount() {
 namespace {
 
 bool downloadCatalogWithMirrors(const std::string& console_id,
-                                const std::string& url,
+                                const std::string& v2Url,
+                                const std::string& v1Url,
                                 const std::string& tmpDest,
                                 float baseProgress,
                                 float spanProgress,
@@ -446,7 +454,15 @@ bool downloadCatalogWithMirrors(const std::string& console_id,
     });
 
     bool ok = false;
-    const auto urls = catalog::getRetroDataFallbackUrls(url);
+    std::vector<std::string> urls;
+    if (!v2Url.empty()) {
+        auto v2Urls = catalog::getRetroV2DataFallbackUrls(v2Url);
+        urls.insert(urls.end(), v2Urls.begin(), v2Urls.end());
+    }
+    if (!v1Url.empty()) {
+        auto v1Urls = catalog::getRetroDataFallbackUrls(v1Url);
+        urls.insert(urls.end(), v1Urls.begin(), v1Urls.end());
+    }
     const std::atomic<bool>* activeCancel = cancel_flag ? cancel_flag : &g_appExiting;
     for (const auto& candidate : urls) {
         if (isCancelled()) break;
@@ -466,6 +482,7 @@ bool downloadCatalogWithMirrors(const std::string& console_id,
 
 bool RetroCatalogManager::downloadConsoleCatalog(const std::string& console_id,
                                                 std::function<void(float, const std::string&)> progress_cb) {
+    std::string v2Url = getConsoleV2DownloadUrl(console_id);
     std::string url = getConsoleDownloadUrl(console_id);
     std::string dest = getConsoleJsonPath(console_id);
     std::string tmpDest = dest + ".tmp";
@@ -476,8 +493,8 @@ bool RetroCatalogManager::downloadConsoleCatalog(const std::string& console_id,
         std::filesystem::create_directories(p.parent_path(), ec);
     }
 
-    util::logLine("RetroCatalog: downloading catalog from " + url + " to " + tmpDest);
-    if (!downloadCatalogWithMirrors(console_id, url, tmpDest, 0.05f, 0.70f, "Загрузка базы с GitHub...", progress_cb, nullptr)) {
+    util::logLine("RetroCatalog: downloading catalog from " + v2Url + " (fallback " + url + ") to " + tmpDest);
+    if (!downloadCatalogWithMirrors(console_id, v2Url, url, tmpDest, 0.05f, 0.70f, "Загрузка базы с GitHub...", progress_cb, nullptr)) {
         util::logLine("RetroCatalog: failed to download catalog for " + console_id);
         std::error_code ec;
         std::filesystem::remove(tmpDest, ec);
@@ -527,21 +544,36 @@ bool RetroCatalogManager::loadConsoleGames(const std::string& console_id,
             }
         }
         if (progress_cb) progress_cb(0.3f, "Загрузка из бинарного кэша...");
-        if (loadGamesFromBinaryFile(binPath, out_games) && !out_games.empty()) {
-            {
-                std::lock_guard<std::mutex> lock(counts_mutex_);
-                cached_counts_[console_id] = static_cast<int>(out_games.size());
+        bool needsUpgrade = false;
+        if (loadGamesFromBinaryFile(binPath, out_games, &needsUpgrade) && !out_games.empty()) {
+            if (needsUpgrade) {
+                if (hasJson) {
+                    util::logLine("RetroCatalog: binary cache for " + console_id + " predates v9, rebuilding from JSON");
+                    out_games.clear();
+                } else {
+                    util::logLine("RetroCatalog: upgrading binary cache for " + console_id + " to v9 in-memory");
+                    catalog::retro::normalizeLegacyRetroGames(console_id, out_games);
+                    saveGamesToBinaryFile(binPath, out_games);
+                    stat(binPath.c_str(), &stBin);
+                    needsUpgrade = false;
+                }
             }
-            {
-                std::lock_guard<std::mutex> lock(mem_cache_mutex_);
-                last_loaded_id_ = console_id;
-                last_loaded_bin_mtime_ = static_cast<int64_t>(stBin.st_mtime);
-                last_loaded_bin_size_ = static_cast<int64_t>(stBin.st_size);
-                last_loaded_games_ = out_games;
+            if (!needsUpgrade && !out_games.empty()) {
+                {
+                    std::lock_guard<std::mutex> lock(counts_mutex_);
+                    cached_counts_[console_id] = static_cast<int>(out_games.size());
+                }
+                {
+                    std::lock_guard<std::mutex> lock(mem_cache_mutex_);
+                    last_loaded_id_ = console_id;
+                    last_loaded_bin_mtime_ = static_cast<int64_t>(stBin.st_mtime);
+                    last_loaded_bin_size_ = static_cast<int64_t>(stBin.st_size);
+                    last_loaded_games_ = out_games;
+                }
+                if (progress_cb) progress_cb(1.0f, "Готово");
+                util::logLine("RetroCatalog: loaded " + std::to_string(out_games.size()) + " games for " + console_id + " from bin");
+                return true;
             }
-            if (progress_cb) progress_cb(1.0f, "Готово");
-            util::logLine("RetroCatalog: loaded " + std::to_string(out_games.size()) + " games for " + console_id + " from bin");
-            return true;
         }
     }
 
@@ -557,6 +589,7 @@ bool RetroCatalogManager::loadConsoleGames(const std::string& console_id,
         if (progress_cb) progress_cb(0.80f, "Индексация и кэширование базы...");
         out_games = parseGamesFromFileStream(jsonPath);
         if (!out_games.empty()) {
+            catalog::retro::normalizeLegacyRetroGames(console_id, out_games);
             if (progress_cb) progress_cb(0.95f, "Сохранение быстрого кэша...");
             saveGamesToBinaryFile(binPath, out_games);
             {
@@ -584,6 +617,7 @@ bool RetroCatalogManager::refreshConsoleCatalog(const std::string& console_id,
                                                 std::vector<Game>& out_games,
                                                 std::function<void(float progress, const std::string& status)> progress_cb,
                                                 const std::atomic<bool>* cancel_flag) {
+    std::string v2Url = getConsoleV2DownloadUrl(console_id);
     std::string url = getConsoleDownloadUrl(console_id);
     std::string finalJson = getConsoleJsonPath(console_id);
     std::string tmpJson = finalJson + ".tmp";
@@ -595,8 +629,8 @@ bool RetroCatalogManager::refreshConsoleCatalog(const std::string& console_id,
         std::filesystem::create_directories(p.parent_path(), ec);
     }
 
-    util::logLine("RetroCatalog: refreshing catalog for " + console_id + " from " + url);
-    if (!downloadCatalogWithMirrors(console_id, url, tmpJson, 0.05f, 0.65f, "Загрузка обновления с GitHub...", progress_cb, cancel_flag)) {
+    util::logLine("RetroCatalog: refreshing catalog for " + console_id + " from " + v2Url + " (fallback " + url + ")");
+    if (!downloadCatalogWithMirrors(console_id, v2Url, url, tmpJson, 0.05f, 0.65f, "Загрузка обновления с GitHub...", progress_cb, cancel_flag)) {
         util::logLine("RetroCatalog: failed to download catalog update for " + console_id);
         std::error_code ec;
         std::filesystem::remove(tmpJson, ec);
@@ -613,6 +647,7 @@ bool RetroCatalogManager::refreshConsoleCatalog(const std::string& console_id,
         if (progress_cb) progress_cb(0.0f, "Ошибка разбора каталога");
         return false;
     }
+    catalog::retro::normalizeLegacyRetroGames(console_id, parsedGames);
 
     // Atomic replace JSON (remove destination first for FAT32 / Horizon OS compatibility)
     std::error_code ec;

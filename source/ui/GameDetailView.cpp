@@ -5,7 +5,9 @@
 #include "LibraryView.hpp"
 #include "PcCatalogView.hpp"
 #include "RetroCatalogView.hpp"
+#include "RetroConsoleHubView.hpp"
 #include "RetroEmulatorsView.hpp"
+#include "RetroVariantPickerDialog.hpp"
 #include "style/UiTokens.hpp"
 #include "../utils/string_utils.h"
 #include "../utils/metadata_locale.h"
@@ -20,6 +22,7 @@
 #include "../catalog/collections_manager.h"
 #include "../catalog/filter_manager.hpp"
 #include "../catalog/retro_catalog_manager.h"
+#include "../catalog/retro_catalog_normalizer.hpp"
 #include "../catalog/installed_retro_games.h"
 #include "../catalog/release_finder.h"
 #include "../catalog/game_version.hpp"
@@ -115,12 +118,14 @@ class ScrollAndFocusController : public brls::View {
 public:
     ScrollAndFocusController(brls::ScrollingFrame* targetScroll,
                              brls::Button* btnDownload,
+                             brls::Button* btnVersion,
                              brls::Button* btnFavorite,
                              brls::Button* btnQr,
                              brls::Button* btnModCd = nullptr,
                              brls::Button* btnModKit = nullptr)
         : targetScroll_(targetScroll),
           btnDownload_(btnDownload),
+          btnVersion_(btnVersion),
           btnFavorite_(btnFavorite),
           btnQr_(btnQr),
           btnModCd_(btnModCd),
@@ -137,6 +142,7 @@ public:
         
         // Focus is in right column if it is NOT on the left action buttons
         bool inRightColumn = (currentFocus != btnDownload_ &&
+                              currentFocus != btnVersion_ &&
                               currentFocus != btnFavorite_ &&
                               currentFocus != btnQr_ &&
                               currentFocus != btnModCd_ &&
@@ -185,6 +191,7 @@ public:
 private:
     brls::ScrollingFrame* targetScroll_;
     brls::Button* btnDownload_;
+    brls::Button* btnVersion_;
     brls::Button* btnFavorite_;
     brls::Button* btnQr_;
     brls::Button* btnModCd_;
@@ -200,16 +207,19 @@ GameDetailView::~GameDetailView() {
     if (alive_) *alive_ = false;
 }
 
-void GameDetailView::onContentAvailable() {
-    imageToken = std::make_shared<bool>(true);
-    alive_ = std::make_shared<bool>(true);
-    // Fill text and images
+void GameDetailView::rebuildMetaBox() {
+    if (!metaBox) return;
     const std::string locale = brls::Application::getLocale();
-    title->setText(cleanTitle(game_.title));
-    setImageFromHTTPS(cover, game_.cover, imageToken, "romfs:/img/cover_blank.png", false, "", -1, -1, 2000000, true);
-    
-    // Characteristics: caption above value, two per row. Fields without a
-    // value are left out instead of showing "Unknown".
+
+    const bool useVariant = hasRetroVariants_ && selectedVariantIdx_ < game_.variants.size();
+    const RetroVariant* rv = useVariant ? &game_.variants[selectedVariantIdx_] : nullptr;
+
+    const std::string activeVoice = (rv && !rv->voice.empty()) ? rv->voice : game_.voice_lang;
+    const std::string activeIface = (rv && !rv->lang.empty()) ? rv->lang : game_.interface_lang;
+    const std::string activeFmt = (rv && !rv->format.empty()) ? rv->format : game_.image_format;
+    const std::string activeTopic = (rv && !rv->topic_id.empty()) ? rv->topic_id : game_.topic_id;
+    const std::string activeSize = (rv && !rv->size.empty()) ? rv->size : game_.size;
+
     struct MetaItem { std::string caption, value; bool wide; };
     std::vector<MetaItem> meta;
     auto addMeta = [&meta](const char* captionKey, const std::string& value, bool wide = false) {
@@ -218,9 +228,9 @@ void GameDetailView::onContentAvailable() {
     addMeta("app/detail_meta/developer", game_.developer);
     addMeta("app/detail_meta/publisher", game_.publisher);
     addMeta("app/detail_meta/release", util::formatMetadataDate(game_.year, locale));
-    addMeta("app/detail_meta/voice", game_.voice_lang);
+    addMeta("app/detail_meta/voice", activeVoice);
 
-    const auto statsData = catalog::GameStatsManager::instance().getAnyStats(game_.topic_id);
+    const auto statsData = catalog::GameStatsManager::instance().getAnyStats(activeTopic);
     if (statsData && (statsData->seeds >= 0 || statsData->downloads >= 0)) {
         addMeta("app/detail_meta/torrent",
                 brls::getStr("app/detail_meta/torrent_value",
@@ -233,8 +243,8 @@ void GameDetailView::onContentAvailable() {
     addMeta("app/detail_meta/version", catalog::versionLabel(game_.version, game_.update_version));
     // Keep complete interface/text language and any catalog-provided notes visible,
     // enriched with any extra languages discovered from TitleDB.
-    std::string ifaceDisplay = util::isPlaceholderValue(game_.interface_lang) ? std::string() : game_.interface_lang;
-    if (!util::isPlaceholderValue(game_.languages)) {
+    std::string ifaceDisplay = util::isPlaceholderValue(activeIface) ? std::string() : activeIface;
+    if (!rv && !util::isPlaceholderValue(game_.languages)) {
         const std::string uiLow = util::toLowerUtf8(locale);
         const bool chineseUi = uiLow.rfind("zh", 0) == 0;
         const bool traditionalUi = (uiLow == "zh-hant" || uiLow == "zh-tw" || uiLow == "zh-hk" || uiLow == "zh-mo");
@@ -251,55 +261,78 @@ void GameDetailView::onContentAvailable() {
     }
     addMeta("app/detail_meta/interface", ifaceDisplay, utf8Length(ifaceDisplay) > 40);
     // Last; only a still long value gets a row of its own
-    const std::string format = compactImageFormat(game_.image_format);
-    addMeta("app/detail_meta/format", format, utf8Length(format) > 40);
+    const std::string format = compactImageFormat(activeFmt);
+    std::string fmtAndSize = format;
+    if (rv && !activeSize.empty()) {
+        fmtAndSize = fmtAndSize.empty() ? activeSize : (fmtAndSize + " · " + activeSize);
+    }
+    addMeta("app/detail_meta/format", fmtAndSize, utf8Length(fmtAndSize) > 40);
 
-    if (metaBox) {
-        metaBox->clearViews();
-        if (meta.empty()) {
-            metaBox->setVisibility(brls::Visibility::GONE);
-        } else {
-            metaBox->setVisibility(brls::Visibility::VISIBLE);
-            metaBox->setBackgroundColor(style::cardBg());
-            metaBox->setBorderThickness(1.0f);
-            metaBox->setBorderColor(style::cardBorder());
-            brls::Box* row = nullptr;
-            int inRow = 2;
-            for (size_t i = 0; i < meta.size(); ++i) {
-                if (inRow >= 2 || meta[i].wide) {
-                    inRow = 0;
-                    row = new brls::Box();
-                    row->setAxis(brls::Axis::ROW);
-                    row->setWidthPercentage(100.0f);
-                    row->setMarginBottom(14.0f);
-                    metaBox->addView(row);
-                }
-                brls::Box* cell = new brls::Box();
-                cell->setAxis(brls::Axis::COLUMN);
-                cell->setWidthPercentage(meta[i].wide ? 100.0f : 50.0f);
-                inRow += meta[i].wide ? 2 : 1;
-                cell->setPaddingRight(16.0f);
-
-                brls::Label* cap = new brls::Label();
-                cap->setText(meta[i].caption);
-                cap->setFontSize(style::kFontCaption);
-                cap->setTextColor(style::textSecondary());
-                cap->setSingleLine(true);
-                cell->addView(cap);
-
-                brls::Label* val = new brls::Label();
-                val->setText(meta[i].value);
-                val->setLineHeight(1.25f);
-                val->setFontSize(style::kFontBody + 1.0f);
-                val->setTextColor(style::textPrimary());
-                val->setMarginTop(3.0f);
-                val->setMaxLines(meta[i].wide ? 0 : 2);
-                val->setAutoAnimate(false);
-                cell->addView(val);
-                row->addView(cell);
+    metaBox->clearViews();
+    if (meta.empty()) {
+        metaBox->setVisibility(brls::Visibility::GONE);
+    } else {
+        metaBox->setVisibility(brls::Visibility::VISIBLE);
+        metaBox->setBackgroundColor(style::cardBg());
+        metaBox->setBorderThickness(1.0f);
+        metaBox->setBorderColor(style::cardBorder());
+        brls::Box* row = nullptr;
+        int inRow = 2;
+        for (size_t i = 0; i < meta.size(); ++i) {
+            if (inRow >= 2 || meta[i].wide) {
+                inRow = 0;
+                row = new brls::Box();
+                row->setAxis(brls::Axis::ROW);
+                row->setWidthPercentage(100.0f);
+                row->setMarginBottom(14.0f);
+                metaBox->addView(row);
             }
+            brls::Box* cell = new brls::Box();
+            cell->setAxis(brls::Axis::COLUMN);
+            cell->setWidthPercentage(meta[i].wide ? 100.0f : 50.0f);
+            inRow += meta[i].wide ? 2 : 1;
+            cell->setPaddingRight(16.0f);
+
+            brls::Label* cap = new brls::Label();
+            cap->setText(meta[i].caption);
+            cap->setFontSize(style::kFontCaption);
+            cap->setTextColor(style::textSecondary());
+            cap->setSingleLine(true);
+            cell->addView(cap);
+
+            brls::Label* val = new brls::Label();
+            val->setText(meta[i].value);
+            val->setLineHeight(1.25f);
+            val->setFontSize(style::kFontBody + 1.0f);
+            val->setTextColor(style::textPrimary());
+            val->setMarginTop(3.0f);
+            val->setMaxLines(meta[i].wide ? 0 : 2);
+            val->setAutoAnimate(false);
+            cell->addView(val);
+            row->addView(cell);
         }
     }
+}
+
+void GameDetailView::onContentAvailable() {
+    imageToken = std::make_shared<bool>(true);
+    alive_ = std::make_shared<bool>(true);
+    // Fill text and images
+    const std::string locale = brls::Application::getLocale();
+    if (retro_console_id_.empty()) {
+        retro_console_id_ = getRetroConsoleId(game_);
+    }
+    hasRetroVariants_ = !retro_console_id_.empty() && !game_.variants.empty();
+    if (hasRetroVariants_) {
+        selectedVariantIdx_ = catalog::retro::pickDefaultVariantIndex(game_, locale);
+    }
+
+    title->setText(retro_console_id_.empty() ? cleanTitle(game_.title) : cleanRetroTitle(game_.title));
+    setImageFromHTTPS(cover, game_.cover, imageToken,
+                      retro_console_id_.empty() ? "romfs:/img/cover_blank.png" : "romfs:/img/retro_cover_placeholder.png",
+                      false, "", -1, -1, 2000000, true);
+    
+    rebuildMetaBox();
 
     if (coverFrame) {
         coverFrame->setShadowType(brls::ShadowType::GENERIC);
@@ -340,7 +373,7 @@ void GameDetailView::onContentAvailable() {
         cBadge->addView(cLabel);
         if (cInfo) {
             attachBadgeTap(cBadge, [info = *cInfo]() {
-                brls::Application::pushActivity(new RetroCatalogView(info));
+                brls::Application::pushActivity(new RetroConsoleHubView(info));
             });
         }
 
@@ -395,6 +428,53 @@ void GameDetailView::onContentAvailable() {
             btnDownload->setText("app/detail/download_romset_btn"_i18n);
         } else {
             btnDownload->setText("app/detail/download_rom"_i18n);
+        }
+
+        if (hasRetroVariants_ && game_.variants.size() > 1) {
+            auto* verBadge = new brls::Box();
+            verBadge->setPadding(5, 10, 5, 10);
+            verBadge->setMarginRight(10);
+            verBadge->setMarginBottom(10);
+            verBadge->setBackgroundColor(nvgRGB(30, 136, 229));
+            verBadge->setCornerRadius(6);
+
+            auto* verLabel = new brls::Label();
+            verLabel->setText(brls::getStr("app/retro/badge_versions_fmt", std::to_string(game_.variants.size())));
+            verLabel->setFontSize(14);
+            verLabel->setTextColor(nvgRGB(255, 255, 255));
+            verBadge->addView(verLabel);
+            attachBadgeTap(verBadge, [this]() {
+                RetroVariantPickerDialog::open(game_, retro_console_id_, selectedVariantIdx_, [this](size_t newIdx) {
+                    if (newIdx < game_.variants.size()) {
+                        selectedVariantIdx_ = newIdx;
+                        applySelectedRetroVariant();
+                    }
+                });
+            });
+            badgesBox->addView(verBadge);
+        }
+
+        if (hasRetroVariants_ && catalog::retro::hasHackVariant(game_)) {
+            auto* hackBadge = new brls::Box();
+            hackBadge->setPadding(5, 10, 5, 10);
+            hackBadge->setMarginRight(10);
+            hackBadge->setMarginBottom(10);
+            hackBadge->setBackgroundColor(nvgRGB(147, 51, 234));
+            hackBadge->setCornerRadius(6);
+
+            auto* hackLabel = new brls::Label();
+            hackLabel->setText("app/retro/badge_hack"_i18n);
+            hackLabel->setFontSize(14);
+            hackLabel->setTextColor(nvgRGB(255, 255, 255));
+            hackBadge->addView(hackLabel);
+            if (cInfo) {
+                catalog::FilterSortState st;
+                st.onlyHacks = true;
+                attachBadgeTap(hackBadge, [info = *cInfo, st]() {
+                    brls::Application::pushActivity(new RetroCatalogView(info, st, "app/retro/hub_hacks"_i18n));
+                });
+            }
+            badgesBox->addView(hackBadge);
         }
     }
 
@@ -625,7 +705,12 @@ void GameDetailView::onContentAvailable() {
                 brls::Application::notify("app/library/badge_no_update_download"_i18n);
                 return true;
             }
-            brls::Application::pushActivity(new FileSelectView(game_, retro_console_id_));
+            if (hasRetroVariants_ && selectedVariantIdx_ < game_.variants.size()) {
+                Game vGame = catalog::retro::buildGameForVariant(game_, game_.variants[selectedVariantIdx_], retro_console_id_);
+                brls::Application::pushActivity(new FileSelectView(vGame, retro_console_id_));
+            } else {
+                brls::Application::pushActivity(new FileSelectView(game_, retro_console_id_));
+            }
             return true;
         });
     } else {
@@ -706,18 +791,30 @@ void GameDetailView::onContentAvailable() {
         }
 
         if (!retro_console_id_.empty()) {
-            // Retro games: one button. Folder, format and emulator are chosen by the console.
-            auto startDownload = [this]() {
-                ui::DownloadManager::instance().addDownload(game_, {}, -1, "", retro_console_id_);
+            Game targetGame = game_;
+            std::string filePath;
+            if (hasRetroVariants_ && selectedVariantIdx_ < game_.variants.size()) {
+                const auto& rv = game_.variants[selectedVariantIdx_];
+                targetGame = catalog::retro::buildGameForVariant(game_, rv, retro_console_id_);
+                filePath = rv.file_path;
+            }
+            const std::string installKey = targetGame.topic_id;
+            auto startDownload = [this, targetGame, filePath]() {
+                ui::DownloadManager::instance().addDownload(targetGame, {}, -1, filePath, retro_console_id_);
                 brls::sync([]() {
                     brls::Application::pushActivity(new ui::DownloadsView());
                 });
             };
-            if (!catalog::InstalledRetroGames::instance().isPresentOnCard(game_.topic_id)) {
+            const std::string presentKey = (hasRetroVariants_ && selectedVariantIdx_ < game_.variants.size())
+                ? catalog::InstalledRetroGames::instance().findInstalledVariantKey(game_, game_.variants[selectedVariantIdx_])
+                : (catalog::InstalledRetroGames::instance().isPresentOnCard(installKey)
+                    ? catalog::InstalledRetroGames::keyFor(installKey, targetGame.title)
+                    : std::string());
+            if (presentKey.empty()) {
                 startDownload();
                 return true;
             }
-            auto* dialog = new brls::Dialog(cleanTitle(game_.title) + "\n\n" + "app/retro/game_on_sd"_i18n);
+            auto* dialog = new brls::Dialog(cleanRetroTitle(targetGame.title) + "\n\n" + "app/retro/game_on_sd"_i18n);
             dialog->setCancelable(true);
             dialog->addButton("app/retro/btn_download_again"_i18n, startDownload);
             dialog->addButton("app/retro/btn_remove_from_sd"_i18n, [this]() {
@@ -732,6 +829,24 @@ void GameDetailView::onContentAvailable() {
         return true;
     });
     
+    if (btnVersion) {
+        if (hasRetroVariants_ && game_.variants.size() > 1) {
+            btnVersion->setVisibility(brls::Visibility::VISIBLE);
+            btnVersion->registerClickAction([this](brls::View*) {
+                RetroVariantPickerDialog::open(game_, retro_console_id_, selectedVariantIdx_, [this](size_t newIdx) {
+                    if (newIdx < game_.variants.size()) {
+                        selectedVariantIdx_ = newIdx;
+                        applySelectedRetroVariant();
+                    }
+                });
+                return true;
+            });
+            applySelectedRetroVariant();
+        } else {
+            btnVersion->setVisibility(brls::Visibility::GONE);
+        }
+    }
+
     btnFavorite->registerClickAction([this](brls::View* view) {
         catalog::FavoritesManager::instance().toggleFavorite(game_);
         updateFavoriteButton();
@@ -739,12 +854,17 @@ void GameDetailView::onContentAvailable() {
     });
     
     btnQr->registerClickAction([this](brls::View* view) {
-        if (game_.url.empty()) {
+        std::string activeUrl = game_.url;
+        if (hasRetroVariants_ && selectedVariantIdx_ < game_.variants.size() &&
+            !game_.variants[selectedVariantIdx_].url.empty()) {
+            activeUrl = game_.variants[selectedVariantIdx_].url;
+        }
+        if (activeUrl.empty()) {
             brls::Application::notify("app/detail/qr_no_url"_i18n);
             return true;
         }
 
-        QrDialog::open("app/detail/torrent_link_btn"_i18n, game_.url, "app/detail/qr_hint"_i18n);
+        QrDialog::open("app/detail/torrent_link_btn"_i18n, activeUrl, "app/detail/qr_hint"_i18n);
         return true;
     });
     
@@ -771,7 +891,7 @@ void GameDetailView::onContentAvailable() {
     // Update initial button state
     updateFavoriteButton();
 
-    ScrollAndFocusController* scrollController = new ScrollAndFocusController(scroll, btnDownload, btnFavorite, btnQr, btnModCd, btnModKit);
+    ScrollAndFocusController* scrollController = new ScrollAndFocusController(scroll, btnDownload, btnVersion, btnFavorite, btnQr, btnModCd, btnModKit);
     contentBox->addView(scrollController);
 
     // Configure scroll container navigation and actions to always allow returning to action buttons
@@ -1056,26 +1176,61 @@ void GameDetailView::applyInstalledState(const util::InstalledGameInfo& info, ui
     }
 }
 
+std::string GameDetailView::activeRetroInstallKey() const {
+    if (hasRetroVariants_ && selectedVariantIdx_ < game_.variants.size()) {
+        return catalog::retro::variantInstallKey(game_, game_.variants[selectedVariantIdx_]);
+    }
+    return game_.topic_id;
+}
+
+void GameDetailView::applySelectedRetroVariant() {
+    rebuildMetaBox();
+    if (btnVersion && hasRetroVariants_ && selectedVariantIdx_ < game_.variants.size()) {
+        const auto& rv = game_.variants[selectedVariantIdx_];
+        std::string shortLbl = rv.label.empty()
+            ? (rv.isTranslation() ? "app/retro/version_translation"_i18n
+               : (rv.isHack() ? "app/retro/version_hack"_i18n : "app/retro/version_original"_i18n))
+            : rv.label;
+        btnVersion->setText(brls::getStr("app/retro/version_btn_fmt",
+                                         shortLbl,
+                                         std::to_string(selectedVariantIdx_ + 1),
+                                         std::to_string(game_.variants.size())));
+    }
+    updateRetroDownloadButton();
+}
+
 void GameDetailView::updateRetroDownloadButton() {
     if (retro_console_id_.empty()) return;
-    if (catalog::InstalledRetroGames::instance().isPresentOnCard(game_.topic_id)) {
+    const bool onSd = (hasRetroVariants_ && selectedVariantIdx_ < game_.variants.size())
+        ? !catalog::InstalledRetroGames::instance().findInstalledVariantKey(game_, game_.variants[selectedVariantIdx_]).empty()
+        : catalog::InstalledRetroGames::instance().isVariantPresentOnCard(activeRetroInstallKey());
+    if (onSd) {
         btnDownload->setText("app/retro/detail_on_sd_btn"_i18n);
+        btnDownload->setStyle(&BUTTONSTYLE_INSTALLED);
     } else if (isRomsetGame(game_)) {
         btnDownload->setText("app/detail/download_romset_btn"_i18n);
+        btnDownload->setStyle(&brls::BUTTONSTYLE_PRIMARY);
     } else {
         btnDownload->setText("app/detail/download_btn"_i18n);
+        btnDownload->setStyle(&brls::BUTTONSTYLE_PRIMARY);
     }
 }
 
 void GameDetailView::confirmRetroRemoval() {
-    std::string title = cleanTitle(game_.title);
-    auto* confirm = new brls::Dialog(brls::getStr("app/retro/confirm_remove_from_sd", title));
+    std::string titleStr = cleanRetroTitle(game_.title);
+    const std::string activeTopic = activeRetroInstallKey();
+    std::string key = (hasRetroVariants_ && selectedVariantIdx_ < game_.variants.size())
+        ? catalog::InstalledRetroGames::instance().findInstalledVariantKey(game_, game_.variants[selectedVariantIdx_])
+        : std::string();
+    if (key.empty()) {
+        key = catalog::InstalledRetroGames::keyFor(activeTopic, game_.title);
+    }
+    auto* confirm = new brls::Dialog(brls::getStr("app/retro/confirm_remove_from_sd", titleStr));
     confirm->setCancelable(true);
-    confirm->addButton("app/retro/btn_remove_from_sd"_i18n, [this, title]() {
-        std::string key = catalog::InstalledRetroGames::keyFor(game_.topic_id, game_.title);
+    confirm->addButton("app/retro/btn_remove_from_sd"_i18n, [this, key, titleStr]() {
         std::string err;
         if (catalog::InstalledRetroGames::instance().uninstall(key, err)) {
-            brls::Application::notify(brls::getStr("app/retro/removed_from_sd", title));
+            brls::Application::notify(brls::getStr("app/retro/removed_from_sd", titleStr));
         } else {
             brls::Application::notify("app/retro/emu_delete_error"_i18n + err);
         }
@@ -1087,12 +1242,22 @@ void GameDetailView::confirmRetroRemoval() {
 
 void GameDetailView::updateNavigationRoutes() {
     brls::View* rightTarget = static_cast<brls::View*>(scroll);
+    const bool hasVersionBtn = (btnVersion && btnVersion->getVisibility() == brls::Visibility::VISIBLE);
 
-    btnDownload->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnFavorite);
-    btnFavorite->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
+    if (hasVersionBtn) {
+        btnDownload->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnVersion);
+        btnVersion->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
+        btnVersion->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnFavorite);
+        btnVersion->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightTarget);
+        btnFavorite->setCustomNavigationRoute(brls::FocusDirection::UP, btnVersion);
+        btnQr->setCustomNavigationRoute(brls::FocusDirection::UP, btnVersion);
+    } else {
+        btnDownload->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnFavorite);
+        btnFavorite->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
+        btnQr->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
+    }
     btnFavorite->setCustomNavigationRoute(brls::FocusDirection::RIGHT, btnQr);
     btnQr->setCustomNavigationRoute(brls::FocusDirection::LEFT, btnFavorite);
-    btnQr->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
     btnDownload->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightTarget);
     btnQr->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightTarget);
 

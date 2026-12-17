@@ -71,6 +71,7 @@ public:
     std::string getConsoleJsonPath(const std::string& console_id) const;
     std::string getConsoleBinPath(const std::string& console_id) const;
     std::string getConsoleDownloadUrl(const std::string& console_id) const;
+    std::string getConsoleV2DownloadUrl(const std::string& console_id) const;
 
     bool isConsoleCatalogCached(const std::string& console_id) const;
     int getCachedGameCount(const std::string& console_id);

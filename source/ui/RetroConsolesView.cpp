@@ -5,6 +5,7 @@
 #include "HubComponents.hpp"
 #include "HubGamePreviewCard.hpp"
 #include "RetroCatalogView.hpp"
+#include "RetroConsoleHubView.hpp"
 #include "RetroEmulatorsView.hpp"
 #include "RetroUpdateDialog.hpp"
 #include "SectionTabBar.hpp"
@@ -16,6 +17,7 @@
 #include "style/UiTokens.hpp"
 #include "../catalog/game_stats_manager.h"
 #include "../catalog/installed_retro_games.h"
+#include "../catalog/retro_catalog_normalizer.hpp"
 #include "../catalog/retro_emulator_manager.h"
 #include "../catalog/retro_layout.h"
 #include "../catalog/retro_readiness.h"
@@ -91,7 +93,7 @@ std::vector<Game> pickTopRetroPreview(std::vector<Game>& games) {
         c.hasCover = !g.cover.empty();
         c.isStandalone = !isRomsetGame(g);
         c.origIdx = i;
-        if (auto st = statsMgr.getConsoleStats(g.topic_id)) {
+        if (auto st = catalog::retro::aggregateRetroGameStats(g)) {
             c.downloads = st->downloads;
             c.seeds = st->seeds;
         }
@@ -548,7 +550,7 @@ void RetroPane::buildSidebar() {
                 c.color,
                 false,
                 [this, cid]() { selectItem(cid, false); },
-                [cInfo]() { brls::Application::pushActivity(new RetroCatalogView(cInfo)); },
+                [cInfo]() { brls::Application::pushActivity(new RetroConsoleHubView(cInfo)); },
                 [this, cid]() {
                     selectItem(cid, true);
                     if (auto it = sidebarRows_.find(cid); it != sidebarRows_.end() && it->second) {
@@ -849,7 +851,7 @@ void RetroPane::updateBanner(bool animateCrossfade) {
             }
         }
         content.ctaText = "app/collections/open_all"_i18n + "  \u2192";
-        content.onCta = [cInfo]() { brls::Application::pushActivity(new RetroCatalogView(cInfo)); };
+        content.onCta = [cInfo]() { brls::Application::pushActivity(new RetroConsoleHubView(cInfo)); };
         content.onBack = [this]() { returnFocusToSidebar(); };
     }
 
@@ -984,7 +986,7 @@ void RetroPane::rebuildPreviewCards(bool animateFade) {
                               "app/retro/not_cached_title"_i18n,
                               "app/retro/not_cached_sub"_i18n,
                               "app/retro/download_and_open"_i18n,
-                              [cInfo]() { brls::Application::pushActivity(new RetroCatalogView(cInfo)); });
+                              [cInfo]() { brls::Application::pushActivity(new RetroConsoleHubView(cInfo)); });
             empty->registerAction("hints/back"_i18n, brls::ControllerButton::BUTTON_B, [this](brls::View*) {
                 returnFocusToSidebar();
                 return true;
@@ -1020,7 +1022,7 @@ void RetroPane::rebuildPreviewCards(bool animateFade) {
 
             const auto& games = itPrev->second.topGames;
             for (size_t i = 0; i < games.size(); ++i) {
-                const bool onSd = catalog::InstalledRetroGames::instance().isInstalled(games[i].topic_id);
+                const bool onSd = catalog::InstalledRetroGames::instance().isAnyVariantInstalled(games[i]);
                 auto* card = new HubGamePreviewCard(
                     games[i],
                     static_cast<int>(i),

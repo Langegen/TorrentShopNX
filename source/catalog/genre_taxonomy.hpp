@@ -118,7 +118,12 @@ inline std::vector<std::string> mapRawTokenToCanonical(const std::string& raw) {
         {"actions", {"action"}},
         {"actionь", {"action"}},
         {"экшен", {"action"}},
+        {"экшены", {"action"}},
         {"экшн", {"action"}},
+        {"3d action", {"action"}},
+        {"2d action", {"action"}},
+        {"tactical espionage action", {"action", "stealth"}},
+        {"tactical espionage", {"action", "stealth"}},
         {"action-adventure", {"action", "adventure"}},
         {"action adventure", {"action", "adventure"}},
         {"action adventure > survival", {"action", "adventure"}},
@@ -129,6 +134,8 @@ inline std::vector<std::string> mapRawTokenToCanonical(const std::string& raw) {
         {"slasher", {"action"}},
         {"musou", {"action"}},
         {"beat 'em up", {"action"}},
+        {"beat-'em-up", {"action"}},
+        {"beat-em-up", {"action"}},
         {"beatemup", {"action"}},
         {"beatmeup", {"action"}},
         {"beat em up", {"action"}},
@@ -155,7 +162,11 @@ inline std::vector<std::string> mapRawTokenToCanonical(const std::string& raw) {
         {"platforer", {"platformer"}},
         {"platfomer", {"platformer"}},
         {"platfromer", {"platformer"}},
+        {"platform", {"platformer"}},
         {"платформер", {"platformer"}},
+        {"платформеры", {"platformer"}},
+        {"бродилка", {"platformer"}},
+        {"2d platformer", {"platformer"}},
         {"3d platformer", {"platformer"}},
         {"3d platformerm", {"platformer"}},
         {"platformer action", {"platformer", "action"}},
@@ -164,6 +175,8 @@ inline std::vector<std::string> mapRawTokenToCanonical(const std::string& raw) {
         // Arcade
         {"arcade", {"arcade"}},
         {"аркада", {"arcade"}},
+        {"аркады", {"arcade"}},
+        {"аркадный", {"arcade"}},
         {"arkanoid", {"arcade"}},
         {"pinball", {"arcade"}},
         {"clicker", {"arcade"}},
@@ -172,6 +185,12 @@ inline std::vector<std::string> mapRawTokenToCanonical(const std::string& raw) {
         {"puzzle", {"puzzle"}},
         {"puzze", {"puzzle"}},
         {"пазл", {"puzzle"}},
+        {"пазлы", {"puzzle"}},
+        {"головоломка", {"puzzle"}},
+        {"головоломки", {"puzzle"}},
+        {"викторина", {"puzzle"}},
+        {"логическая", {"puzzle"}},
+        {"trivia", {"puzzle"}},
         {"sokoban", {"puzzle"}},
 
         // Hidden Objects
@@ -186,10 +205,16 @@ inline std::vector<std::string> mapRawTokenToCanonical(const std::string& raw) {
         {"role play", {"rpg"}},
         {"rpg", {"rpg"}},
         {"action rpg", {"rpg", "action"}},
+        {"action-rpg", {"rpg", "action"}},
+        {"arpg", {"rpg", "action"}},
+        {"tactical rpg", {"rpg", "strategy"}},
+        {"srpg", {"rpg", "strategy"}},
+        {"trpg", {"rpg", "strategy"}},
         {"jrpg", {"rpg"}},
         {"jrole-playing", {"rpg"}},
         {"ролевая", {"rpg"}},
         {"ролевая игра", {"rpg"}},
+        {"ролевые", {"rpg"}},
         {"dungeon crawler", {"rpg"}},
 
         // Strategy & Tactics
@@ -222,15 +247,27 @@ inline std::vector<std::string> mapRawTokenToCanonical(const std::string& raw) {
         // Shooter & FPS
         {"shooter", {"shooter"}},
         {"шутер", {"shooter"}},
+        {"шутеры", {"shooter"}},
+        {"стрелялка", {"shooter"}},
         {"шутер от первого лица", {"shooter"}},
         {"first-person shooter", {"shooter"}},
         {"first person shooter", {"shooter"}},
+        {"modern first-person shooter", {"shooter"}},
+        {"third-person shooter", {"shooter"}},
+        {"third-person", {"shooter"}},
         {"first-person", {"shooter"}},
         {"first person", {"shooter"}},
         {"fps", {"shooter"}},
+        {"tps", {"shooter"}},
+        {"rail", {"shooter"}},
+        {"rail shooter", {"shooter"}},
+        {"light gun", {"shooter"}},
         {"shoot'em up", {"shooter"}},
+        {"shoot-'em-up", {"shooter"}},
+        {"shoot-em-up", {"shooter"}},
         {"shootemup", {"shooter"}},
         {"shoot 'em up", {"shooter"}},
+        {"shmup", {"shooter"}},
         {"bullet hell", {"shooter"}},
         {"run & gun", {"shooter"}},
         {"run'n'gun", {"shooter"}},
@@ -240,12 +277,19 @@ inline std::vector<std::string> mapRawTokenToCanonical(const std::string& raw) {
 
         // Fighting
         {"fighting", {"fighting"}},
+        {"2d fighting", {"fighting"}},
+        {"3d fighting", {"fighting"}},
         {"файтинг", {"fighting"}},
+        {"файтинги", {"fighting"}},
+        {"драки", {"fighting"}},
 
         // Horror
         {"horror", {"horror"}},
         {"хоррор", {"horror"}},
+        {"хорроры", {"horror"}},
         {"survival horror", {"horror"}},
+        {"survivor horror", {"horror"}},
+        {"horor-survival", {"horror"}},
         {"survival-horror", {"horror"}},
         {"survival", {"horror"}},
 
@@ -295,6 +339,10 @@ inline std::vector<std::string> mapRawTokenToCanonical(const std::string& raw) {
         {"racnig", {"racing"}},
         {"гонки", {"racing"}},
         {"гонка", {"racing"}},
+        {"автосимулятор", {"racing"}},
+        {"kart", {"racing"}},
+        {"rally", {"racing"}},
+        {"arcade rally", {"racing", "arcade"}},
         {"moto", {"racing"}},
         {"bike", {"racing"}},
         {"driving", {"racing"}},
@@ -304,7 +352,9 @@ inline std::vector<std::string> mapRawTokenToCanonical(const std::string& raw) {
         {"musical", {"music"}},
         {"музыка", {"music"}},
         {"rhythm", {"music"}},
+        {"ритм", {"music"}},
         {"ритм-игра", {"music"}},
+        {"dance", {"music", "party"}},
         {"karaoke", {"music"}},
 
         // Party & Multiplayer
@@ -319,6 +369,18 @@ inline std::vector<std::string> mapRawTokenToCanonical(const std::string& raw) {
         {"sport", {"sports"}},
         {"sports", {"sports"}},
         {"спорт", {"sports"}},
+        {"футбол", {"sports"}},
+        {"баскетбол", {"sports"}},
+        {"хоккей", {"sports"}},
+        {"теннис", {"sports"}},
+        {"бокс", {"sports"}},
+        {"рестлинг", {"sports"}},
+        {"wrestling", {"sports"}},
+        {"football", {"sports"}},
+        {"soccer", {"sports"}},
+        {"basketball", {"sports"}},
+        {"baseball", {"sports"}},
+        {"golf", {"sports"}},
         {"fitness", {"sports"}},
         {"training", {"sports"}},
 
@@ -470,6 +532,15 @@ struct DisplayGenreBadge {
     bool isCanonical = false;
 };
 
+inline bool isIgnoredGenreNoiseToken(const std::string& token) {
+    static const std::unordered_set<std::string> kIgnored = {
+        "all", "все жанры", "различные", "много", "unknown", "неизвестно",
+        "general", "2d", "3d", "modern", "classic", "console", "consoles",
+        "и т.д.", "etc", "other", "misc", "разное", "iso", "cso", "chd"
+    };
+    return kIgnored.count(toLowerUtf8(trimString(token))) > 0;
+}
+
 inline std::vector<DisplayGenreBadge> getDisplayGenreBadgeItems(const std::string& rawGenre) {
     if (rawGenre.empty()) return {};
 
@@ -479,7 +550,7 @@ inline std::vector<DisplayGenreBadge> getDisplayGenreBadgeItems(const std::strin
     std::string cur;
     auto processToken = [&](const std::string& t) {
         std::string trimmed = trimString(t);
-        if (trimmed.empty()) return;
+        if (trimmed.empty() || isIgnoredGenreNoiseToken(trimmed)) return;
 
         auto canonicals = mapRawTokenToCanonical(trimmed);
         if (!canonicals.empty()) {
@@ -497,11 +568,16 @@ inline std::vector<DisplayGenreBadge> getDisplayGenreBadgeItems(const std::strin
         }
     };
 
-    if (!mapRawTokenToCanonical(rawGenre).empty()) {
+    const std::string sepNorm = normalizeGenreSeparators(rawGenre);
+    const bool hasListDelimiter =
+        sepNorm.find(',') != std::string::npos ||
+        sepNorm.find(';') != std::string::npos ||
+        sepNorm.find('|') != std::string::npos;
+    if (!hasListDelimiter && !mapRawTokenToCanonical(rawGenre).empty()) {
         processToken(rawGenre);
         return badges;
     }
-    for (char c : normalizeGenreSeparators(rawGenre)) {
+    for (char c : sepNorm) {
         if (c == ',' || c == '/' || c == ';' || c == '|') {
             processToken(cur);
             cur.clear();

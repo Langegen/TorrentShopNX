@@ -837,6 +837,19 @@ static void fileCopyWorker(std::shared_ptr<datasource::IDataSource> source,
         }
     } else if (file_index >= 0 && !is_homebrew) {
         target_indices.push_back(resolveIndexByName(file_index));
+    } else if (retro_info && !forced_stream_name.empty()) {
+        std::vector<catalog::retro::TorrentFileRef> allRefs;
+        allRefs.reserve(files.size());
+        for (const auto& f : files) {
+            allRefs.push_back({f.index, f.name, static_cast<uint64_t>(f.size)});
+        }
+        target_indices = catalog::retro::resolveVariantTorrentFiles(allRefs, forced_stream_name);
+        if (target_indices.empty()) {
+            st->failed = true;
+            st->error = brls::getStr("app/retro/error_file_not_in_romset");
+            util::logLine("download: variant file_path not found in romset: " + forced_stream_name);
+            return;
+        }
     } else {
         // Все файлы раздачи
         target_indices.reserve(files.size());
@@ -1688,12 +1701,22 @@ static void fileCopyWorker(std::shared_ptr<datasource::IDataSource> source,
             if (!fin.written.empty()) {
                 auto& installed = catalog::InstalledRetroGames::instance();
                 catalog::InstalledRetroGame g;
-                // Picked files of a release come as "<topic>_<file>" / "<topic>_romset": one entry per release.
-                const std::string release_topic = topic_id.substr(0, topic_id.find('_'));
+                // Keep variant keys ("rv_<topic>_<hash>") intact; legacy picked files "<topic>_<file>" strip at '_'.
+                const std::string release_topic = (topic_id.rfind("rv_", 0) == 0)
+                    ? topic_id
+                    : topic_id.substr(0, topic_id.find('_'));
                 g.key = catalog::InstalledRetroGames::keyFor(release_topic, release_title);
                 installed.load(g.key, g);
                 g.key = catalog::InstalledRetroGames::keyFor(release_topic, release_title);
                 g.topic_id = release_topic;
+                if (release_topic.rfind("rv_", 0) == 0) {
+                    g.variant_id = release_topic;
+                    size_t ob = release_title.rfind('[');
+                    size_t cb = (ob != std::string::npos) ? release_title.find(']', ob + 1) : std::string::npos;
+                    if (ob != std::string::npos && cb != std::string::npos && cb > ob + 1) {
+                        g.variant_label = release_title.substr(ob + 1, cb - ob - 1);
+                    }
+                }
                 g.title = cleanTitle(release_title);
                 g.console_id = retro_console_id;
                 g.installed_at = std::time(nullptr);
