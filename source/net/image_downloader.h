@@ -59,6 +59,12 @@ public:
     /// Возобновить приём задач
     void resume();
 
+    /// Pause/resume image fetching on OS focus loss/regain (e.g. HOME menu / sleep).
+    void setFocusPaused(bool paused);
+
+    /// Clear per-host cooldowns (e.g. on wake from sleep or mirror preference change).
+    void clearHostCooldowns();
+
     /// Обновить текущую позицию фокуса для приоритизации очереди обложек
     void setFocusedPosition(int row, int col);
 
@@ -128,8 +134,15 @@ private:
     std::mutex diskMutex_;
     std::condition_variable diskCv_;
 
+    bool isPaused() const {
+        return focusPaused_.load(std::memory_order_acquire) ||
+               pauseCount_.load(std::memory_order_acquire) > 0;
+    }
+
     std::atomic<bool> running_{false};
-    std::atomic<bool> paused_{false};
+    std::atomic<int> pauseCount_{0};
+    std::atomic<bool> focusPaused_{false};
+    std::atomic<uint64_t> focusGen_{0};
     std::atomic<size_t> activeHttpFetches_{0};
     std::atomic<int> currentFocusedRow_{-1};
     std::atomic<int> currentFocusedCol_{-1};

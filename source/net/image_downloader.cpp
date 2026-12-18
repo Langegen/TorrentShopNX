@@ -1,6 +1,7 @@
 #include "image_downloader.h"
 #include "http_client.h"
 #include "http_body_summary.hpp"
+#include "../catalog/catalog_fallback.hpp"
 #include "../config/config.h"
 #include "../utils/log.h"
 #include "../utils/perf_stats.h"
@@ -144,7 +145,8 @@ void ImageDownloader::stop() {
         std::lock_guard<std::mutex> lock(queueMutex_);
         if (!running_.load()) return;
         running_.store(false);
-        paused_.store(false);
+        pauseCount_.store(0, std::memory_order_release);
+        focusPaused_.store(false, std::memory_order_release);
         tasks_.clear();
     }
     {
@@ -167,23 +169,67 @@ void ImageDownloader::stop() {
 }
 
 void ImageDownloader::pause() {
+    int prev = 0;
     {
         std::lock_guard<std::mutex> lock(queueMutex_);
-        if (!running_.load() || paused_.load()) return;
-        paused_.store(true);
+        if (!running_.load()) return;
+        prev = pauseCount_.fetch_add(1, std::memory_order_acq_rel);
+    }
+    {
+        std::lock_guard<std::mutex> dlock(diskMutex_);
     }
     cv_.notify_all();
-    util::logLine("ImageDownloader: paused");
+    diskCv_.notify_all();
+    if (prev == 0) {
+        util::logLine("ImageDownloader: paused");
+    }
 }
 
 void ImageDownloader::resume() {
+    int prev = 0;
     {
         std::lock_guard<std::mutex> lock(queueMutex_);
-        if (!running_.load() || !paused_.load()) return;
-        paused_.store(false);
+        if (!running_.load()) return;
+        prev = pauseCount_.load(std::memory_order_acquire);
+        while (prev > 0 && !pauseCount_.compare_exchange_weak(prev, prev - 1, std::memory_order_acq_rel)) {
+        }
+    }
+    {
+        std::lock_guard<std::mutex> dlock(diskMutex_);
     }
     cv_.notify_all();
-    util::logLine("ImageDownloader: resumed");
+    diskCv_.notify_all();
+    if (prev == 1) {
+        util::logLine("ImageDownloader: resumed");
+    }
+}
+
+void ImageDownloader::setFocusPaused(bool paused) {
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(queueMutex_);
+        const bool was = focusPaused_.exchange(paused, std::memory_order_acq_rel);
+        changed = (was != paused);
+        if (changed) {
+            focusGen_.fetch_add(1, std::memory_order_acq_rel);
+        }
+    }
+    if (!paused && changed) {
+        hostCooldowns_.clear();
+    }
+    {
+        std::lock_guard<std::mutex> dlock(diskMutex_);
+    }
+    cv_.notify_all();
+    diskCv_.notify_all();
+    if (changed) {
+        util::logLine(paused ? "ImageDownloader: focus paused" : "ImageDownloader: focus resumed");
+    }
+}
+
+void ImageDownloader::clearHostCooldowns() {
+    hostCooldowns_.clear();
+    cv_.notify_all();
 }
 
 static bool isKnownBlockedHost(const std::string& host) {
@@ -640,10 +686,11 @@ void ImageDownloader::diskWorkerLoop() {
         {
             std::unique_lock<std::mutex> dlock(diskMutex_);
             diskCv_.wait(dlock, [this]() {
-                return !running_.load() || g_appExiting.load() || !diskTasks_.empty();
+                return !running_.load() || g_appExiting.load() ||
+                       (!isPaused() && !diskTasks_.empty());
             });
             if (!running_.load() || g_appExiting.load()) break;
-            if (diskTasks_.empty()) continue;
+            if (isPaused() || diskTasks_.empty()) continue;
 
             // Pick the first still-valid task (inserted in priority order).
             bool got = false;
@@ -674,6 +721,7 @@ void ImageDownloader::workerLoop() {
     net::HttpClient http;
     http.setKeepAlive(true);
     http.setMaxResponseBytes(kMaxImagePayloadBytes);
+    http.setCancelFlag(&focusPaused_);
 
     while (running_.load() && !g_appExiting.load()) {
         ImageTask task;
@@ -681,13 +729,13 @@ void ImageDownloader::workerLoop() {
         {
             std::unique_lock<std::mutex> lock(queueMutex_);
             while (running_.load() && !g_appExiting.load()) {
-                if (paused_.load() || tasks_.empty()) {
+                if (isPaused() || tasks_.empty()) {
                     cv_.wait(lock, [this]() {
                         return !running_.load() || g_appExiting.load() ||
-                               (!paused_.load() && !tasks_.empty());
+                               (!isPaused() && !tasks_.empty());
                     });
                     if (!running_.load() || g_appExiting.load()) break;
-                    if (paused_.load() || tasks_.empty()) continue;
+                    if (isPaused() || tasks_.empty()) continue;
                 }
 
                 // Limit concurrent HTTP cover fetches to 2 while a game download is active.
@@ -698,7 +746,7 @@ void ImageDownloader::workerLoop() {
                     lock.lock();
 
                     if (!running_.load() || g_appExiting.load()) break;
-                    if (paused_.load() || tasks_.empty()) continue;
+                    if (isPaused() || tasks_.empty()) continue;
                     if (downloadActive && activeHttpFetches_.load(std::memory_order_relaxed) >= 2) {
                         cv_.wait_for(lock, std::chrono::milliseconds(100));
                         continue;
@@ -829,9 +877,21 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
     int timeoutSec = task.fullSize ? (dlActive ? 20 : 15) : (dlActive ? 8 : 6);
 
     http.setTimeout(timeoutSec);
+    const uint64_t focusGenBefore = focusGen_.load(std::memory_order_acquire);
     auto res = http.httpGet(task.url);
 
     if (g_appExiting.load()) return;
+
+    if (focusPaused_.load(std::memory_order_acquire) ||
+        focusGen_.load(std::memory_order_acquire) != focusGenBefore) {
+        if (res.status_code != 200 || res.body.empty() ||
+            focusPaused_.load(std::memory_order_acquire)) {
+            if (task.token && *task.token) {
+                enqueueNetworkTask(std::move(task));
+            }
+            return;
+        }
+    }
 
     if (res.status_code == 200 && !res.body.empty()) {
         std::string bodyToDisplay = std::move(res.body);
@@ -846,6 +906,9 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
             if (!infoOk) {
                 util::logLine("ImageDownloader: invalid image payload (HTTP 200, bytes=" +
                               std::to_string(bodyToDisplay.size()) + ") url=" + task.url);
+                if (!host.empty()) {
+                    markHostFailed(host);
+                }
             } else {
                 util::logLine("ImageDownloader: skipping oversized image (" +
                               std::to_string(infoW) + "x" + std::to_string(infoH) +
@@ -996,6 +1059,7 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
             if (!host.empty()) {
                 markHostSuccess(host);
             }
+            catalog::recordMirrorSuccess(task.url);
             perf::imageLoaded(msSince(task.enqueuedAt), false);
             uploadRgbaToImage(task, rgba, dw, dh);
         } else {
@@ -1025,11 +1089,15 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
             }
         } else if (res.status_code == 0 && !host.empty()) {
             markHostFailed(host);
+        } else if (isHostLevelImageHttpFailure(res.status_code) && !host.empty()) {
+            markHostFailed(host);
         }
 
         // Switch right away when another mirror/fallback host is available.
-        const bool requireDifferentHost = (res.status_code == 0 || res.status_code == 429 || res.status_code == 503);
-        if (shouldImmediatelyFallbackImageHttp(res.status_code) &&
+        const bool requireDifferentHost = (res.status_code == 0 || res.status_code == 429 ||
+                                           res.status_code == 503 || isHostLevelImageHttpFailure(res.status_code));
+        if ((shouldImmediatelyFallbackImageHttp(res.status_code) ||
+             isHostLevelImageHttpFailure(res.status_code)) &&
             tryAdvanceFallback(task, res.status_code, requireDifferentHost)) {
             if (!task.token || !*task.token) return;
             util::logLine("ImageDownloader: switching to fallback " + task.url);

@@ -2140,7 +2140,14 @@ inline void setImageFromHTTPSWithFallbacks(brls::Image* img, const std::string& 
     }
 
     // Catalog covers: mirror chain between GitHub, jsDelivr CDN, and GitLab
-    auto coverMirrors = net::catalogCoverFallbacks(normUrl, catalog::shouldPreferJsDelivr());
+    net::CoverMirrorOrder coverOrder = net::CoverMirrorOrder::Default;
+    switch (catalog::effectiveCoverMirrorOrder()) {
+        case catalog::MirrorPreference::JsDelivr:     coverOrder = net::CoverMirrorOrder::JsDelivr; break;
+        case catalog::MirrorPreference::GitHub:       coverOrder = net::CoverMirrorOrder::GitHub; break;
+        case catalog::MirrorPreference::GitLabMirror: coverOrder = net::CoverMirrorOrder::GitLab; break;
+        case catalog::MirrorPreference::Auto:         coverOrder = net::CoverMirrorOrder::Default; break;
+    }
+    auto coverMirrors = net::catalogCoverFallbacks(normUrl, coverOrder);
     if (!coverMirrors.empty()) {
         if (fallbackChain.empty()) {
             primaryUrl = normalizeImageUrl(coverMirrors.front());

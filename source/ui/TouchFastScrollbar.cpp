@@ -96,13 +96,30 @@ TouchFastScrollbar::TouchFastScrollbar(brls::RecyclerFrame* recycler, BadgeProvi
                 setDragging(false);
             }
         }));
+
+    focusSub_ = brls::Application::getWindowFocusChangedEvent()->subscribe([this](bool focused) {
+        if (!focused) {
+            setDragging(false);
+        }
+    });
+    focusSubValid_ = true;
 }
 
 TouchFastScrollbar::~TouchFastScrollbar() {
+    if (focusSubValid_) {
+        brls::Application::getWindowFocusChangedEvent()->unsubscribe(focusSub_);
+        focusSubValid_ = false;
+    }
+    dragging_ = false;
     if (imagesPaused_) {
         net::ImageDownloader::instance().resume();
         imagesPaused_ = false;
     }
+}
+
+void TouchFastScrollbar::willDisappear(bool resetState) {
+    brls::Box::willDisappear(resetState);
+    setDragging(false);
 }
 
 void TouchFastScrollbar::setBadgeProvider(BadgeProvider provider) {

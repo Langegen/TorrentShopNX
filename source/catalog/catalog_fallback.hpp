@@ -120,6 +120,21 @@ inline bool shouldPreferJsDelivr() {
     return winner == detail::MirrorHostKind::None && getPreferChinaMirrors();
 }
 
+inline MirrorPreference effectiveCoverMirrorOrder() {
+    const auto pref = getMirrorPreference();
+    if (pref != MirrorPreference::Auto) return pref;
+    const auto winner = static_cast<detail::MirrorHostKind>(
+        detail::sessionWinnerStorage().load(std::memory_order_relaxed));
+    switch (winner) {
+        case detail::MirrorHostKind::JsDelivr: return MirrorPreference::JsDelivr;
+        case detail::MirrorHostKind::GitHub:   return MirrorPreference::GitHub;
+        case detail::MirrorHostKind::GitLab:
+        case detail::MirrorHostKind::GitVerse: return MirrorPreference::GitLabMirror;
+        case detail::MirrorHostKind::None:     break;
+    }
+    return getPreferChinaMirrors() ? MirrorPreference::JsDelivr : MirrorPreference::Auto;
+}
+
 inline std::vector<std::string> toJsDelivrUrls(const std::string& rawGithubUrl) {
     constexpr std::string_view kPrefix = "https://raw.githubusercontent.com/";
     if (rawGithubUrl.rfind(kPrefix, 0) != 0) return {};

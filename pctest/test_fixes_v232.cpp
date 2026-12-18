@@ -98,6 +98,100 @@ int main() {
         tracker.markSuccess("i5.imageban.ru");
         assert(!tracker.isInCooldown("i5.imageban.ru", t0 + std::chrono::seconds(4501), hard, until));
 
+        // Wave deduplication: 4 concurrent failures within the active cooldown window
+        // must coalesce to 1 failure (cannot jump straight to the 1-hour hard ban).
+        const auto tw = t0 + std::chrono::seconds(5000);
+        auto w1a = tracker.markFailed("fastly.jsdelivr.net", tw);
+        assert(w1a.consecutiveFails == 1 && w1a.cooldownSec == 2);
+        auto w1b = tracker.markFailed("fastly.jsdelivr.net", tw + std::chrono::milliseconds(100));
+        auto w1c = tracker.markFailed("fastly.jsdelivr.net", tw + std::chrono::milliseconds(200));
+        auto w1d = tracker.markFailed("fastly.jsdelivr.net", tw + std::chrono::milliseconds(300));
+        assert(w1b.consecutiveFails == 1 && w1c.consecutiveFails == 1 && w1d.consecutiveFails == 1);
+        assert(tracker.isInCooldown("fastly.jsdelivr.net", tw + std::chrono::seconds(1), hard, until));
+        assert(!hard);
+
+        // Distinct waves after each cooldown expiry escalate 1 (2s) -> 2 (3s) -> 3 (3600s)
+        auto w2 = tracker.markFailed("fastly.jsdelivr.net", tw + std::chrono::seconds(3));
+        assert(w2.consecutiveFails == 2 && w2.cooldownSec == 3);
+        auto w3 = tracker.markFailed("fastly.jsdelivr.net", tw + std::chrono::seconds(7));
+        assert(w3.consecutiveFails == 3 && w3.cooldownSec == 3600);
+        assert(tracker.isInCooldown("fastly.jsdelivr.net", tw + std::chrono::seconds(100), hard, until));
+        assert(hard);
+
+        // clear() clears both soft and hard cooldowns immediately
+        tracker.markFailed("cdn.jsdelivr.net", tw);
+        tracker.clear();
+        assert(!tracker.isInCooldown("fastly.jsdelivr.net", tw + std::chrono::seconds(101), hard, until));
+        assert(!tracker.isInCooldown("cdn.jsdelivr.net", tw + std::chrono::seconds(1), hard, until));
+
+        // Host-level HTTP failures (403/502/504)
+        assert(net::isHostLevelImageHttpFailure(403));
+        assert(net::isHostLevelImageHttpFailure(502));
+        assert(net::isHostLevelImageHttpFailure(504));
+        assert(!net::isHostLevelImageHttpFailure(200));
+        assert(!net::isHostLevelImageHttpFailure(400));
+        assert(!net::isHostLevelImageHttpFailure(404));
+        assert(!net::isHostLevelImageHttpFailure(410));
+        assert(!net::isHostLevelImageHttpFailure(429));
+        assert(!net::isHostLevelImageHttpFailure(500));
+        assert(!net::isHostLevelImageHttpFailure(503));
+        assert(!net::isHostLevelImageHttpFailure(0));
+
+        // CoverMirrorOrder ordering for Switch & Retro covers
+        {
+            const std::string swCover =
+                "https://raw.githubusercontent.com/Langegen/switch-game-collection/main/covers/6953089.jpg";
+            const std::string swGl =
+                "https://gitlab.com/i3sey/catalog-data/-/raw/main/covers/switch/6953089.jpg";
+            const std::string swFj =
+                "https://fastly.jsdelivr.net/gh/Langegen/switch-game-collection@main/covers/6953089.jpg";
+            const std::string swCj =
+                "https://cdn.jsdelivr.net/gh/Langegen/switch-game-collection@main/covers/6953089.jpg";
+
+            auto ordGl = net::catalogCoverFallbacks(swCover, net::CoverMirrorOrder::GitLab);
+            assert(ordGl.size() == 4 && ordGl[0] == swGl && ordGl[1] == swCover && ordGl[2] == swFj && ordGl[3] == swCj);
+
+            auto ordGh = net::catalogCoverFallbacks(swGl, net::CoverMirrorOrder::GitHub);
+            assert(ordGh.size() == 4 && ordGh[0] == swCover && ordGh[1] == swGl && ordGh[2] == swFj && ordGh[3] == swCj);
+
+            auto ordJs = net::catalogCoverFallbacks(swCover, net::CoverMirrorOrder::JsDelivr);
+            assert(ordJs.size() == 4 && ordJs[0] == swFj && ordJs[1] == swCj && ordJs[2] == swCover && ordJs[3] == swGl);
+
+            auto ordDef = net::catalogCoverFallbacks(swCover, net::CoverMirrorOrder::Default);
+            assert(ordDef.size() == 4 && ordDef[0] == swCover && ordDef[1] == swGl && ordDef[2] == swFj && ordDef[3] == swCj);
+
+            const std::string retroCover =
+                "https://raw.githubusercontent.com/Langegen/console-games/main/covers/ps1/game_1.jpg";
+            const std::string retroGl =
+                "https://gitlab.com/i3sey/catalog-data/-/raw/main/retro/covers/ps1/game_1.jpg";
+            auto retroOrdGl = net::catalogCoverFallbacks(retroCover, net::CoverMirrorOrder::GitLab);
+            assert(retroOrdGl.size() == 4 && retroOrdGl[0] == retroGl && retroOrdGl[1] == retroCover);
+        }
+
+        // Session-sticky catalog::effectiveCoverMirrorOrder()
+        {
+            catalog::resetMirrorSessionState();
+            catalog::setMirrorPreference(catalog::MirrorPreference::GitLabMirror);
+            catalog::setPreferChinaMirrors(true);
+            assert(catalog::effectiveCoverMirrorOrder() == catalog::MirrorPreference::GitLabMirror);
+
+            catalog::setMirrorPreference(catalog::MirrorPreference::GitHub);
+            assert(catalog::effectiveCoverMirrorOrder() == catalog::MirrorPreference::GitHub);
+
+            catalog::setMirrorPreference(catalog::MirrorPreference::Auto);
+            assert(catalog::effectiveCoverMirrorOrder() == catalog::MirrorPreference::JsDelivr);
+
+            catalog::recordMirrorSuccess("https://gitlab.com/i3sey/catalog-data/-/raw/main/covers/switch/6953089.jpg");
+            assert(catalog::effectiveCoverMirrorOrder() == catalog::MirrorPreference::GitLabMirror);
+
+            catalog::recordMirrorSuccess("https://raw.githubusercontent.com/Langegen/switch-game-collection/main/covers/6953089.jpg");
+            assert(catalog::effectiveCoverMirrorOrder() == catalog::MirrorPreference::GitHub);
+
+            catalog::setPreferChinaMirrors(false);
+            catalog::resetMirrorSessionState();
+            assert(catalog::effectiveCoverMirrorOrder() == catalog::MirrorPreference::Auto);
+        }
+
         assert(net::isNonTransientImageCurlError(6));   // CURLE_COULDNT_RESOLVE_HOST
         assert(net::isNonTransientImageCurlError(35));  // CURLE_SSL_CONNECT_ERROR
         assert(net::isNonTransientImageCurlError(60));  // CURLE_PEER_FAILED_VERIFICATION

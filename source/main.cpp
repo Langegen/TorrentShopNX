@@ -658,8 +658,12 @@ int main(int argc, char** argv) {
             perf::resetFrameTimer();
             if (!focused) {
                 util::logLine("main: focus lost (console going to sleep / minimized)");
+                net::ImageDownloader::instance().setFocusPaused(true);
             } else {
                 util::logLine("main: focus regained (console waking up)");
+                util::ScreenSleepManager::instance().resetActivity();
+                net::ImageDownloader::instance().clearHostCooldowns();
+                net::ImageDownloader::instance().setFocusPaused(false);
             }
         });
     }
@@ -741,6 +745,12 @@ int main(int argc, char** argv) {
     util::ScreenSleepManager::instance().init();
 
     util::logLine("main: entering mainLoop");
+    if (!checkAppletMode()) {
+        uiwd::setOsFocusCallback([](bool inFocus) {
+            if (g_appExiting.load()) return;
+            net::ImageDownloader::instance().setFocusPaused(!inFocus);
+        });
+    }
     uiwd::start();
     // Execute Borealis main loop
     try {
@@ -790,6 +800,7 @@ int main(int argc, char** argv) {
 
     util::logLine("main: mainLoop exited, starting shutdown sequence");
     bool cleanShutdown = true;
+    uiwd::setOsFocusCallback(nullptr);
     uiwd::stop();
     util::ScreenSleepManager::instance().shutdown();
     ui::bugreport::shutdownShareServer();

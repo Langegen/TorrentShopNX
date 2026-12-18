@@ -87,7 +87,14 @@ inline std::string urlEncodeForQuery(std::string_view value) {
     return encoded;
 }
 
-inline std::vector<std::string> catalogCoverFallbacks(const std::string& url, bool preferJsDelivr = false) {
+enum class CoverMirrorOrder {
+    Default = 0,
+    JsDelivr = 1,
+    GitHub = 2,
+    GitLab = 3,
+};
+
+inline std::vector<std::string> catalogCoverFallbacks(const std::string& url, CoverMirrorOrder order) {
     struct CoverMirrors {
         const char* gitlabPrefix;
         const char* githubPrefix;
@@ -128,11 +135,21 @@ inline std::vector<std::string> catalogCoverFallbacks(const std::string& url, bo
         else if (url.rfind(cj, 0) == 0 && url.size() > cj.size()) rel = url.substr(cj.size());
         if (rel.empty()) continue;
 
-        if (preferJsDelivr) {
+        if (order == CoverMirrorOrder::JsDelivr) {
             appendUnique(out, fj + rel);
             appendUnique(out, cj + rel);
             appendUnique(out, gh + rel);
             appendUnique(out, gl + rel);
+        } else if (order == CoverMirrorOrder::GitLab) {
+            appendUnique(out, gl + rel);
+            appendUnique(out, gh + rel);
+            appendUnique(out, fj + rel);
+            appendUnique(out, cj + rel);
+        } else if (order == CoverMirrorOrder::GitHub) {
+            appendUnique(out, gh + rel);
+            appendUnique(out, gl + rel);
+            appendUnique(out, fj + rel);
+            appendUnique(out, cj + rel);
         } else {
             appendUnique(out, url);
             if (url.rfind(gl, 0) == 0) {
@@ -166,7 +183,7 @@ inline std::vector<std::string> catalogCoverFallbacks(const std::string& url, bo
                 const std::string slug = owner + "/" + repo + "@" + tail.substr(0, s3) + "/" + tail.substr(s3 + 1);
                 const std::string fj = "https://fastly.jsdelivr.net/gh/" + slug;
                 const std::string cj = "https://cdn.jsdelivr.net/gh/" + slug;
-                if (preferJsDelivr) {
+                if (order == CoverMirrorOrder::JsDelivr) {
                     appendUnique(out, fj);
                     appendUnique(out, cj);
                     appendUnique(out, url);
@@ -190,6 +207,10 @@ inline std::vector<std::string> catalogCoverFallbacks(const std::string& url, bo
     }
 
     return out;
+}
+
+inline std::vector<std::string> catalogCoverFallbacks(const std::string& url, bool preferJsDelivr = false) {
+    return catalogCoverFallbacks(url, preferJsDelivr ? CoverMirrorOrder::JsDelivr : CoverMirrorOrder::Default);
 }
 
 inline std::string catalogCoverFallback(const std::string& url) {
@@ -549,6 +570,10 @@ inline bool isPermanentImageHttpFailure(int statusCode) {
     return statusCode == 400 || statusCode == 404 || statusCode == 410;
 }
 
+inline bool isHostLevelImageHttpFailure(int statusCode) {
+    return statusCode == 403 || statusCode == 502 || statusCode == 504;
+}
+
 inline bool shouldSuppressImageErrorBody(int statusCode) {
     return statusCode == 400 || statusCode == 404 || statusCode == 410;
 }
@@ -608,6 +633,14 @@ public:
         if (host.empty()) return {};
         std::lock_guard<std::mutex> lock(mtx_);
         auto& entry = hosts_[host];
+        // Coalesce concurrent worker failures from the same wave while an active
+        // non-rate-limited cooldown is still running so 4 simultaneous fetches
+        // cannot jump straight to a 1-hour hard ban on a single network blip.
+        if (!entry.rateLimited && entry.consecutiveFails > 0 && now < entry.until) {
+            const int remainingSec = std::max(
+                1, static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(entry.until - now).count()));
+            return { remainingSec, entry.consecutiveFails };
+        }
         entry.rateLimited = false;
         entry.lastFailAt = now;
         entry.consecutiveFails++;
@@ -638,6 +671,11 @@ public:
         if (host.empty()) return;
         std::lock_guard<std::mutex> lock(mtx_);
         hosts_.erase(host);
+    }
+
+    void clear() {
+        std::lock_guard<std::mutex> lock(mtx_);
+        hosts_.clear();
     }
 
 private:

@@ -20,6 +20,7 @@
 #include "../utils/completion_sound.h"
 #include "../utils/update_journal.h"
 #include "../net/http_client.h"
+#include "../net/image_downloader.h"
 #ifdef TSNX_USE_CUSTOM_ENGINE
 #include <engine/engine.h>
 #endif
@@ -986,6 +987,7 @@ brls::View* SettingsTab::buildUpdatesTab() {
         mirrorCell->init("app/settings/catalog_mirror"_i18n, mirrorLabels, initialMirrorIdx, [](int) {}, [&cfg, mirrorModes](int selected) {
             if (selected >= 0 && static_cast<size_t>(selected) < mirrorModes.size()) {
                 cfg.setCatalogMirrorMode(mirrorModes[selected]);
+                net::ImageDownloader::instance().clearHostCooldowns();
             }
         });
         box->addView(mirrorCell);
