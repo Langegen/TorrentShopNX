@@ -13,6 +13,7 @@
 #include "EmulatorInstallDialog.hpp"
 #include "RetroEmulatorsView.hpp"
 #include "../catalog/retro_emulator_manager.h"
+#include "../catalog/retro_catalog_normalizer.hpp"
 #include "../catalog/game_stats_manager.h"
 #include "../catalog/installed_retro_games.h"
 #include "../config/config.h"
@@ -120,7 +121,17 @@ brls::View* RetroListRowCell::getDefaultFocus() {
 RetroCatalogView::RetroCatalogView(const catalog::RetroConsoleInfo& consoleInfo,
                                    const catalog::FilterSortState& initialFilter,
                                    const std::string& filterBadgeLabel)
+    : RetroCatalogView(consoleInfo, nullptr, RetroCatalogMode::All, initialFilter, filterBadgeLabel) {
+}
+
+RetroCatalogView::RetroCatalogView(const catalog::RetroConsoleInfo& consoleInfo,
+                                   std::shared_ptr<const std::vector<Game>> preloadedGames,
+                                   RetroCatalogMode mode,
+                                   const catalog::FilterSortState& initialFilter,
+                                   const std::string& filterBadgeLabel)
     : consoleInfo_(consoleInfo),
+      mode_(mode),
+      preloadedGames_(std::move(preloadedGames)),
       filterState_(initialFilter),
       filterBadgeLabel_(filterBadgeLabel),
       alive_flag_(std::make_shared<std::atomic<bool>>(true)) {
@@ -133,9 +144,16 @@ RetroCatalogView::~RetroCatalogView() {
 void RetroCatalogView::updateHeaderTitle() {
     if (!titleLabel) return;
     titleLabel->setSingleLine(true);
-    titleLabel->setText(filterBadgeLabel_.empty()
+    std::string badge = filterBadgeLabel_;
+    if (badge.empty() && catalog::hasEffectiveSearchQuery(filterState_.searchQuery)) {
+        std::string q = filterState_.searchQuery;
+        while (!q.empty() && std::isspace(static_cast<unsigned char>(q.front()))) q.erase(q.begin());
+        while (!q.empty() && std::isspace(static_cast<unsigned char>(q.back()))) q.pop_back();
+        badge = q;
+    }
+    titleLabel->setText(badge.empty()
         ? consoleInfo_.name
-        : (consoleInfo_.name + " \xC2\xB7 " + filterBadgeLabel_));
+        : (consoleInfo_.name + " \xC2\xB7 " + badge));
 }
 
 void RetroCatalogView::updateEmulatorBadge() {
@@ -256,14 +274,15 @@ void RetroCatalogView::onContentAvailable() {
     if (statsHint) {
         statsHint->setText("app/retro/loading_db"_i18n);
         statsHint->addGestureRecognizer(new brls::TapGestureRecognizer(statsHint, [this]() {
-            FilterSortDialog::show(filterState_, allGames_, [this](const catalog::FilterSortState& newState) {
+            FilterSortDialogOptions opts{1, true};
+            FilterSortDialog::show(filterState_, gamesForCurrentMode(), [this](const catalog::FilterSortState& newState) {
                 filterState_ = newState;
                 filterBadgeLabel_.clear();
                 updateHeaderTitle();
                 filterCatalog();
             }, [this]() {
                 resetFilters();
-            });
+            }, opts);
         }));
     }
 
@@ -281,14 +300,15 @@ void RetroCatalogView::onContentAvailable() {
     });
 
     this->registerAction("", brls::ControllerButton::BUTTON_RB, [this](brls::View* view) {
-        FilterSortDialog::show(filterState_, allGames_, [this](const catalog::FilterSortState& newState) {
+        FilterSortDialogOptions opts{1, true};
+        FilterSortDialog::show(filterState_, gamesForCurrentMode(), [this](const catalog::FilterSortState& newState) {
             filterState_ = newState;
             filterBadgeLabel_.clear();
             updateHeaderTitle();
             filterCatalog();
         }, [this]() {
             resetFilters();
-        });
+        }, opts);
         return true;
     }, true);
 
@@ -360,8 +380,9 @@ void RetroCatalogView::onContentAvailable() {
     }
 
     // Register recycler cells
-    recycler->registerCell("GridRow", []() { return RetroGridRowCell::create(); });
+    recycler->registerCell("GridRow", []() { return new NoLineRowCell<RetroGridRowCell>(); });
     recycler->registerCell("ListRow", []() { return RetroListRowCell::create(); });
+    recycler->registerCell("SectionHeader", []() { return new SectionHeaderCell(); });
     RetroGridRowCell::s_lastFocusedColumn = 0;
     recycler->setDefaultCellFocus(brls::IndexPath(0, 0));
     recycler->setDataSource(new RetroDataSource(this));
@@ -382,6 +403,10 @@ void RetroCatalogView::onContentAvailable() {
             target -= s.games->size();
         }
         if (!found) return "";
+        const bool hasSearch = catalog::hasEffectiveSearchQuery(filterState_.searchQuery);
+        if (hasSearch && filterState_.sort == catalog::SortOption::DEFAULT) {
+            return "";
+        }
         const catalog::SortOption effectiveSort = (filterState_.sort == catalog::SortOption::DEFAULT)
             ? catalog::SortOption::TITLE_ASC
             : filterState_.sort;
@@ -394,6 +419,22 @@ void RetroCatalogView::onContentAvailable() {
         }
         return "";
     });
+
+    // Fast path when hub preloaded the console database
+    if (preloadedGames_ && !preloadedGames_->empty()) {
+        allGames_ = *preloadedGames_;
+        filterCatalog();
+        if (loadingBox) loadingBox->setVisibility(brls::Visibility::GONE);
+        if (emptyHolder && sections_.empty()) {
+            recycler->setVisibility(brls::Visibility::GONE);
+        } else if (recycler && !sections_.empty()) {
+            recycler->setVisibility(brls::Visibility::VISIBLE);
+            recycler->resetScrollToTop();
+            recycler->reloadData();
+            brls::Application::giveFocus(recycler);
+        }
+        return;
+    }
 
     // Asynchronously load console games from cache / network
     std::shared_ptr<std::atomic<bool>> flag = alive_flag_;
@@ -560,32 +601,107 @@ void RetroCatalogView::refreshCatalog() {
 void RetroCatalogView::filterCatalog() {
     filteredRomsets_.clear();
     filteredStandalone_.clear();
+    filteredSimilar_.clear();
     sections_.clear();
 
     auto& fm = catalog::FavoritesManager::instance();
+    auto& installedMgr = catalog::InstalledRetroGames::instance();
+    const bool hasSearch = catalog::hasEffectiveSearchQuery(filterState_.searchQuery);
 
-    for (const auto& game : allGames_) {
-        bool isFav = fm.isFavorite(game);
-        if (catalog::matchesGameFilter(game, filterState_, isFav)) {
-            if (isRomsetGame(game)) {
-                filteredRomsets_.push_back(game);
-            } else {
-                filteredStandalone_.push_back(game);
+    auto allowedByMode = [this](const Game& game) -> bool {
+        const bool isRom = isRomsetGame(game);
+        if (mode_ == RetroCatalogMode::StandaloneOnly && isRom) return false;
+        if (mode_ == RetroCatalogMode::CompilationsOnly && !isRom) return false;
+        return true;
+    };
+
+    if (!hasSearch) {
+        for (const auto& game : allGames_) {
+            if (!allowedByMode(game)) continue;
+            const bool isFav = filterState_.onlyFavorites ? fm.isFavorite(game) : false;
+            const bool isInst = filterState_.onlyInstalled ? installedMgr.isAnyVariantInstalled(game) : false;
+            if (catalog::matchesNonSearchFilters(game, filterState_, isFav, isInst)) {
+                if (isRomsetGame(game)) {
+                    filteredRomsets_.push_back(game);
+                } else {
+                    filteredStandalone_.push_back(game);
+                }
             }
         }
-    }
 
-    if (filterState_.sort != catalog::SortOption::DEFAULT) {
-        catalog::sortGamesBy(filteredRomsets_, filterState_.sort, [](const Game& g) { return &g; });
-        catalog::sortGamesBy(filteredStandalone_, filterState_.sort, [](const Game& g) { return &g; });
-    }
+        const catalog::SortOption effectiveSort = (filterState_.sort == catalog::SortOption::DEFAULT)
+            ? catalog::SortOption::TITLE_ASC
+            : filterState_.sort;
+        catalog::sortGamesBy(filteredRomsets_, effectiveSort, [](const Game& g) { return &g; });
+        catalog::sortGamesBy(filteredStandalone_, effectiveSort, [](const Game& g) { return &g; });
 
-    // Single games first: collections are large and rarely what people look for.
-    if (!filteredStandalone_.empty()) {
-        sections_.push_back({ "app/retro/sec_standalone"_i18n, false, &filteredStandalone_ });
-    }
-    if (!filteredRomsets_.empty()) {
-        sections_.push_back({ "app/retro/sec_romsets"_i18n, true, &filteredRomsets_ });
+        // Single games first: collections are large and rarely what people look for.
+        if (!filteredStandalone_.empty()) {
+            sections_.push_back({ "app/retro/sec_standalone"_i18n, "", SectionHeaderStyle::Primary, false, false, false, &filteredStandalone_ });
+        }
+        if (!filteredRomsets_.empty()) {
+            sections_.push_back({ "app/retro/sec_romsets"_i18n, "", SectionHeaderStyle::Primary, true, false, false, &filteredRomsets_ });
+        }
+    } else {
+        std::vector<catalog::ScoredSearchItem<Game>> exactStandaloneScored;
+        std::vector<catalog::ScoredSearchItem<Game>> exactRomsetsScored;
+        std::vector<catalog::ScoredSearchItem<Game>> similarScored;
+
+        for (const auto& game : allGames_) {
+            if (!allowedByMode(game)) continue;
+            const bool isFav = filterState_.onlyFavorites ? fm.isFavorite(game) : false;
+            const bool isInst = filterState_.onlyInstalled ? installedMgr.isAnyVariantInstalled(game) : false;
+            if (!catalog::matchesNonSearchFilters(game, filterState_, isFav, isInst)) {
+                continue;
+            }
+            auto match = catalog::evaluateGameSearch(game, filterState_.searchQuery);
+            const bool isRom = isRomsetGame(game);
+            if (match.tier == catalog::search::SearchMatchTier::Exact) {
+                if (isRom) {
+                    exactRomsetsScored.push_back({game, match.score});
+                } else {
+                    exactStandaloneScored.push_back({game, match.score});
+                }
+            } else if (match.tier == catalog::search::SearchMatchTier::Similar) {
+                const int adjustedScore = match.score + (isRom ? 0 : 20);
+                similarScored.push_back({game, adjustedScore});
+            }
+        }
+
+        std::vector<Game> unusedSimilar;
+        catalog::finalizeSearchBuckets(
+            exactStandaloneScored, similarScored, filteredStandalone_, filteredSimilar_,
+            filterState_.sort, true, catalog::SortOption::DEFAULT,
+            [](const Game& g) { return &g; });
+
+        std::vector<catalog::ScoredSearchItem<Game>> emptySim;
+        catalog::finalizeSearchBuckets(
+            exactRomsetsScored, emptySim, filteredRomsets_, unusedSimilar,
+            filterState_.sort, true, catalog::SortOption::DEFAULT,
+            [](const Game& g) { return &g; });
+
+        if (!filteredStandalone_.empty()) {
+            sections_.push_back({
+                "app/search/exact_matches"_i18n, "", SectionHeaderStyle::Primary,
+                false, true, false, &filteredStandalone_
+            });
+        }
+        if (!filteredRomsets_.empty()) {
+            sections_.push_back({
+                filteredStandalone_.empty() ? "app/search/exact_matches"_i18n : "app/retro/sec_romsets"_i18n,
+                "", SectionHeaderStyle::Primary,
+                true, true, false, &filteredRomsets_
+            });
+        }
+        if (!filteredSimilar_.empty()) {
+            const bool noExact = sections_.empty();
+            sections_.push_back({
+                "app/search/similar_matches"_i18n,
+                noExact ? "app/search/no_exact_matches"_i18n : "",
+                noExact ? SectionHeaderStyle::Warning : SectionHeaderStyle::Secondary,
+                false, true, true, &filteredSimilar_
+            });
+        }
     }
 
     updateHeaderStats();
@@ -633,12 +749,36 @@ void RetroCatalogView::filterCatalog() {
     }
 }
 
+std::vector<Game> RetroCatalogView::gamesForCurrentMode() const {
+    if (mode_ == RetroCatalogMode::All) return allGames_;
+    std::vector<Game> out;
+    out.reserve(allGames_.size());
+    for (const auto& g : allGames_) {
+        const bool isRom = isRomsetGame(g);
+        if (mode_ == RetroCatalogMode::StandaloneOnly && !isRom) out.push_back(g);
+        else if (mode_ == RetroCatalogMode::CompilationsOnly && isRom) out.push_back(g);
+    }
+    return out;
+}
+
 void RetroCatalogView::updateHeaderStats() {
     if (!statsHint) return;
-    size_t totalFiltered = filteredRomsets_.size() + filteredStandalone_.size();
+    size_t modeTotal = 0;
+    if (mode_ == RetroCatalogMode::All) {
+        modeTotal = allGames_.size();
+    } else {
+        for (const auto& g : allGames_) {
+            const bool isRom = isRomsetGame(g);
+            if ((mode_ == RetroCatalogMode::StandaloneOnly && !isRom) ||
+                (mode_ == RetroCatalogMode::CompilationsOnly && isRom)) {
+                ++modeTotal;
+            }
+        }
+    }
+    size_t totalFiltered = filteredRomsets_.size() + filteredStandalone_.size() + filteredSimilar_.size();
     std::string countStr = "app/retro/games_prefix"_i18n + std::to_string(totalFiltered);
-    if (totalFiltered != allGames_.size()) {
-        countStr += "app/retro/of_prefix"_i18n + std::to_string(allGames_.size());
+    if (totalFiltered != modeTotal) {
+        countStr += "app/retro/of_prefix"_i18n + std::to_string(modeTotal);
     }
     if (!filteredRomsets_.empty()) {
         countStr += "app/retro/romsets_prefix"_i18n + std::to_string(filteredRomsets_.size()) + ")";
@@ -653,6 +793,25 @@ void RetroCatalogView::updateHeaderStats() {
 
 void RetroCatalogView::jumpToNextLetter(bool forward) {
     if (sections_.empty() || !recycler) return;
+    const bool hasSearch = catalog::hasEffectiveSearchQuery(filterState_.searchQuery);
+    if (hasSearch && filterState_.sort == catalog::SortOption::DEFAULT) {
+        if (sections_.size() >= 2) {
+            const size_t nextSec = forward
+                ? ((focusedSection_ + 1) % sections_.size())
+                : ((focusedSection_ + sections_.size() - 1) % sections_.size());
+            focusedSection_ = nextSec;
+            focusedGameIndex_ = 0;
+            focusedRow_ = 0;
+            focusedCol_ = 0;
+            RetroGridRowCell::s_lastFocusedColumn = 0;
+            recycler->setDefaultCellFocus(brls::IndexPath(static_cast<int>(nextSec), 0));
+            recycler->selectRowAt(brls::IndexPath(static_cast<int>(nextSec), 0), false);
+            brls::Application::giveFocus(recycler);
+            brls::Application::clearNotifications();
+            brls::Application::notify(sections_[nextSec].title);
+        }
+        return;
+    }
     size_t sec = focusedSection_;
     if (sec >= sections_.size()) sec = 0;
     const auto* gList = sections_[sec].games;
@@ -742,33 +901,33 @@ int RetroCatalogView::RetroDataSource::numberOfRows(brls::RecyclerFrame* recycle
 
 std::string RetroCatalogView::RetroDataSource::titleForHeader(brls::RecyclerFrame* recycler, int section) {
     if (section < 0 || section >= static_cast<int>(parent_->sections_.size())) return "";
-    if (parent_->sections_.size() == 1) {
+    const auto& sec = parent_->sections_[static_cast<size_t>(section)];
+    if (!sec.forceHeader && parent_->sections_.size() == 1) {
         return ""; // one kind of release: no header needed
     }
-    return parent_->sections_[section].title;
+    return sec.title;
 }
 
 float RetroCatalogView::RetroDataSource::heightForHeader(brls::RecyclerFrame* recycler, int section) {
     std::string title = titleForHeader(recycler, section);
-    return title.empty() ? 0.0f : 48.0f;
+    return SectionHeaderCell::preferredHeight(!title.empty(), section == 0);
 }
 
 brls::RecyclerCell* RetroCatalogView::RetroDataSource::cellForHeader(brls::RecyclerFrame* recycler, int section) {
-    brls::RecyclerHeader* header = (brls::RecyclerHeader*)recycler->dequeueReusableCell("brls::Header");
+    auto* header = dynamic_cast<SectionHeaderCell*>(recycler->dequeueReusableCell("SectionHeader"));
+    if (!header) header = new SectionHeaderCell();
     std::string title = titleForHeader(recycler, section);
     if (!title.empty() && section >= 0 && section < static_cast<int>(parent_->sections_.size())) {
-        header->setTitle(title);
-        const auto* gList = parent_->sections_[section].games;
+        const auto& sec = parent_->sections_[static_cast<size_t>(section)];
+        const auto* gList = sec.games;
         size_t count = gList ? gList->size() : 0;
-        std::string countStr = util::pluralize(parent_->sections_[section].isRomset ? "app/plural/torrents" : "app/plural/games", count);
-        header->setSubtitle(countStr);
+        std::string countStr = util::pluralize(sec.isRomset ? "app/plural/torrents" : "app/plural/games", static_cast<long long>(count));
+        header->configure(sec.title, countStr, sec.headerStyle, section == 0, sec.subtitle);
         header->setVisibility(brls::Visibility::VISIBLE);
-        header->setHeight(brls::View::AUTO);
+        header->setHeight(heightForHeader(recycler, section));
     } else {
-        header->setTitle("");
-        header->setSubtitle("");
         header->setVisibility(brls::Visibility::GONE);
-        header->setHeight(0);
+        header->setHeight(0.0f);
     }
     return header;
 }
@@ -819,7 +978,7 @@ brls::RecyclerCell* RetroCatalogView::RetroDataSource::cellForRow(brls::Recycler
 
         // Action Tag styling: on the SD card / Romset / Standalone
         bool isRom = isRomsetGame(game);
-        if (catalog::InstalledRetroGames::instance().isInstalled(game.topic_id)) {
+        if (catalog::InstalledRetroGames::instance().isAnyVariantInstalled(game)) {
             cell->actionBox->setBackgroundColor(nvgRGBA(38, 166, 91, 40));
             cell->actionLabel->setTextColor(ThemeManager::instance().isCurrentThemeLight() ? nvgRGB(22, 128, 61) : nvgRGB(46, 204, 113));
             cell->actionLabel->setText("app/retro/on_sd"_i18n);
@@ -833,7 +992,7 @@ brls::RecyclerCell* RetroCatalogView::RetroDataSource::cellForRow(brls::Recycler
             cell->actionLabel->setText(ui::style::buttonHint(brls::ControllerButton::BUTTON_A, "app/retro/btn_download_rom"_i18n));
         }
 
-        const auto statsData = catalog::GameStatsManager::instance().getAnyStats(game.topic_id);
+        const auto statsData = catalog::retro::aggregateRetroGameStats(game);
         if (cell->statsBox) {
             if (statsData && (statsData->seeds > 0 || statsData->leeches > 0)) {
                 cell->statsBox->setVisibility(brls::Visibility::VISIBLE);
@@ -846,9 +1005,12 @@ brls::RecyclerCell* RetroCatalogView::RetroDataSource::cellForRow(brls::Recycler
 
         cell->cover->setClipsToBounds(false);
         cell->cover->setScalingType(brls::ImageScalingType::FIT);
-        int effectivePriority = (index.section == 1 && parent_->sections_.size() > 1 && parent_->sections_[0].games)
-            ? static_cast<int>(parent_->sections_[0].games->size() + gameIdx)
-            : static_cast<int>(gameIdx);
+        int effectivePriority = static_cast<int>(gameIdx);
+        for (size_t s = 0; s < index.section && s < parent_->sections_.size(); ++s) {
+            if (parent_->sections_[s].games) {
+                effectivePriority += static_cast<int>(parent_->sections_[s].games->size());
+            }
+        }
         setImageFromHTTPS(cell->cover, game.cover, cell->imageToken, "romfs:/img/retro_cover_placeholder.png", false, "", effectivePriority, 0);
 
         cell->getFocusEvent()->clear();
@@ -908,9 +1070,12 @@ brls::RecyclerCell* RetroCatalogView::RetroDataSource::cellForRow(brls::Recycler
         { rowCell->card5, rowCell->cover5, rowCell->lang5, rowCell->stats5, rowCell->title5, rowCell->size5, rowCell->romBadge5, rowCell->statsBox5, rowCell->seeds5, rowCell->leeches5 }
     };
 
-    int effectiveRow = (index.section == 1 && parent_->sections_.size() > 1 && parent_->sections_[0].games)
-        ? static_cast<int>((parent_->sections_[0].games->size() + 5) / 6) + row
-        : row;
+    int effectiveRow = row;
+    for (size_t s = 0; s < index.section && s < parent_->sections_.size(); ++s) {
+        if (parent_->sections_[s].games) {
+            effectiveRow += static_cast<int>((parent_->sections_[s].games->size() + 5) / 6);
+        }
+    }
 
     for (int i = 0; i < 6; ++i) {
         size_t gameIdx = static_cast<size_t>(row * 6 + i);
@@ -928,21 +1093,30 @@ brls::RecyclerCell* RetroCatalogView::RetroDataSource::cellForRow(brls::Recycler
             titleLabel->setTextColor(ThemeManager::instance().getTextPrimaryColor());
             cards[i].size->setText(game.size);
 
-            // Badge styling on cover: ROMSET vs ROM
+            // Badge styling on cover: ROMSET / HACK / Versions count / hidden for clean single game
             bool isRom = isRomsetGame(game);
             if (cards[i].romBadge) {
-                cards[i].romBadge->setVisibility(brls::Visibility::VISIBLE);
                 if (isRom) {
+                    cards[i].romBadge->setVisibility(brls::Visibility::VISIBLE);
                     cards[i].romBadge->setText("  " + "app/retro/badge_romset"_i18n + "  ");
                     cards[i].romBadge->setBackgroundColor(nvgRGBA(234, 88, 12, 225));
-                } else {
-                    cards[i].romBadge->setText("  ROM  ");
+                    cards[i].romBadge->setTextColor(nvgRGB(255, 255, 255));
+                } else if (catalog::retro::hasHackVariant(game)) {
+                    cards[i].romBadge->setVisibility(brls::Visibility::VISIBLE);
+                    cards[i].romBadge->setText("  " + "app/retro/badge_hack"_i18n + "  ");
+                    cards[i].romBadge->setBackgroundColor(nvgRGBA(147, 51, 234, 225));
+                    cards[i].romBadge->setTextColor(nvgRGB(255, 255, 255));
+                } else if (game.variants.size() > 1) {
+                    cards[i].romBadge->setVisibility(brls::Visibility::VISIBLE);
+                    cards[i].romBadge->setText("  " + brls::getStr("app/retro/badge_versions_fmt", std::to_string(game.variants.size())) + "  ");
                     cards[i].romBadge->setBackgroundColor(nvgRGBA(30, 136, 229, 225));
+                    cards[i].romBadge->setTextColor(nvgRGB(255, 255, 255));
+                } else {
+                    cards[i].romBadge->setVisibility(brls::Visibility::GONE);
                 }
-                cards[i].romBadge->setTextColor(nvgRGB(255, 255, 255));
             }
 
-            const auto statsData = catalog::GameStatsManager::instance().getAnyStats(game.topic_id);
+            const auto statsData = catalog::retro::aggregateRetroGameStats(game);
             if (cards[i].statsBox) {
                 if (statsData && (statsData->seeds > 0 || statsData->leeches > 0)) {
                     cards[i].statsBox->setVisibility(brls::Visibility::VISIBLE);
@@ -981,7 +1155,7 @@ brls::RecyclerCell* RetroCatalogView::RetroDataSource::cellForRow(brls::Recycler
                 cards[i].lang->setVisibility(brls::Visibility::GONE);
             }
 
-            if (catalog::InstalledRetroGames::instance().isInstalled(game.topic_id)) {
+            if (catalog::InstalledRetroGames::instance().isAnyVariantInstalled(game)) {
                 cards[i].stats->setVisibility(brls::Visibility::VISIBLE);
                 cards[i].stats->setText("  " + "app/retro/on_sd"_i18n + "  ");
                 cards[i].stats->setBackgroundColor(nvgRGBA(38, 166, 91, 230));

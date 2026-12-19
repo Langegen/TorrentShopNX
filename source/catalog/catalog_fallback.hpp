@@ -120,6 +120,21 @@ inline bool shouldPreferJsDelivr() {
     return winner == detail::MirrorHostKind::None && getPreferChinaMirrors();
 }
 
+inline MirrorPreference effectiveCoverMirrorOrder() {
+    const auto pref = getMirrorPreference();
+    if (pref != MirrorPreference::Auto) return pref;
+    const auto winner = static_cast<detail::MirrorHostKind>(
+        detail::sessionWinnerStorage().load(std::memory_order_relaxed));
+    switch (winner) {
+        case detail::MirrorHostKind::JsDelivr: return MirrorPreference::JsDelivr;
+        case detail::MirrorHostKind::GitHub:   return MirrorPreference::GitHub;
+        case detail::MirrorHostKind::GitLab:
+        case detail::MirrorHostKind::GitVerse: return MirrorPreference::GitLabMirror;
+        case detail::MirrorHostKind::None:     break;
+    }
+    return getPreferChinaMirrors() ? MirrorPreference::JsDelivr : MirrorPreference::Auto;
+}
+
 inline std::vector<std::string> toJsDelivrUrls(const std::string& rawGithubUrl) {
     constexpr std::string_view kPrefix = "https://raw.githubusercontent.com/";
     if (rawGithubUrl.rfind(kPrefix, 0) != 0) return {};
@@ -239,6 +254,11 @@ inline std::vector<std::string> getRetroDataFallbackUrls(const std::string& orig
     return detail::buildMirrorUrls(originalUrl, "retro/data/", true);
 }
 
+// Mirror order for Retro Catalog v2 schemas stored under retro/data/v2/
+inline std::vector<std::string> getRetroV2DataFallbackUrls(const std::string& originalUrl) {
+    return detail::buildMirrorUrls(originalUrl, "retro/data/v2/", true);
+}
+
 // Mirror list for GitHub-hosted files that are NOT mirrored on i3sey/catalog-data
 // (e.g. PC catalog JSONs, subforums.json, pc_games_stats.json).
 inline std::vector<std::string> getGithubMirrorFallbackUrls(const std::string& originalUrl) {
@@ -270,6 +290,82 @@ inline std::vector<std::string> getFortheusersFallbackUrls(const std::string& or
     }
 
     detail::appendUnique(urls, originalUrl);
+    return urls;
+}
+
+// Mirror list for app release metadata check (GitHub Releases API vs catalog-data mirror).
+inline std::vector<std::string> getAppReleaseMetadataUrls(const std::string& primaryUrl) {
+    std::vector<std::string> urls;
+    if (primaryUrl.empty()) return urls;
+
+    const bool isDefaultRepo =
+        (primaryUrl.find("api.github.com/repos/Langegen/TorrentShopNX/releases/latest") != std::string::npos);
+    if (!isDefaultRepo) {
+        detail::appendUnique(urls, primaryUrl);
+        return urls;
+    }
+
+    const std::string gitlabMeta = std::string(kGitLabCatalogBaseUrl) + "app_release.json";
+    const std::string gitverseMeta = std::string(kGitVerseCatalogBaseUrl) + "app_release.json";
+
+    const auto pref = getMirrorPreference();
+    if (pref == MirrorPreference::GitLabMirror ||
+        (pref == MirrorPreference::Auto && getPreferChinaMirrors())) {
+        detail::appendUnique(urls, gitlabMeta);
+        detail::appendUnique(urls, gitverseMeta);
+        detail::appendUnique(urls, primaryUrl);
+    } else {
+        detail::appendUnique(urls, primaryUrl);
+        detail::appendUnique(urls, gitlabMeta);
+        detail::appendUnique(urls, gitverseMeta);
+    }
+    return urls;
+}
+
+// Mirror list for app update .nro binary download (direct GitHub, release proxies, GitLab/GitVerse mirrors).
+inline std::vector<std::string> getAppReleaseDownloadUrls(const std::string& primaryUrl) {
+    std::vector<std::string> urls;
+    if (primaryUrl.empty()) return urls;
+
+    const size_t lastSlash = primaryUrl.find_last_of("/\\");
+    std::string filename = (lastSlash != std::string::npos) ? primaryUrl.substr(lastSlash + 1) : primaryUrl;
+    const size_t qpos = filename.find('?');
+    if (qpos != std::string::npos) filename = filename.substr(0, qpos);
+
+    std::string ghProxy1;
+    std::string ghProxy2;
+    if (primaryUrl.rfind("https://github.com/", 0) == 0) {
+        ghProxy1 = "https://gh-proxy.com/" + primaryUrl;
+        ghProxy2 = "https://ghfast.top/" + primaryUrl;
+    }
+
+    std::string gitlabNro;
+    std::string gitverseNro;
+    if (primaryUrl.find("/Langegen/TorrentShopNX/") != std::string::npos &&
+        filename.size() >= 4 &&
+        filename.compare(filename.size() - 4, 4, ".nro") == 0) {
+        gitlabNro = std::string(kGitLabCatalogBaseUrl) + "releases/" + filename;
+        gitverseNro = std::string(kGitVerseCatalogBaseUrl) + "releases/" + filename;
+    }
+
+    const auto pref = getMirrorPreference();
+    const bool preferMirrorsFirst =
+        (pref == MirrorPreference::GitLabMirror) ||
+        (pref == MirrorPreference::Auto && getPreferChinaMirrors());
+
+    if (preferMirrorsFirst) {
+        detail::appendUnique(urls, gitlabNro);
+        detail::appendUnique(urls, gitverseNro);
+        detail::appendUnique(urls, ghProxy1);
+        detail::appendUnique(urls, ghProxy2);
+        detail::appendUnique(urls, primaryUrl);
+    } else {
+        detail::appendUnique(urls, primaryUrl);
+        detail::appendUnique(urls, ghProxy1);
+        detail::appendUnique(urls, ghProxy2);
+        detail::appendUnique(urls, gitlabNro);
+        detail::appendUnique(urls, gitverseNro);
+    }
     return urls;
 }
 

@@ -596,7 +596,9 @@
         "sort_date_asc": "Par date (plus anciennes)",
         "lang_ara": "Arabe inclus (ARA)",
         "lang_chs": "Chinois simplifié (CHS)",
-        "lang_cht": "Chinois traditionnel (CHT)"
+        "lang_cht": "Chinois traditionnel (CHT)",
+        "only_hacks": "Hacks et mods uniquement",
+        "only_installed": "Installés uniquement"
     },
     "settings": {
         "title": "Paramètres",
@@ -1133,7 +1135,40 @@
         "not_cached_sub": "Ouvrez le catalogue pour charger jeux et jaquettes",
         "download_and_open": "Télécharger et ouvrir",
         "vita_fw_sony_failed_msg": "Vita3K est installé ! Impossible de télécharger le firmware depuis les serveurs Sony : vous pouvez le télécharger directement dans Vita3K.",
-        "emu_not_found": "Paquet émulateur introuvable"
+        "emu_not_found": "Paquet émulateur introuvable",
+        "badge_hack": "HACK",
+        "badge_versions_fmt": "{0} ver.",
+        "error_file_not_in_romset": "Le fichier ROM demandé est introuvable dans le torrent du romset",
+        "hub_main_section": "Sections principales",
+        "hub_genres_section": "Genres",
+        "hub_all_games": "Tous les jeux",
+        "hub_all_games_desc": "Catalogue complet des jeux individuels sans compilations",
+        "hub_russian": "En russe",
+        "hub_russian_desc": "Localisations officielles et traductions de fans",
+        "hub_top_rated": "Top et populaires",
+        "hub_top_rated_desc": "Jeux les mieux notés et les plus populaires",
+        "hub_hacks": "Hacks et mods",
+        "hub_hacks_desc": "ROM hacks, mods de fans et éditions undub",
+        "hub_compilations": "Compilations et romsets",
+        "hub_compilations_desc": "Ensembles complets No-Intro, anthologies et packs",
+        "version_btn_fmt": "Version : {0} ({1}/{2})",
+        "version_picker_title": "Choisir la version du jeu",
+        "version_group_translations": "Traductions",
+        "version_group_originals": "Originaux",
+        "version_group_hacks": "Hacks et mods",
+        "version_translation": "Traduction",
+        "version_original": "Original",
+        "version_hack": "Hack / Mod",
+        "version_voice_tag": "Voix",
+        "version_text_tag": "Texte",
+        "upgrading_to_v2": "Mise à niveau du catalogue vers v2...",
+        "upgraded_to_v2_notify": "Catalogue mis à jour vers v2 : {0} jeux",
+        "v2_upgrade_prompt_title": "Nouveau catalogue de jeux v2 disponible",
+        "v2_upgrade_prompt_desc": "{0} caches v1 obsolètes trouvés. Le catalogue v2 sépare les jeux des compilations, ajoute le choix de traduction/hack, les jaquettes et l'installation ciblée de ROM.",
+        "v2_upgrade_now_btn": "Passer à la v2 ({0})",
+        "v2_available_summary": "Catalogues v1 prêts pour la mise à niveau v2 : {0}.",
+        "badge_v2_available": "v2 disponible",
+        "hint_update_v2": "Passer à la v2"
     },
     "dashboard": {
         "catalog_title": "NOUVEAUTÉS DU CATALOGUE",
@@ -1741,5 +1776,10 @@
         "hint_done": "Valider",
         "hint_cancel": "Annuler",
         "placeholder": "Saisir du texte..."
+    },
+    "search": {
+        "exact_matches": "Correspondances exactes",
+        "similar_matches": "Résultats similaires",
+        "no_exact_matches": "Aucune correspondance exacte"
     }
 }

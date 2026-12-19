@@ -18,6 +18,7 @@ public:
     TouchFastScrollbar(brls::RecyclerFrame* recycler, BadgeProvider badgeProvider = nullptr);
     ~TouchFastScrollbar() override;
 
+    void willDisappear(bool resetState = false) override;
     void setBadgeProvider(BadgeProvider provider);
     void draw(NVGcontext* vg, float x, float y, float width, float height,
               brls::Style style, brls::FrameContext* ctx) override;
@@ -46,6 +47,8 @@ private:
     bool imagesPaused_ = false;
     float dragFraction_ = 0.0f;
     std::string currentBadge_;
+    brls::Event<bool>::Subscription focusSub_;
+    bool focusSubValid_ = false;
 };
 
 // Extracts uppercase ASCII letter, Cyrillic letter (UTF-8 А-Я/Ё), or "#" from an already cleaned title.

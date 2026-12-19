@@ -94,6 +94,8 @@ private:
     uint64_t previewDebounceGen_ = 0;
     size_t debounceDelayId_ = 0;
     bool previewCardsPending_ = false;
+    bool pendingSidebarRefresh_ = false;
+    bool pendingPreviewRefresh_ = false;
     std::shared_ptr<bool> previewImageToken_;
     std::shared_ptr<std::atomic<bool>> alive_;
 };

@@ -305,8 +305,13 @@ int main(int argc, char** argv) {
 
         v = buildView(*pkgs, *inst, Category::All, SortMode::Name, "  MONITOR ", "2026-11-09");
         CHECK_EQ(names(v), std::string("Status-Monitor-Overlay"));
+        CHECK(!v.empty() && !v[0].is_similar);
+        v = buildView(*pkgs, *inst, Category::All, SortMode::Name, "Checkpont", "2026-11-09");
+        CHECK_EQ(names(v), std::string("Checkpoint"));
+        CHECK(!v.empty() && v[0].is_similar);
         v = buildView(*pkgs, *inst, Category::All, SortMode::Name, "сохранений", "2026-11-09");
         CHECK_EQ(names(v), std::string("Checkpoint"));  // found by the Russian description
+        CHECK(!v.empty() && !v[0].is_similar);
         v = buildView(*pkgs, *inst, Category::Overlays, SortMode::Name, "zzz-nothing", "2026-11-09");
         CHECK(v.empty());
 

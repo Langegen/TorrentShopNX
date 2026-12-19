@@ -464,7 +464,38 @@ void ConfigManager::load() {
     save();
 }
 
+ConfigManager::ScopedSaveBatch::ScopedSaveBatch(ConfigManager& cfg) : cfg_(cfg) {
+    std::lock_guard<std::recursive_mutex> lock(cfg_.mutex_);
+    cfg_.save_batch_depth_++;
+}
+
+ConfigManager::ScopedSaveBatch::~ScopedSaveBatch() {
+    bool flushNow = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(cfg_.mutex_);
+        if (cfg_.save_batch_depth_ > 0) cfg_.save_batch_depth_--;
+        if (cfg_.save_batch_depth_ == 0 && cfg_.save_dirty_) {
+            cfg_.save_dirty_ = false;
+            flushNow = true;
+        }
+    }
+    if (flushNow) {
+        cfg_.save();
+    }
+}
+
+uint64_t ConfigManager::saveCountForTest() const {
+    return save_count_.load(std::memory_order_relaxed);
+}
+
 void ConfigManager::save() {
+    {
+        std::lock_guard<std::recursive_mutex> lock(mutex_);
+        if (save_batch_depth_ > 0) {
+            save_dirty_ = true;
+            return;
+        }
+    }
     try {
         std::filesystem::path dir = "sdmc:/switch/TorrentShopNX";
         if (config_path_.rfind("sdmc:/", 0) == 0 && !std::filesystem::exists(dir)) {
@@ -532,6 +563,7 @@ void ConfigManager::save() {
 #ifdef __SWITCH__
     fsdevCommitDevice("sdmc");
 #endif
+    save_count_.fetch_add(1, std::memory_order_relaxed);
     util::logLine("config: saved config.ini");
 }
 

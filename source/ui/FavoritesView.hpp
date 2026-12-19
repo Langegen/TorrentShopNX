@@ -5,6 +5,7 @@
 #include <memory>
 #include "../GameData.hpp"
 #include "../catalog/filter_manager.hpp"
+#include "SectionHeaderCell.hpp"
 
 namespace ui {
 
@@ -35,6 +36,8 @@ private:
         std::string title;       // empty in flat mode (no header drawn)
         std::vector<Game> games;
         bool isUntagged = false;
+        std::string subtitle;
+        SectionHeaderStyle headerStyle = SectionHeaderStyle::Primary;
     };
 
     catalog::FilterSortState filterState_;

@@ -182,9 +182,6 @@ void ExtraHubView::syncChrome() {
 
 void ExtraHubView::willAppear(bool resetState) {
     brls::Activity::willAppear(resetState);
-    if (auto* p = activePane()) {
-        p->onActivated();
-    }
     syncChrome();
 }
 

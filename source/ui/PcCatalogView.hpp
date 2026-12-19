@@ -7,6 +7,7 @@
 #include <memory>
 #include "../GameData.hpp"
 #include "../catalog/filter_manager.hpp"
+#include "SectionHeaderCell.hpp"
 
 namespace ui {
 
@@ -35,12 +36,21 @@ public:
     BRLS_BIND(brls::Label, headerTitle, "headerTitle");
     BRLS_BIND(brls::Label, statsHint, "statsHint");
 
+    struct CatalogSection {
+        std::string title;
+        std::string subtitle;
+        SectionHeaderStyle style = SectionHeaderStyle::Primary;
+        std::vector<const Game*> games;
+    };
+
+    size_t focusedSection_ = 0;
     int focusedRow_ = 0;
     int focusedCol_ = 0;
-    std::vector<const Game*> filteredGames_;
+    std::vector<CatalogSection> sections_;
 
 private:
     void updateHeaderTitle();
+    size_t totalGamesCount() const;
 
     std::string subforum_id_;
     std::string category_title_;

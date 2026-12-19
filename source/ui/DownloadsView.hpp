@@ -5,6 +5,7 @@
 #include <memory>
 #include "../GameData.hpp"
 #include "../download/download_manager.h"
+#include "downloads_layout_helper.hpp"
 
 namespace ui {
 
@@ -25,7 +26,6 @@ public:
 
     brls::View* getDefaultFocus() override;
     brls::View* getNextFocus(brls::FocusDirection direction, brls::View* currentView) override;
-    brls::View* getNextCellFocus(brls::FocusDirection direction);
 
     BRLS_BIND(brls::Box, headerBox, "headerBox");
     BRLS_BIND(brls::Image, cover, "cover");
@@ -47,7 +47,42 @@ public:
     BRLS_BIND(brls::Box, sdkWarningBox, "sdkWarningBox");
     BRLS_BIND(brls::Label, sdkConsoleLabel, "sdkConsoleLabel");
     BRLS_BIND(brls::Label, sdkGameLabel, "sdkGameLabel");
-    BRLS_BIND(brls::Box, componentsBox, "componentsBox");
+};
+
+class DownloadComponentCell : public brls::RecyclerCell {
+public:
+    DownloadComponentCell();
+    ~DownloadComponentCell() override = default;
+    static DownloadComponentCell* create();
+
+    bool focusSubscribed = false;
+
+    void clearRowActions();
+
+    brls::View* getDefaultFocus() override;
+    brls::View* getNextFocus(brls::FocusDirection direction, brls::View* currentView) override;
+
+    brls::Box* rowBox = nullptr;
+    brls::Box* badgeBox = nullptr;
+    brls::Label* badgeLabel = nullptr;
+    brls::Label* nameLabel = nullptr;
+    brls::Box* sdkPill = nullptr;
+    brls::Label* sdkPillLabel = nullptr;
+    brls::Box* summaryRow = nullptr;
+    brls::Label* summaryTxt = nullptr;
+    brls::Box* dlRow = nullptr;
+    brls::Label* dlLbl = nullptr;
+    brls::Box* dlBarBg = nullptr;
+    brls::Box* dlBar = nullptr;
+    brls::Label* dlTxt = nullptr;
+    brls::Box* instRow = nullptr;
+    brls::Label* instLbl = nullptr;
+    brls::Box* instBarBg = nullptr;
+    brls::Box* instBar = nullptr;
+    brls::Label* instTxt = nullptr;
+    brls::Label* compStatusLabel = nullptr;
+    brls::Label* compTimeLabel = nullptr;
+    brls::Label* compModeLabel = nullptr;
 };
 
 struct DownloadGroup {
@@ -104,10 +139,14 @@ public:
     BRLS_BIND(brls::Label, backlightHint, "backlightHint");
 
     void buildGroups(const std::vector<download::DownloadItem>& queue);
-    void updateCell(DownloadCell* cell, const DownloadGroup& group, const std::vector<download::DownloadItem>& queue, int row);
+    void rebuildDisplayRows();
+    void toggleGroupExpand(size_t groupIndex);
+    void updateHeaderCell(DownloadCell* cell, const DownloadGroup& group, const std::vector<download::DownloadItem>& queue, size_t groupIdx);
+    void updateComponentCell(DownloadComponentCell* cell, const DownloadGroup& group, const download::DownloadItem& itm, const std::vector<download::DownloadItem>& queue);
     std::vector<DownloadGroup> groups_;
-    size_t lastRows_ = 0;
-    std::vector<std::string> lastOrder_;
+    std::vector<DownloadsDisplayRow> displayRows_;
+    std::vector<std::string> lastRowKeys_;
+    std::string focusedRowKey_;
     int focusedRow_ = 0;
 
     static std::string friendlyInstallError(const std::string& raw);
@@ -115,11 +154,20 @@ public:
 private:
     void toggleBacklight();
     void setEmpty(bool empty);
+    void refreshStaticStrings();
+    void restoreFocusAfterReload();
     class EmptyState* emptyState_ = nullptr;
     void registerProgressCallback();
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
     std::vector<download::DownloadItem> queueSnapshot_;
     bool isVisible_ = false;
+
+    std::string strDownloadLabel_;
+    std::string strInstallLabel_;
+    std::string strExpand_;
+    std::string strCollapse_;
+    std::string strModeResume_;
+    std::string strModeStream_;
 
     class DownloadsDataSource : public brls::RecyclerDataSource {
     public:

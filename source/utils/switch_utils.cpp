@@ -30,13 +30,37 @@ namespace util {
 #ifdef __SWITCH__
 namespace {
 std::atomic<int> g_sleep_inhibit_count{0};
-std::atomic<int> g_cpu_boost_count{0};
+std::mutex g_boost_mtx;
+int g_forced_boost_count = 0;
+int g_bg_boost_count = 0;
+bool g_ui_idle_for_boost = false;
+bool g_fast_load_active = false;
 
 bool boostAllowed() {
     AppletType type = appletGetAppletType();
     if (type == AppletType_LibraryApplet || type == AppletType_OverlayApplet)
         return false;   // no apm privileges / no point in applet mode
     return hosversionAtLeast(7, 0, 0);   // ApmCpuBoostMode needs 7.0.0+
+}
+
+// Caller holds g_boost_mtx. Formats a message to log after unlocking.
+void applyCpuBoostLocked(std::string& logMsg) {
+    const bool wantFast = boostAllowed() &&
+                          ((g_forced_boost_count > 0) || (g_bg_boost_count > 0 && g_ui_idle_for_boost));
+    if (wantFast == g_fast_load_active) {
+        return;
+    }
+    Result rc = appletSetCpuBoostMode(wantFast ? ApmCpuBoostMode_FastLoad : ApmCpuBoostMode_Normal);
+    if (R_SUCCEEDED(rc)) {
+        g_fast_load_active = wantFast;
+        logMsg = wantFast ? "switch_utils: CPU boost enabled (1785 MHz)"
+                          : "switch_utils: CPU boost released";
+    } else if (wantFast) {
+        logMsg = "switch_utils: CPU boost failed rc=" + std::to_string(rc);
+    } else {
+        g_fast_load_active = false;
+        logMsg = "switch_utils: CPU boost release failed rc=" + std::to_string(rc);
+    }
 }
 
 struct SpaceCache {
@@ -78,29 +102,63 @@ void preventSleepEnd() {
 void cpuBoostBegin() {
     preventSleepBegin();
     if (!boostAllowed()) return;
-    int c = g_cpu_boost_count.fetch_add(1);
-    if (c > 0) return;   // already boosted by another active transfer
-    Result rc = appletSetCpuBoostMode(ApmCpuBoostMode_FastLoad);
-    if (R_SUCCEEDED(rc)) {
-        util::logLine("switch_utils: CPU boost enabled (1785 MHz)");
-    } else {
-        g_cpu_boost_count.fetch_sub(1);   // failed: never raised the refcount
-        util::logLine("switch_utils: CPU boost failed rc=" + std::to_string(rc));
+    std::string logMsg;
+    {
+        std::lock_guard<std::mutex> lock(g_boost_mtx);
+        g_forced_boost_count++;
+        applyCpuBoostLocked(logMsg);
     }
+    if (!logMsg.empty()) util::logLine(logMsg);
 }
 
 void cpuBoostEnd() {
+    if (boostAllowed()) {
+        std::string logMsg;
+        {
+            std::lock_guard<std::mutex> lock(g_boost_mtx);
+            if (g_forced_boost_count > 0) g_forced_boost_count--;
+            applyCpuBoostLocked(logMsg);
+        }
+        if (!logMsg.empty()) util::logLine(logMsg);
+    }
     preventSleepEnd();
+}
+
+void backgroundBoostBegin() {
+    preventSleepBegin();
     if (!boostAllowed()) return;
-    int c = g_cpu_boost_count.fetch_sub(1);
-    if (c < 1) {
-        g_cpu_boost_count.store(0);
-        return;
+    std::string logMsg;
+    {
+        std::lock_guard<std::mutex> lock(g_boost_mtx);
+        g_bg_boost_count++;
+        applyCpuBoostLocked(logMsg);
     }
-    if (c == 1) {
-        appletSetCpuBoostMode(ApmCpuBoostMode_Normal);
-        util::logLine("switch_utils: CPU boost released");
+    if (!logMsg.empty()) util::logLine(logMsg);
+}
+
+void backgroundBoostEnd() {
+    if (boostAllowed()) {
+        std::string logMsg;
+        {
+            std::lock_guard<std::mutex> lock(g_boost_mtx);
+            if (g_bg_boost_count > 0) g_bg_boost_count--;
+            applyCpuBoostLocked(logMsg);
+        }
+        if (!logMsg.empty()) util::logLine(logMsg);
     }
+    preventSleepEnd();
+}
+
+void setUiIdleForCpuBoost(bool idle) {
+    if (!boostAllowed()) return;
+    std::string logMsg;
+    {
+        std::lock_guard<std::mutex> lock(g_boost_mtx);
+        if (g_ui_idle_for_boost == idle) return;
+        g_ui_idle_for_boost = idle;
+        applyCpuBoostLocked(logMsg);
+    }
+    if (!logMsg.empty()) util::logLine(logMsg);
 }
 
 namespace {
@@ -128,6 +186,9 @@ void preventSleepBegin() {}
 void preventSleepEnd() {}
 void cpuBoostBegin() {}
 void cpuBoostEnd() {}
+void backgroundBoostBegin() {}
+void backgroundBoostEnd() {}
+void setUiIdleForCpuBoost(bool) {}
 
 namespace {
 bool g_mock_backlight_off = false;

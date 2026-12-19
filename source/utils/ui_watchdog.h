@@ -15,9 +15,12 @@
 
 namespace uiwd {
 
+using OsFocusCallback = void (*)(bool inFocus);
+
 void start();   // once, from main() before the main loop
 void beat();    // once per frame, from the UI thread
 void setFocused(bool focused); // notify on focus loss/regain (swkbd, HOME)
+void setOsFocusCallback(OsFocusCallback cb); // optional background-thread OS focus transition hook
 void stop();    // before shutdown
 
 // Writes one "[uistall] gap=0ms <tag> ..." line with the calling thread's

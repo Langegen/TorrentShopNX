@@ -3,8 +3,10 @@
 #include <string>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <functional>
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <nanovg.h>
 #include "../GameData.hpp"
@@ -70,8 +72,13 @@ public:
     std::string getConsoleJsonPath(const std::string& console_id) const;
     std::string getConsoleBinPath(const std::string& console_id) const;
     std::string getConsoleDownloadUrl(const std::string& console_id) const;
+    std::string getConsoleV2DownloadUrl(const std::string& console_id) const;
 
+    static bool isJsonFileV2(const std::string& jsonPath);
     bool isConsoleCatalogCached(const std::string& console_id) const;
+    bool isConsoleCatalogV2(const std::string& console_id) const;
+    std::vector<std::string> getLegacyV1CachedConsoles() const;
+    int countLegacyV1CachedConsoles() const;
     int getCachedGameCount(const std::string& console_id);
     void preloadCachedCounts();
     bool areCachedCountsReady() const;
@@ -95,6 +102,7 @@ public:
                                   std::atomic<bool>* cancel_flag = nullptr);
 
     int getTotalCachedGamesCount();
+    void clearMemoryCache();
 
 private:
     RetroCatalogManager();
@@ -107,6 +115,16 @@ private:
     std::mutex preload_mutex_;
     bool counts_dir_scanned_ = false;
     std::unordered_map<std::string, int> cached_counts_;
+    mutable std::unordered_map<std::string, bool> v2_flags_;
+
+    std::mutex v2_upgrade_mutex_;
+    std::unordered_set<std::string> v2_auto_upgrade_attempted_;
+
+    std::mutex mem_cache_mutex_;
+    std::string last_loaded_id_;
+    int64_t last_loaded_bin_mtime_ = 0;
+    int64_t last_loaded_bin_size_ = 0;
+    std::vector<Game> last_loaded_games_;
 };
 
 } // namespace catalog

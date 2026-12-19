@@ -539,7 +539,6 @@ CatalogUpdateResult CatalogUpdater::performDiffUpdate(const std::string& diffUrl
         res.already_up_to_date = true;
         auto& cfg = config::ConfigManager::instance();
         cfg.setLastCatalogDiffTime(std::time(nullptr));
-        cfg.save();
         return res;
     }
 
@@ -645,7 +644,6 @@ CatalogUpdateResult CatalogUpdater::performDiffUpdate(const std::string& diffUrl
 
     auto& cfg = config::ConfigManager::instance();
     cfg.setLastCatalogDiffTime(std::time(nullptr));
-    cfg.save();
 
     res.success = true;
     res.added_count = added;
@@ -736,10 +734,12 @@ CatalogUpdateResult CatalogUpdater::performFullUpdate(const std::string& catalog
         res.already_up_to_date = true;
         auto& cfg = config::ConfigManager::instance();
         std::time_t now = std::time(nullptr);
-        cfg.setLastCatalogFullTime(now);
-        cfg.setLastCatalogDiffTime(now);
-        cfg.setLastCatalogUpdateDate(config::ConfigManager::currentDateString());
-        cfg.save();
+        {
+            config::ConfigManager::ScopedSaveBatch batch(cfg);
+            cfg.setLastCatalogFullTime(now);
+            cfg.setLastCatalogDiffTime(now);
+            cfg.setLastCatalogUpdateDate(config::ConfigManager::currentDateString());
+        }
         return res;
     }
 
@@ -837,10 +837,12 @@ CatalogUpdateResult CatalogUpdater::performFullUpdate(const std::string& catalog
     if (updated && !online_games.empty() && !isCatalogUpdateAborted() && isTargetStillActive()) {
         auto& cfg = config::ConfigManager::instance();
         std::time_t now = std::time(nullptr);
-        cfg.setLastCatalogFullTime(now);
-        cfg.setLastCatalogDiffTime(now);
-        cfg.setLastCatalogUpdateDate(config::ConfigManager::currentDateString());
-        cfg.save();
+        {
+            config::ConfigManager::ScopedSaveBatch batch(cfg);
+            cfg.setLastCatalogFullTime(now);
+            cfg.setLastCatalogDiffTime(now);
+            cfg.setLastCatalogUpdateDate(config::ConfigManager::currentDateString());
+        }
 
         auto newSnapshot = std::make_shared<const std::vector<Game>>(std::move(online_games));
         catalog::FavoritesManager::instance().syncLegacyFavorites(*newSnapshot);

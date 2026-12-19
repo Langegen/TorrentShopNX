@@ -59,6 +59,12 @@ public:
     /// Возобновить приём задач
     void resume();
 
+    /// Pause/resume image fetching on OS focus loss/regain (e.g. HOME menu / sleep).
+    void setFocusPaused(bool paused);
+
+    /// Clear per-host cooldowns (e.g. on wake from sleep or mirror preference change).
+    void clearHostCooldowns();
+
     /// Обновить текущую позицию фокуса для приоритизации очереди обложек
     void setFocusedPosition(int row, int col);
 
@@ -102,20 +108,13 @@ private:
     void workerLoop();
     void diskWorkerLoop();
     void processTask(ImageTask& task, class HttpClient& http);
-    bool tryAdvanceFallback(ImageTask& task);
+    bool tryAdvanceFallback(ImageTask& task, int lastHttpStatus = 0, bool requireDifferentHost = false);
     // Priority against one snapshot of the focused cell: the UI thread moves
     // the focus at any time, and a comparator that changes its mind mid-sort
     // makes std::stable_sort write outside the queue (heap corruption).
     int calculatePriority(const ImageTask& task, int focusRow, int focusCol) const;
     void reprioritizeQueueLocked();
     void enqueueNetworkTask(ImageTask task);
-
-    struct HostCooldownInfo {
-        std::chrono::steady_clock::time_point until;
-        int consecutiveFails = 0;
-        int rateLimitFails = 0;
-        bool rateLimited = false;
-    };
 
     bool isHostInCooldown(const std::string& host, bool& isHardCooldown, std::chrono::steady_clock::time_point& until);
     bool isHostInCooldown(const std::string& host);
@@ -135,16 +134,22 @@ private:
     std::mutex diskMutex_;
     std::condition_variable diskCv_;
 
+    bool isPaused() const {
+        return focusPaused_.load(std::memory_order_acquire) ||
+               pauseCount_.load(std::memory_order_acquire) > 0;
+    }
+
     std::atomic<bool> running_{false};
-    std::atomic<bool> paused_{false};
+    std::atomic<int> pauseCount_{0};
+    std::atomic<bool> focusPaused_{false};
+    std::atomic<uint64_t> focusGen_{0};
     std::atomic<size_t> activeHttpFetches_{0};
     std::atomic<int> currentFocusedRow_{-1};
     std::atomic<int> currentFocusedCol_{-1};
     std::atomic<bool> needsSort_{false};
     ActiveCheckFn activeCheck_;
 
-    std::mutex failedHostsMutex_;
-    std::unordered_map<std::string, HostCooldownInfo> failedHosts_;
+    HostCooldownTracker hostCooldowns_;
     NotFoundUrlCache notFoundCache_;
 };
 

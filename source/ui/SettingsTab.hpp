@@ -5,8 +5,21 @@
 
 namespace ui {
 
+struct AppReleaseInfo {
+    bool ok = false;
+    std::string version;
+    std::string url;
+    std::string sha256;
+    std::string sourceUrl;
+    int lastStatus = 0;
+};
+
+AppReleaseInfo fetchLatestAppRelease(const std::string& primaryUrl,
+                                     const std::atomic<bool>* cancelFlag = nullptr);
+
 void downloadAndInstallAppUpdate(const std::string& url, const std::string& version,
-                                 std::function<void(bool)> onFinished = nullptr);
+                                 std::function<void(bool)> onFinished = nullptr,
+                                 const std::string& expectedSha256 = "");
 
 class SettingsTab : public brls::Activity {
 public:

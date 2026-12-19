@@ -189,10 +189,22 @@ static CURL* getReusableCurl(void*& handle) {
     return curl;
 }
 
+struct BodyWriteCtx {
+    std::string* out = nullptr;
+    size_t max_bytes = 0;
+    bool exceeded = false;
+};
+
 static size_t curlWriteBody(void* ptr, size_t size, size_t nmemb, void* userdata) {
-    auto* out = static_cast<std::string*>(userdata);
-    out->append(static_cast<const char*>(ptr), size * nmemb);
-    return size * nmemb;
+    auto* ctx = static_cast<BodyWriteCtx*>(userdata);
+    if (!ctx || !ctx->out) return 0;
+    const size_t bytes = size * nmemb;
+    if (ctx->max_bytes > 0 && (bytes > ctx->max_bytes || ctx->out->size() > ctx->max_bytes - bytes)) {
+        ctx->exceeded = true;
+        return 0;
+    }
+    ctx->out->append(static_cast<const char*>(ptr), bytes);
+    return bytes;
 }
 
 static size_t curlWriteHeader(void* ptr, size_t size, size_t nmemb, void* userdata) {
@@ -276,11 +288,12 @@ HttpResponse HttpClient::request(const std::string& method, const std::string& u
         if (!auth.empty()) headers = curl_slist_append(headers, auth.c_str());
 
         CurlXferContext xfer_ctx{cancel_flag_, progress_cb_};
+        BodyWriteCtx body_ctx{&resp.body, max_response_bytes_, false};
 
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curlWriteBody);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp.body);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body_ctx);
         curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, curlWriteHeader);
         curl_easy_setopt(curl, CURLOPT_HEADERDATA, &resp.headers);
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
@@ -290,6 +303,9 @@ HttpResponse HttpClient::request(const std::string& method, const std::string& u
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, conn_timeout);
         curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);
         curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
+        if (max_response_bytes_ > 0) {
+            curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(max_response_bytes_));
+        }
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
         curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
         curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 256L * 1024L);
@@ -315,8 +331,13 @@ HttpResponse HttpClient::request(const std::string& method, const std::string& u
         }
 
         CURLcode res = curl_easy_perform(curl);
+        resp.curl_code = static_cast<int>(res);
         long code = 0;
-        if (res == CURLE_OK) {
+        if (body_ctx.exceeded || res == CURLE_FILESIZE_EXCEEDED) {
+            resp.status_code = 0;
+            resp.curl_code = static_cast<int>(CURLE_FILESIZE_EXCEEDED);
+            resp.body = "Response exceeded max size (" + std::to_string(max_response_bytes_) + "B)";
+        } else if (res == CURLE_OK) {
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
             resp.status_code = static_cast<int>(code);
         } else {

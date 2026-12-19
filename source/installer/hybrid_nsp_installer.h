@@ -253,6 +253,7 @@ private:
     // cancel() is called from the UI, the dialog worker and the destructor; it joins and closes threads.
     std::mutex cancel_mutex_;
     std::atomic<bool> is_paused_{false};
+    std::atomic<bool> boost_held_{false};
 };
 
 } // namespace installer

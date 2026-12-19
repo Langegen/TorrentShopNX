@@ -29,6 +29,7 @@ std::atomic<u64> g_last_beat_ns{0};
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_focused{true};
 std::atomic<uint32_t> g_focus_gen{0};
+std::atomic<OsFocusCallback> g_os_focus_cb{nullptr};
 Thread g_thread;
 Handle g_ui_handle = INVALID_HANDLE;
 u64 g_code_lo = 0, g_code_hi = 0;
@@ -50,6 +51,10 @@ struct Sample {
 Sample sampleUi() {
     static u64 stack_copy[kStackWords];
     Sample s;
+    if (!g_focused.load(std::memory_order_acquire) ||
+        appletGetFocusState() != AppletFocusState_InFocus) {
+        return s;
+    }
     Result rc = svcSetThreadActivity(g_ui_handle, ThreadActivity_Paused);
     if (R_FAILED(rc)) { s.rc = rc; return s; }
 
@@ -90,6 +95,7 @@ Sample sampleUi() {
 void logSample(u64 gap_ms, int idx, const Sample& s) {
     char buf[512];
     if (!s.ok) {
+        if (s.rc == 0) return;
         std::snprintf(buf, sizeof(buf), "[uistall] gap=%llums sample=%d context unavailable rc=0x%x",
                       (unsigned long long)gap_ms, idx, (unsigned)s.rc);
         util::logLine(buf);
@@ -111,16 +117,55 @@ void threadMain(void*) {
     int samples = 0;
     u64 next_sample = 0;
     int lines = 0;
+    bool os_in_focus = true;
+    bool wait_for_fresh_beat = false;
+    u64 ignored_beat = 0;
     while (g_running.load(std::memory_order_relaxed)) {
         svcSleepThread(kPollNs);
-        if (!g_focused.load(std::memory_order_acquire) ||
-            appletGetFocusState() != AppletFocusState_InFocus) {
+        const bool cur_os_in_focus = (appletGetFocusState() == AppletFocusState_InFocus);
+        if (!cur_os_in_focus) {
+            if (os_in_focus) {
+                os_in_focus = false;
+                if (auto cb = g_os_focus_cb.load(std::memory_order_acquire)) {
+                    cb(false);
+                }
+            }
+            ignored_beat = g_last_beat_ns.load(std::memory_order_relaxed);
+            wait_for_fresh_beat = true;
+            stall_beat = 0;
+            samples = 0;
+            continue;
+        }
+        if (!g_focused.load(std::memory_order_acquire)) {
+            ignored_beat = g_last_beat_ns.load(std::memory_order_relaxed);
+            wait_for_fresh_beat = true;
             stall_beat = 0;
             samples = 0;
             continue;
         }
         u64 beat = g_last_beat_ns.load(std::memory_order_relaxed);
-        if (beat == 0) continue;
+        if (beat == 0) {
+            stall_beat = 0;
+            samples = 0;
+            continue;
+        }
+        if (wait_for_fresh_beat) {
+            if (beat == ignored_beat) {
+                continue;
+            }
+            wait_for_fresh_beat = false;
+            if (!os_in_focus) {
+                os_in_focus = true;
+                if (auto cb = g_os_focus_cb.load(std::memory_order_acquire)) {
+                    cb(true);
+                }
+            }
+        } else if (!os_in_focus) {
+            os_in_focus = true;
+            if (auto cb = g_os_focus_cb.load(std::memory_order_acquire)) {
+                cb(true);
+            }
+        }
         u64 now = nowNs();
         u64 gap = now > beat ? now - beat : 0;
         if (gap < kStallNs || gap > 60ULL * 1000 * 1000 * 1000) {
@@ -178,7 +223,11 @@ void beat() {
 void setFocused(bool focused) {
     g_focus_gen.fetch_add(1, std::memory_order_release);
     g_focused.store(focused, std::memory_order_release);
-    g_last_beat_ns.store(focused ? nowNs() : 0, std::memory_order_relaxed);
+    g_last_beat_ns.store(0, std::memory_order_relaxed);
+}
+
+void setOsFocusCallback(OsFocusCallback cb) {
+    g_os_focus_cb.store(cb, std::memory_order_release);
 }
 
 void logCurrentStack(const char* tag) {
@@ -229,6 +278,7 @@ namespace uiwd {
 void start() {}
 void beat() {}
 void setFocused(bool) {}
+void setOsFocusCallback(OsFocusCallback) {}
 void stop() {}
 void logCurrentStack(const char*) {}
 } // namespace uiwd

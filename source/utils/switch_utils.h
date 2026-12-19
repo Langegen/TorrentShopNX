@@ -120,12 +120,18 @@ bool isSdCardFat32();
 void preventSleepBegin();
 void preventSleepEnd();
 
-// CPU boost during heavy transfers: raises the CPU from 1020 MHz to 1785 MHz
-// (ApmCpuBoostMode_FastLoad) and disables auto-sleep while at least one
-// download/install/extraction is active. ~75% more CPU for SHA/zstd/bsd-IPC-bound work.
-// Refcounted, idempotent, and a no-op off-Switch / in applet mode / on old firmware.
+// Unconditional CPU boost (used at cold startup): raises the CPU from 1020 MHz
+// to 1785 MHz (ApmCpuBoostMode_FastLoad) and disables auto-sleep. Note that
+// Horizon OS underclocks GPU to 76.8 MHz while FastLoad is active.
 void cpuBoostBegin();
 void cpuBoostEnd();
+
+// Background transfer boost: always prevents auto-sleep immediately, and enables
+// ApmCpuBoostMode_FastLoad only while the UI is idle or screen backlight is OFF
+// (controlled via setUiIdleForCpuBoost) so active UI navigation stays at 60 FPS.
+void backgroundBoostBegin();
+void backgroundBoostEnd();
+void setUiIdleForCpuBoost(bool idle);
 
 // RAII helper to ensure auto-sleep is disabled during a critical scope.
 struct ScopedSleepInhibitor {
@@ -135,12 +141,20 @@ struct ScopedSleepInhibitor {
     ScopedSleepInhibitor& operator=(const ScopedSleepInhibitor&) = delete;
 };
 
-// RAII helper to ensure CPU boost and sleep prevention during a heavy operation.
+// RAII helper to ensure unconditional CPU boost and sleep prevention.
 struct ScopedCpuBoost {
     ScopedCpuBoost() { cpuBoostBegin(); }
     ~ScopedCpuBoost() { cpuBoostEnd(); }
     ScopedCpuBoost(const ScopedCpuBoost&) = delete;
     ScopedCpuBoost& operator=(const ScopedCpuBoost&) = delete;
+};
+
+// RAII helper to ensure sleep prevention + idle-gated CPU boost during heavy ops.
+struct ScopedBackgroundCpuBoost {
+    ScopedBackgroundCpuBoost() { backgroundBoostBegin(); }
+    ~ScopedBackgroundCpuBoost() { backgroundBoostEnd(); }
+    ScopedBackgroundCpuBoost(const ScopedBackgroundCpuBoost&) = delete;
+    ScopedBackgroundCpuBoost& operator=(const ScopedBackgroundCpuBoost&) = delete;
 };
 
 // Joy-Con / controller haptic feedback.

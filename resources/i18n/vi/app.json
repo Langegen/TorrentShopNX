@@ -596,7 +596,9 @@
         "sort_date_asc": "Theo ngày thêm (cũ nhất trước)",
         "lang_ara": "Có tiếng Ả Rập (ARA)",
         "lang_chs": "Tiếng Trung giản thể (CHS)",
-        "lang_cht": "Tiếng Trung phồn thể (CHT)"
+        "lang_cht": "Tiếng Trung phồn thể (CHT)",
+        "only_hacks": "Chỉ bản hack & mod",
+        "only_installed": "Chỉ đã cài đặt"
     },
     "genres": {
         "action": "Hành động",
@@ -1158,7 +1160,40 @@
         "not_cached_sub": "Mở danh mục để tải danh sách game và ảnh bìa",
         "download_and_open": "Tải về & Mở",
         "vita_fw_sony_failed_msg": "Đã cài Vita3K! Không tải được firmware từ máy chủ Sony — bạn có thể tải trực tiếp bên trong ứng dụng Vita3K.",
-        "emu_not_found": "Không tìm thấy gói giả lập"
+        "emu_not_found": "Không tìm thấy gói giả lập",
+        "badge_hack": "HACK",
+        "badge_versions_fmt": "{0} bản",
+        "error_file_not_in_romset": "Không tìm thấy tệp ROM được yêu cầu trong torrent romset",
+        "hub_main_section": "Mục chính",
+        "hub_genres_section": "Thể loại",
+        "hub_all_games": "Tất cả trò chơi",
+        "hub_all_games_desc": "Danh mục đầy đủ các trò chơi lẻ không kèm tuyển tập",
+        "hub_russian": "Tiếng Nga",
+        "hub_russian_desc": "Bản địa hóa chính thức và bản dịch của fan",
+        "hub_top_rated": "Top & Phổ biến",
+        "hub_top_rated_desc": "Trò chơi được đánh giá cao và phổ biến nhất",
+        "hub_hacks": "Bản hack & mod",
+        "hub_hacks_desc": "ROM hack, mod của fan và bản undub",
+        "hub_compilations": "Tuyển tập & Romset",
+        "hub_compilations_desc": "Bộ No-Intro đầy đủ, tuyển tập và gói ROM",
+        "version_btn_fmt": "Phiên bản: {0} ({1}/{2})",
+        "version_picker_title": "Chọn phiên bản trò chơi",
+        "version_group_translations": "Bản dịch",
+        "version_group_originals": "Bản gốc",
+        "version_group_hacks": "Bản hack & mod",
+        "version_translation": "Bản dịch",
+        "version_original": "Bản gốc",
+        "version_hack": "Hack / Mod",
+        "version_voice_tag": "Lồng tiếng",
+        "version_text_tag": "Văn bản",
+        "upgrading_to_v2": "Đang nâng cấp danh mục lên v2...",
+        "upgraded_to_v2_notify": "Đã nâng cấp danh mục lên v2: {0} trò chơi",
+        "v2_upgrade_prompt_title": "Đã có danh mục trò chơi v2 mới",
+        "v2_upgrade_prompt_desc": "Tìm thấy {0} bộ nhớ đệm v1 cũ. Danh mục v2 tách riêng trò chơi lẻ khỏi tuyển tập, thêm chọn bản dịch/hack, ảnh bìa và cài đặt ROM riêng lẻ.",
+        "v2_upgrade_now_btn": "Nâng cấp lên v2 ({0})",
+        "v2_available_summary": "Danh mục v1 cũ sẵn sàng nâng cấp lên v2: {0}.",
+        "badge_v2_available": "Có bản v2",
+        "hint_update_v2": "Nâng cấp lên v2"
     },
     "dashboard": {
         "catalog_title": "MỚI TRONG DANH MỤC",
@@ -1741,5 +1776,10 @@
         "hint_done": "Xong",
         "hint_cancel": "Hủy",
         "placeholder": "Nhập văn bản..."
+    },
+    "search": {
+        "exact_matches": "Kết quả chính xác",
+        "similar_matches": "Kết quả tương tự",
+        "no_exact_matches": "Không có kết quả chính xác"
     }
 }

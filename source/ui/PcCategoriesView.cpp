@@ -359,11 +359,18 @@ void PcPane::startBackgroundCatalogLoad() {
             if (!flag->load()) return;
             catalogLoadingBg_ = false;
             if (ok) {
-                buildEntries();
-                buildSidebar();
-                updateBanner(false);
-                rebuildPreviewCards(true);
-                notifyMetaChanged();
+                if (isPaneVisibleOnTopActivity()) {
+                    pendingSidebarRefresh_ = false;
+                    pendingPreviewRefresh_ = false;
+                    buildEntries();
+                    buildSidebar();
+                    updateBanner(false);
+                    rebuildPreviewCards(true);
+                    notifyMetaChanged();
+                } else {
+                    pendingSidebarRefresh_ = true;
+                    pendingPreviewRefresh_ = true;
+                }
             }
         });
     });
@@ -385,17 +392,37 @@ void PcPane::onActivated() {
     }
     startBackgroundCatalogLoad();
 
+    if (pendingSidebarRefresh_) {
+        pendingSidebarRefresh_ = false;
+        pendingPreviewRefresh_ = false;
+        buildEntries();
+        buildSidebar();
+        updateBanner(false);
+        rebuildPreviewCards(false);
+    } else if (pendingPreviewRefresh_) {
+        pendingPreviewRefresh_ = false;
+        updateBanner(false);
+        rebuildPreviewCards(true);
+    }
+
     if (catalog::PcCatalogManager::instance().isLoaded() &&
         catalog::PcCatalogManager::instance().shouldAutoUpdate()) {
         auto flag = alive_;
         catalog::PcCatalogManager::instance().updateCatalogInBackground([this, flag](bool ok) {
             if (!flag->load() || !ok) return;
             previewCache_.clear();
-            buildEntries();
-            buildSidebar();
-            updateBanner(false);
-            rebuildPreviewCards(false);
-            notifyMetaChanged();
+            if (isPaneVisibleOnTopActivity()) {
+                pendingSidebarRefresh_ = false;
+                pendingPreviewRefresh_ = false;
+                buildEntries();
+                buildSidebar();
+                updateBanner(false);
+                rebuildPreviewCards(false);
+                notifyMetaChanged();
+            } else {
+                pendingSidebarRefresh_ = true;
+                pendingPreviewRefresh_ = true;
+            }
         });
     }
     notifyMetaChanged();
@@ -403,6 +430,18 @@ void PcPane::onActivated() {
 
 void PcPane::onResumePane() {
     refreshAutorunUi();
+    if (pendingSidebarRefresh_) {
+        pendingSidebarRefresh_ = false;
+        pendingPreviewRefresh_ = false;
+        buildEntries();
+        buildSidebar();
+        updateBanner(false);
+        rebuildPreviewCards(false);
+    } else if (pendingPreviewRefresh_) {
+        pendingPreviewRefresh_ = false;
+        updateBanner(false);
+        rebuildPreviewCards(true);
+    }
     if (catalog::PcCatalogManager::instance().isLoaded() && !isAutorunEntry(selectedId_)) {
         loadPreviewAsync(selectedId_);
     }
@@ -762,8 +801,13 @@ void PcPane::loadPreviewAsync(const std::string& id) {
                 if (cnt >= 0) itRow->second->setCountText(std::to_string(cnt));
             }
             if (selectedId_ == id) {
-                updateBanner(false);
-                rebuildPreviewCards(true);
+                if (isPaneVisibleOnTopActivity()) {
+                    pendingPreviewRefresh_ = false;
+                    updateBanner(false);
+                    rebuildPreviewCards(true);
+                } else {
+                    pendingPreviewRefresh_ = true;
+                }
             }
         });
     });

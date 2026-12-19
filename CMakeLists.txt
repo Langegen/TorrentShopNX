@@ -154,6 +154,38 @@ add_custom_command(TARGET homebrew_ui POST_BUILD
         "$<TARGET_FILE_DIR:homebrew_ui>/resources"
 )
 
+# Standalone retro catalog v2 verification test:
+# cmake --build build_pc --target test_retro_catalog_v2
+file(GLOB RETRO_V2_7ZSDK "${CMAKE_CURRENT_SOURCE_DIR}/source/7zsdk/*.c")
+set(RETRO_V2_TEST_SOURCES
+    pctest/test_retro_catalog_v2.cpp
+    source/catalog/retro_catalog_normalizer.cpp
+    source/catalog/retro_layout.cpp
+    source/catalog/retro_catalog_manager.cpp
+    source/catalog/installed_retro_games.cpp
+    source/catalog/game_stats_manager.cpp
+    source/config/config.cpp
+    source/utils/log.cpp
+    source/utils/archive_utils.cpp
+    source/utils/archive_peek.cpp
+    source/utils/big_file.cpp
+    source/utils/extraction_journal.cpp
+    source/utils/file_ops.cpp
+    source/utils/hash_utils.cpp
+    source/utils/switch_utils.cpp
+    source/utils/ui_watchdog.cpp
+    source/utils/zip_reader.cpp
+    source/utils/sevenzip_utils.cpp
+    source/installer/nexus_usb_client.cpp
+    source/net/http_client.cpp
+    ${RETRO_V2_7ZSDK}
+)
+add_executable(test_retro_catalog_v2 EXCLUDE_FROM_ALL ${RETRO_V2_TEST_SOURCES})
+target_include_directories(test_retro_catalog_v2 PRIVATE $<TARGET_PROPERTY:TorrentShopNX,INCLUDE_DIRECTORIES>)
+target_compile_definitions(test_retro_catalog_v2 PRIVATE $<TARGET_PROPERTY:TorrentShopNX,COMPILE_DEFINITIONS>)
+target_link_directories(test_retro_catalog_v2 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/pctest/deps/lib")
+target_link_libraries(test_retro_catalog_v2 PRIVATE $<TARGET_PROPERTY:TorrentShopNX,LINK_LIBRARIES>)
+
 # Copy resources to the build directory so Borealis finds XML, images, fonts, i18n
 add_custom_command(TARGET TorrentShopNX POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_directory

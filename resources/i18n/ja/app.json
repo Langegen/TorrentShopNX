@@ -596,7 +596,9 @@
         "sort_date_asc": "追加日昇順 (古い順)",
         "lang_ara": "アラビア語を含む (ARA)",
         "lang_chs": "簡体字中国語 (CHS)",
-        "lang_cht": "繁体字中国語 (CHT)"
+        "lang_cht": "繁体字中国語 (CHT)",
+        "only_hacks": "ハック・MODのみ",
+        "only_installed": "インストール済みのみ"
     },
     "settings": {
         "title": "設定",
@@ -1133,7 +1135,40 @@
         "not_cached_sub": "カタログを開いてゲーム一覧とジャケットを取得します",
         "download_and_open": "取得して開く",
         "vita_fw_sony_failed_msg": "Vita3Kをインストールしました！Sonyサーバーからファームウェアを取得できませんでした。Vita3K本体内から直接ダウンロードできます。",
-        "emu_not_found": "エミュレーターパッケージが見つかりません"
+        "emu_not_found": "エミュレーターパッケージが見つかりません",
+        "badge_hack": "HACK",
+        "badge_versions_fmt": "{0} 版",
+        "error_file_not_in_romset": "要求されたROMファイルがロムセットのトレント内に見つかりません",
+        "hub_main_section": "メインセクション",
+        "hub_genres_section": "ジャンル",
+        "hub_all_games": "すべてのゲーム",
+        "hub_all_games_desc": "コレクションを除く単体ゲームの完全カタログ",
+        "hub_russian": "ロシア語版",
+        "hub_russian_desc": "公式ローカライズおよびファン翻訳",
+        "hub_top_rated": "人気・高評価",
+        "hub_top_rated_desc": "評価が高く人気のゲーム",
+        "hub_hacks": "ハック・MOD",
+        "hub_hacks_desc": "ROMハック、ファンMOD、アンダブ版",
+        "hub_compilations": "コレクション・ロムセット",
+        "hub_compilations_desc": "No-Intro完全セット、アンソロジー、パック",
+        "version_btn_fmt": "バージョン: {0} ({1}/{2})",
+        "version_picker_title": "ゲームバージョンを選択",
+        "version_group_translations": "翻訳版",
+        "version_group_originals": "オリジナル版",
+        "version_group_hacks": "ハック・MOD",
+        "version_translation": "翻訳",
+        "version_original": "オリジナル",
+        "version_hack": "ハック / MOD",
+        "version_voice_tag": "音声",
+        "version_text_tag": "テキスト",
+        "upgrading_to_v2": "カタログをv2に更新中...",
+        "upgraded_to_v2_notify": "カタログをv2に更新しました: {0}本",
+        "v2_upgrade_prompt_title": "新しいv2ゲームカタログが利用可能です",
+        "v2_upgrade_prompt_desc": "古いv1キャッシュが{0}件見つかりました。v2では単品ゲームとセット集を分離し、翻訳・ハック選択、ジャケット画像、個別ROMインストールに対応します。",
+        "v2_upgrade_now_btn": "v2に更新 ({0})",
+        "v2_available_summary": "v2へ更新可能な旧v1カタログ: {0}件。",
+        "badge_v2_available": "v2利用可能",
+        "hint_update_v2": "v2に更新"
     },
     "dashboard": {
         "catalog_title": "カタログの新着",
@@ -1741,5 +1776,10 @@
         "hint_done": "完了",
         "hint_cancel": "キャンセル",
         "placeholder": "テキストを入力..."
+    },
+    "search": {
+        "exact_matches": "完全一致",
+        "similar_matches": "類似する候補",
+        "no_exact_matches": "完全一致なし"
     }
 }

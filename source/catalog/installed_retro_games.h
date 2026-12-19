@@ -9,15 +9,18 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "../GameData.hpp"
 
 namespace catalog {
 
 struct InstalledRetroGame {
-    std::string key;          // topic id, or a name derived from the title
+    std::string key;           // topic id, variant key (rv_...), or a name derived from the title
     std::string topic_id;
+    std::string variant_id;
+    std::string variant_label;
     std::string title;
     std::string console_id;
-    std::string launch_path;  // what the emulator lists (.m3u, ROM, archive), may be empty
+    std::string launch_path;   // what the emulator lists (.m3u, ROM, archive), may be empty
     std::time_t installed_at = 0;
     std::vector<std::string> paths; // files and folders, absolute (sdmc:/...)
 };
@@ -36,6 +39,12 @@ public:
     bool isInstalled(const std::string& topic_id) const;
     // The manifest exists and what the emulator lists is still on the card.
     bool isPresentOnCard(const std::string& topic_id) const;
+
+    // Variant-aware checks for grouped retro games.
+    bool isVariantInstalled(const std::string& variant_key) const;
+    bool isVariantPresentOnCard(const std::string& variant_key) const;
+    std::string findInstalledVariantKey(const Game& game, const RetroVariant& v) const;
+    bool isAnyVariantInstalled(const Game& game) const;
 
     // Deletes the game's files and folders and the manifest.
     bool uninstall(const std::string& key, std::string& out_error);

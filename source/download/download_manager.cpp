@@ -34,6 +34,7 @@
 #include "../datasource/concat_data_source.h"
 #include "../utils/archive_peek.h"
 #include "../installer/installed_ports.h"
+#include "../installer/shared_settings_ownership.hpp"
 #include "../installer/PortInstallPlanner.hpp"
 #include "../installer/nexus_usb_client.h"
 #include "../GameData.hpp"
@@ -836,6 +837,22 @@ static void fileCopyWorker(std::shared_ptr<datasource::IDataSource> source,
         }
     } else if (file_index >= 0 && !is_homebrew) {
         target_indices.push_back(resolveIndexByName(file_index));
+    } else if (retro_info && !forced_stream_name.empty()) {
+        std::vector<catalog::retro::TorrentFileRef> allRefs;
+        allRefs.reserve(files.size());
+        for (const auto& f : files) {
+            allRefs.push_back({f.index, f.name, static_cast<uint64_t>(f.size)});
+        }
+        target_indices = catalog::retro::resolveVariantTorrentFiles(allRefs, forced_stream_name);
+        if (target_indices.empty()) {
+            st->failed = true;
+            st->error = brls::getStr("app/retro/error_file_not_in_romset");
+            std::string firstPath = allRefs.empty() ? "<empty>" : allRefs.front().path;
+            util::logLine("download: variant file_path not found in romset: " + forced_stream_name +
+                          " (torrent_files=" + std::to_string(allRefs.size()) +
+                          ", first=" + firstPath + ")");
+            return;
+        }
     } else {
         // Все файлы раздачи
         target_indices.reserve(files.size());
@@ -1687,12 +1704,22 @@ static void fileCopyWorker(std::shared_ptr<datasource::IDataSource> source,
             if (!fin.written.empty()) {
                 auto& installed = catalog::InstalledRetroGames::instance();
                 catalog::InstalledRetroGame g;
-                // Picked files of a release come as "<topic>_<file>" / "<topic>_romset": one entry per release.
-                const std::string release_topic = topic_id.substr(0, topic_id.find('_'));
+                // Keep variant keys ("rv_<topic>_<hash>") intact; legacy picked files "<topic>_<file>" strip at '_'.
+                const std::string release_topic = (topic_id.rfind("rv_", 0) == 0)
+                    ? topic_id
+                    : topic_id.substr(0, topic_id.find('_'));
                 g.key = catalog::InstalledRetroGames::keyFor(release_topic, release_title);
                 installed.load(g.key, g);
                 g.key = catalog::InstalledRetroGames::keyFor(release_topic, release_title);
                 g.topic_id = release_topic;
+                if (release_topic.rfind("rv_", 0) == 0) {
+                    g.variant_id = release_topic;
+                    size_t ob = release_title.rfind('[');
+                    size_t cb = (ob != std::string::npos) ? release_title.find(']', ob + 1) : std::string::npos;
+                    if (ob != std::string::npos && cb != std::string::npos && cb > ob + 1) {
+                        g.variant_label = release_title.substr(ob + 1, cb - ob - 1);
+                    }
+                }
                 g.title = cleanTitle(release_title);
                 g.console_id = retro_console_id;
                 g.installed_at = std::time(nullptr);
@@ -2289,6 +2316,10 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
                 std::string full = resolved_extract_dir;
                 if (!full.empty() && full.back() != '/') full += '/';
                 full += target;
+                if (!isDir && installer::homebrewOwnsOunceSettings(full, TSNX_SD_ROOT)) {
+                    util::logLine("port_installer: preserving independently installed Settings " + full);
+                    return std::string{};
+                }
                 if (isDir) {
                     resume->journal.createDirectories(full);
                 } else {
@@ -2401,6 +2432,18 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
                 continue;
             }
             const std::string resolved = resolvePlatformPath(dit->second);
+            if (installer::homebrewOwnsOunceSettings(resolved, TSNX_SD_ROOT)) {
+                if (const auto* lf = findFile(idx)) {
+                    overall_dl_written += static_cast<uint64_t>(lf->size);
+                    st->dl_written.store(overall_dl_written);
+                    if (total_dl_bytes > 0) {
+                        st->dl_progress.store(std::clamp(static_cast<float>(
+                            static_cast<double>(overall_dl_written) / static_cast<double>(total_dl_bytes)), 0.0f, 1.0f));
+                    }
+                }
+                util::logLine("port_installer: preserving independently installed Settings " + resolved);
+                continue;
+            }
             if (resume->done_files.count(idx)) {
                 std::error_code ec;
                 const auto* lf = findFile(idx);
@@ -2627,6 +2670,22 @@ static bool torrentStillNeeded(const std::vector<download::DownloadItem>& queue,
     return false;
 }
 
+bool DownloadManager::hasActiveSiblingTorrentHash(size_t skip_index, const std::string& hash) const {
+    if (hash.empty()) return false;
+    for (size_t j = 0; j < queue_.size(); ++j) {
+        if (j == skip_index) continue;
+        const auto& other = queue_[j];
+        if (other.torrent_hash.empty() || !util::equalsIgnoreCase(other.torrent_hash, hash)) continue;
+        if (other.state == DownloadState::Downloading ||
+            other.state == DownloadState::StreamPreparing ||
+            other.state == DownloadState::StreamInstalling ||
+            other.state == DownloadState::Installing) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool DownloadManager::isLocalBackend() const {
     return ds_manager_.mode() == datasource::DataSourceMode::LocalClient ||
            ds_manager_.mode() == datasource::DataSourceMode::CustomEngine;
@@ -2636,9 +2695,9 @@ static void updateSleepPolicy(bool has_active_transfers) {
     static bool last_boosted = false;
     if (has_active_transfers != last_boosted) {
         if (has_active_transfers) {
-            util::cpuBoostBegin();
+            util::backgroundBoostBegin();
         } else {
-            util::cpuBoostEnd();
+            util::backgroundBoostEnd();
         }
         last_boosted = has_active_transfers;
     }
@@ -4287,7 +4346,8 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
 
         if (item.game_stage_dispatched) {
             if (item.state == DownloadState::Paused) {
-                if (is_local_client && !item.torrent_hash.empty()) {
+                if (is_local_client && !item.torrent_hash.empty() &&
+                    !hasActiveSiblingTorrentHash(i, item.torrent_hash)) {
                     tsnx_engine_pause_torrent(nullptr, item.torrent_hash.c_str());
                 }
                 item.download_speed_kbps = 0.0f;
@@ -4550,7 +4610,8 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
             item.state == DownloadState::StreamInstalling ||
             item.state == DownloadState::StreamPreparing ||
             item.state == DownloadState::Paused) {
-            if (!item.priorities_set && !item.selected_files.empty()) {
+            if (item.state != DownloadState::Paused &&
+                !item.priorities_set && !item.selected_files.empty()) {
                 std::vector<torrent::TorrentFileInfo> files;
                 bool got_files = false;
                 if (item.torrent_id >= 0 && torrent_) {
@@ -4599,10 +4660,12 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
                 item.dht = t.dht;
 
                 // Self-heal a pause that raced the stream open: the engine
-                // torrent may have landed after pause_torrent() ran.
+                // torrent may have landed after pause_torrent() ran, unless
+                // another sibling task with the same info-hash is active.
                 if (is_local_client &&
                     item.state == DownloadState::Paused &&
-                    !item.torrent_hash.empty()) {
+                    !item.torrent_hash.empty() &&
+                    !hasActiveSiblingTorrentHash(i, item.torrent_hash)) {
                     tsnx_engine_pause_torrent(nullptr, item.torrent_hash.c_str());
                 }
 
@@ -4784,7 +4847,7 @@ void DownloadManager::trackProgressLocked(bool list_refreshed) {
                 item.retro_console_id.empty() &&
                 !item.auto_hybrid_started &&
                 !item.hybrid_installer &&
-                ds_manager_.mode() != datasource::DataSourceMode::LocalClient) {
+                !isLocalBackend()) {
                 if (startHybridInstall(i)) {
                     item.auto_hybrid_started = true;
                 }
@@ -6063,7 +6126,8 @@ bool DownloadManager::pauseDownload(size_t index) {
         // completely cancels the installer and destroys NCM placeholders.
         // Instead, pausing the torrent engine stops incoming data, causing the installer
         // to safely wait on the buffer until resumed.
-        if (isLocalBackend() && !item.torrent_hash.empty()) {
+        if (isLocalBackend() && !item.torrent_hash.empty() &&
+            !hasActiveSiblingTorrentHash(index, item.torrent_hash)) {
             tsnx_engine_pause_torrent(nullptr, item.torrent_hash.c_str());
         }
 

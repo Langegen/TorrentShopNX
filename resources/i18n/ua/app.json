@@ -596,7 +596,9 @@
         "sort_date_asc": "За датою (спочатку старі)",
         "lang_ara": "З арабською мовою (ARA)",
         "lang_chs": "Спрощена китайська (CHS)",
-        "lang_cht": "Традиційна китайська (CHT)"
+        "lang_cht": "Традиційна китайська (CHT)",
+        "only_hacks": "Тільки хаки та моди",
+        "only_installed": "Тільки встановлені"
     },
     "genres": {
         "action": "Екшен",
@@ -1158,7 +1160,40 @@
         "not_cached_sub": "Відкрийте каталог, щоб завантажити список ігор та обкладинки",
         "download_and_open": "Завантажити й відкрити",
         "vita_fw_sony_failed_msg": "Vita3K встановлено! Не вдалося завантажити прошивку із серверів Sony — ви можете завантажити та встановити її безпосередньо всередині самого Vita3K.",
-        "emu_not_found": "Пакет емулятора не знайдено"
+        "emu_not_found": "Пакет емулятора не знайдено",
+        "badge_hack": "ХАК",
+        "badge_versions_fmt": "{0} вер.",
+        "error_file_not_in_romset": "Потрібний ROM-файл не знайдено в торенті ромсету",
+        "hub_main_section": "Основні розділи",
+        "hub_genres_section": "Жанри",
+        "hub_all_games": "Усі ігри",
+        "hub_all_games_desc": "Повний каталог окремих ігор без збірників",
+        "hub_russian": "Російською мовою",
+        "hub_russian_desc": "Офіційні локалізації та фанатські переклади",
+        "hub_top_rated": "Топ і популярне",
+        "hub_top_rated_desc": "Найкращі ігри за оцінками та популярністю",
+        "hub_hacks": "Хаки та моди",
+        "hub_hacks_desc": "Ромхаки, фан-моди та undub-видання",
+        "hub_compilations": "Збірники та ромсети",
+        "hub_compilations_desc": "Повні сети No-Intro, антології та паки",
+        "version_btn_fmt": "Версія: {0} ({1}/{2})",
+        "version_picker_title": "Вибір версії гри",
+        "version_group_translations": "Переклади",
+        "version_group_originals": "Оригінали",
+        "version_group_hacks": "Хаки та моди",
+        "version_translation": "Переклад",
+        "version_original": "Оригінал",
+        "version_hack": "Хак / Мод",
+        "version_voice_tag": "Озвучення",
+        "version_text_tag": "Текст",
+        "upgrading_to_v2": "Оновлення каталогу до v2...",
+        "upgraded_to_v2_notify": "Каталог оновлено до v2: ігор {0}",
+        "v2_upgrade_prompt_title": "Доступний новий каталог ігор v2",
+        "v2_upgrade_prompt_desc": "Знайдено застарілих кешів v1: {0}. Каталог v2 відокремлює ігри від збірників, додає вибір перекладів і хаків, обкладинки та точкове встановлення ROM із ромсетів.",
+        "v2_upgrade_now_btn": "Оновити до v2 ({0})",
+        "v2_available_summary": "Знайдено баз v1 для оновлення до v2: {0}.",
+        "badge_v2_available": "Доступна v2",
+        "hint_update_v2": "Оновити до v2"
     },
     "dashboard": {
         "catalog_title": "НОВИНКИ КАТАЛОГУ",
@@ -1741,5 +1776,10 @@
         "hint_done": "Готово",
         "hint_cancel": "Скасувати",
         "placeholder": "Введіть текст..."
+    },
+    "search": {
+        "exact_matches": "Точні збіги",
+        "similar_matches": "Схожі збіги",
+        "no_exact_matches": "Точних збігів немає"
     }
 }

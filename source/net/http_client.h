@@ -10,6 +10,7 @@ namespace net {
 
 struct HttpResponse {
     int status_code = 0;
+    int curl_code = 0;
     std::string headers;
     std::string body;
 };
@@ -83,6 +84,9 @@ public:
     /// Установить таймаут (секунды)
     void setTimeout(int seconds) { timeout_sec_ = seconds; }
 
+    /// Установить максимальный размер тела ответа для httpGet/httpPost (0 = без лимита)
+    void setMaxResponseBytes(size_t max_bytes) { max_response_bytes_ = max_bytes; }
+
     /// Включить/выключить Keep-Alive
     void setKeepAlive(bool enabled) { keep_alive_ = enabled; }
 
@@ -101,6 +105,7 @@ private:
     std::string buildRangeHeader(uint64_t offset, uint64_t length) const;
 
     int  timeout_sec_ = 30;
+    size_t max_response_bytes_ = 0;
     bool keep_alive_  = true;
     const std::atomic<bool>* cancel_flag_ = nullptr;
     ProgressCallback progress_cb_ = nullptr;

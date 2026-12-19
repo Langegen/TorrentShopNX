@@ -49,6 +49,14 @@ public:
     virtual std::string startHintLabel() const { return ""; }
 
 protected:
+    bool isPaneVisibleOnTopActivity() {
+        if (this->getVisibility() != brls::Visibility::VISIBLE) return false;
+        const auto& stack = brls::Application::getActivitiesStack();
+        if (stack.empty()) return false;
+        brls::Activity* parent = this->getParentActivity();
+        return parent && stack.back() == parent;
+    }
+
     void notifyMetaChanged() {
         if (hostCallbacks_.onMetaChanged) hostCallbacks_.onMetaChanged();
     }

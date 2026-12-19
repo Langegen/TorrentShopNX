@@ -36,11 +36,16 @@ private:
     void applyPortInstalledState(const installer::InstalledPort& port, bool installed);
     void updateModButtons(uint64_t appId = 0);
     void updateNavigationRoutes();
+    void rebuildMetaBox();
+    void applySelectedRetroVariant();
+    std::string activeRetroInstallKey() const;
     void attachBadgeTap(brls::Box* badge, std::function<void()> onTap);
     void openFilteredCatalog(const catalog::FilterSortState& state, const std::string& filterLabel);
 
     Game game_;
     std::string retro_console_id_;
+    bool hasRetroVariants_ = false;
+    size_t selectedVariantIdx_ = 0;
     std::shared_ptr<bool> imageToken;
     std::shared_ptr<bool> alive_;
     bool isSwitchRelease_ = false;
@@ -67,6 +72,7 @@ private:
     BRLS_BIND(brls::Box, screenshotsBox, "screenshotsBox");
     BRLS_BIND(brls::HScrollingFrame, screenshotsScroll, "screenshotsScroll");
     BRLS_BIND(brls::Button, btnDownload, "btnDownload");
+    BRLS_BIND(brls::Button, btnVersion, "btnVersion");
     BRLS_BIND(brls::Button, btnQr, "btnQr");
     BRLS_BIND(brls::Button, btnFavorite, "btnFavorite");
     BRLS_BIND(brls::Button, btnModCd, "btnModCd");

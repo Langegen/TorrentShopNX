@@ -194,14 +194,23 @@ bool FavoritesManager::isFavorite(const std::string& key_or_topic_id) const {
         if (getGameKey(g) == key_or_topic_id || g.topic_id == key_or_topic_id || g.magnet == key_or_topic_id) {
             return true;
         }
+        for (const auto& v : g.variants) {
+            if (!v.topic_id.empty() && v.topic_id == key_or_topic_id) {
+                return true;
+            }
+        }
     }
     return legacy_topic_ids_.count(key_or_topic_id) > 0;
 }
 
 bool FavoritesManager::isFavorite(const Game& game) const {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    std::string key = getGameKey(game);
-    return isFavorite(key);
+    if (isFavorite(getGameKey(game))) return true;
+    if (!game.topic_id.empty() && isFavorite(game.topic_id)) return true;
+    for (const auto& v : game.variants) {
+        if (!v.topic_id.empty() && isFavorite(v.topic_id)) return true;
+    }
+    return false;
 }
 
 void FavoritesManager::addFavorite(const Game& game) {
@@ -237,7 +246,16 @@ void FavoritesManager::removeFavorite(const std::string& key_or_topic_id) {
     if (key_or_topic_id.empty()) return;
     bool erased = false;
     for (auto it = favorite_games_.begin(); it != favorite_games_.end(); ) {
-        if (getGameKey(*it) == key_or_topic_id || it->topic_id == key_or_topic_id || it->magnet == key_or_topic_id) {
+        bool match = (getGameKey(*it) == key_or_topic_id || it->topic_id == key_or_topic_id || it->magnet == key_or_topic_id);
+        if (!match) {
+            for (const auto& v : it->variants) {
+                if (!v.topic_id.empty() && v.topic_id == key_or_topic_id) {
+                    match = true;
+                    break;
+                }
+            }
+        }
+        if (match) {
             game_tags_.erase(getGameKey(*it));
             it = favorite_games_.erase(it);
             erased = true;
@@ -256,8 +274,15 @@ void FavoritesManager::removeFavorite(const std::string& key_or_topic_id) {
 
 void FavoritesManager::removeFavorite(const Game& game) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    std::string key = getGameKey(game);
-    removeFavorite(key);
+    removeFavorite(getGameKey(game));
+    if (!game.topic_id.empty()) {
+        removeFavorite(game.topic_id);
+    }
+    for (const auto& v : game.variants) {
+        if (!v.topic_id.empty()) {
+            removeFavorite(v.topic_id);
+        }
+    }
 }
 
 bool FavoritesManager::toggleFavorite(const Game& game) {
@@ -289,13 +314,25 @@ void FavoritesManager::syncLegacyFavorites(const std::vector<Game>& catalog_game
     bool updated = false;
     for (const auto& g : catalog_games) {
         std::string key = getGameKey(g);
-        if (legacy_topic_ids_.count(key) > 0 || (!g.topic_id.empty() && legacy_topic_ids_.count(g.topic_id) > 0)) {
+        bool matched = legacy_topic_ids_.count(key) > 0 || (!g.topic_id.empty() && legacy_topic_ids_.count(g.topic_id) > 0);
+        if (!matched) {
+            for (const auto& v : g.variants) {
+                if (!v.topic_id.empty() && legacy_topic_ids_.count(v.topic_id) > 0) {
+                    matched = true;
+                    break;
+                }
+            }
+        }
+        if (matched) {
             if (!isFavorite(g)) {
                 favorite_games_.push_back(g);
                 updated = true;
             }
             legacy_topic_ids_.erase(key);
             if (!g.topic_id.empty()) legacy_topic_ids_.erase(g.topic_id);
+            for (const auto& v : g.variants) {
+                if (!v.topic_id.empty()) legacy_topic_ids_.erase(v.topic_id);
+            }
         }
     }
     if (updated) {

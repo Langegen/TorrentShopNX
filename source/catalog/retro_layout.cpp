@@ -792,6 +792,144 @@ int countEntries(const fs::path& dir) {
 
 // ================================================================== layout
 
+namespace {
+
+std::string normalizeSpecPath(std::string s) {
+    std::replace(s.begin(), s.end(), '\\', '/');
+    while (s.size() >= 2 && s[0] == '.' && s[1] == '/') s.erase(0, 2);
+    while (!s.empty() && s.front() == '/') s.erase(0, 1);
+    return s;
+}
+
+std::string extractReleaseDisambiguator(const std::string& releaseTitle, const PathNaming& naming) {
+    size_t open = releaseTitle.rfind('[');
+    size_t close = (open != std::string::npos) ? releaseTitle.find(']', open + 1) : std::string::npos;
+    if (open != std::string::npos && close != std::string::npos && close > open + 1) {
+        std::string tag = releaseTitle.substr(open + 1, close - open - 1);
+        if (naming.component) tag = naming.component(tag);
+        if (tag.size() > 32) tag.resize(32);
+        while (!tag.empty() && (tag.back() == ' ' || tag.back() == '.')) tag.pop_back();
+        if (!tag.empty()) return tag;
+    }
+    return "";
+}
+
+} // namespace
+
+std::vector<int> resolveVariantTorrentFiles(const std::vector<TorrentFileRef>& files,
+                                            const std::string& file_path_spec) {
+    std::vector<int> out;
+    if (file_path_spec.empty() || files.empty()) return out;
+
+    struct NormFile {
+        int index = -1;
+        std::string norm;
+        std::string lower;
+        std::string withoutRootLower;
+        std::string baseLower;
+    };
+    std::vector<NormFile> normFiles;
+    normFiles.reserve(files.size());
+    for (const auto& f : files) {
+        NormFile nf;
+        nf.index = f.index;
+        nf.norm = normalizeSpecPath(f.path);
+        nf.lower = toLower(nf.norm);
+        size_t sl = nf.lower.find('/');
+        if (sl != std::string::npos) nf.withoutRootLower = nf.lower.substr(sl + 1);
+        size_t lastSl = nf.lower.rfind('/');
+        nf.baseLower = (lastSl != std::string::npos) ? nf.lower.substr(lastSl + 1) : nf.lower;
+        normFiles.push_back(std::move(nf));
+    }
+
+    std::set<int> selected;
+    size_t pos = 0;
+    while (pos < file_path_spec.size()) {
+        size_t bar = file_path_spec.find('|', pos);
+        if (bar == std::string::npos) bar = file_path_spec.size();
+        std::string token = normalizeSpecPath(file_path_spec.substr(pos, bar - pos));
+        pos = bar + 1;
+        if (token.empty()) continue;
+
+        const std::string tokenLow = toLower(token);
+        size_t tokSl = tokenLow.find('/');
+        const std::string tokenWithoutRootLow = (tokSl != std::string::npos) ? tokenLow.substr(tokSl + 1) : std::string();
+        size_t tokLastSl = tokenLow.rfind('/');
+        const std::string tokenBaseLow = (tokLastSl != std::string::npos) ? tokenLow.substr(tokLastSl + 1) : tokenLow;
+
+        if (token.back() == '/') {
+            for (const auto& nf : normFiles) {
+                const bool matchFull = nf.lower.rfind(tokenLow, 0) == 0 ||
+                                       (!nf.withoutRootLower.empty() && nf.withoutRootLower.rfind(tokenLow, 0) == 0);
+                const bool matchStripped = !tokenWithoutRootLow.empty() &&
+                    (nf.lower.rfind(tokenWithoutRootLow, 0) == 0 ||
+                     (!nf.withoutRootLower.empty() && nf.withoutRootLower.rfind(tokenWithoutRootLow, 0) == 0));
+                if (matchFull || matchStripped) {
+                    selected.insert(nf.index);
+                }
+            }
+            continue;
+        }
+
+        // 1. Exact normalized match
+        bool matched = false;
+        for (const auto& nf : normFiles) {
+            if (nf.norm == token) {
+                selected.insert(nf.index);
+                matched = true;
+            }
+        }
+        if (matched) continue;
+
+        // 2. Case-insensitive normalized match
+        for (const auto& nf : normFiles) {
+            if (nf.lower == tokenLow) {
+                selected.insert(nf.index);
+                matched = true;
+            }
+        }
+        if (matched) continue;
+
+        // 3. Symmetric root-stripped & '/' -bounded suffix match (handles viewtorrent.php
+        //    including info.name while torrent engine stores info.files without root dir).
+        const std::string suffix = "/" + tokenLow;
+        const bool tokenSubIsPath = tokenWithoutRootLow.find('/') != std::string::npos;
+        for (const auto& nf : normFiles) {
+            const std::string nfSuffix = "/" + nf.lower;
+            const bool matchSuffix =
+                nf.withoutRootLower == tokenLow ||
+                (!tokenWithoutRootLow.empty() &&
+                 (nf.lower == tokenWithoutRootLow ||
+                  (tokenSubIsPath && nf.withoutRootLower == tokenWithoutRootLow))) ||
+                (nf.lower.size() > suffix.size() &&
+                 nf.lower.compare(nf.lower.size() - suffix.size(), suffix.size(), suffix) == 0) ||
+                (tokenLow.size() > nfSuffix.size() &&
+                 tokenLow.compare(tokenLow.size() - nfSuffix.size(), nfSuffix.size(), nfSuffix) == 0);
+            if (matchSuffix) {
+                selected.insert(nf.index);
+                matched = true;
+            }
+        }
+        if (matched) continue;
+
+        // 4. Safe unique basename fallback (only when filename appears once in torrent)
+        if (!tokenBaseLow.empty()) {
+            std::vector<int> baseMatches;
+            for (const auto& nf : normFiles) {
+                if (nf.baseLower == tokenBaseLow) {
+                    baseMatches.push_back(nf.index);
+                }
+            }
+            if (baseMatches.size() == 1) {
+                selected.insert(baseMatches.front());
+            }
+        }
+    }
+
+    out.assign(selected.begin(), selected.end());
+    return out;
+}
+
 LayoutPlan planLayout(const RetroConsoleInfo& c,
                       const std::string& release_title,
                       const std::vector<TorrentFileRef>& files,
@@ -860,19 +998,31 @@ LayoutPlan planLayout(const RetroConsoleInfo& c,
 
     auto placeFlat = [&](const std::vector<const Item*>& sel) {
         std::set<std::string> used;
+        const std::string variantSuffix = extractReleaseDisambiguator(release_title, naming);
         for (const Item* it : sel) {
             std::string name = naming.component ? naming.component(it->segs.back()) : it->segs.back();
             if (name.empty()) continue;
-            if (used.count(toLower(name))) {
-                // Two files with one name (e.g. RUS/Game.nes and ENG/Game.nes).
+            std::error_code diskEc;
+            auto isTaken = [&](const std::string& cand) -> bool {
+                if (used.count(toLower(cand)) > 0) return true;
+                return fs::exists(fs::path(plan.base_dir) / cand, diskEc);
+            };
+            if (isTaken(name)) {
                 std::string stem = fs::path(name).stem().string();
                 std::string ext = fs::path(name).extension().string();
                 std::string parent = it->segs.size() >= 2
                     ? (naming.component ? naming.component(it->segs[it->segs.size() - 2]) : it->segs[it->segs.size() - 2])
                     : "";
-                std::string candidate = parent.empty() ? name : (stem + " (" + parent + ")" + ext);
-                for (int n = 2; used.count(toLower(candidate)); ++n) {
-                    candidate = stem + " (" + std::to_string(n) + ")" + ext;
+                std::string candidate;
+                if (!parent.empty() && !isTaken(stem + " (" + parent + ")" + ext)) {
+                    candidate = stem + " (" + parent + ")" + ext;
+                } else if (!variantSuffix.empty() && !isTaken(stem + " [" + variantSuffix + "]" + ext)) {
+                    candidate = stem + " [" + variantSuffix + "]" + ext;
+                } else {
+                    candidate = name;
+                    for (int n = 2; isTaken(candidate); ++n) {
+                        candidate = stem + " (" + std::to_string(n) + ")" + ext;
+                    }
                 }
                 name = candidate;
             }
@@ -974,12 +1124,17 @@ ExtractTarget makeExtractTarget(const RetroConsoleInfo& c, ArchiveAction action,
             if (segs.empty() || !isLaunchExt(cc, extOf(segs.back()))) return "";
             std::string name = nm.component ? nm.component(segs.back()) : segs.back();
             if (name.empty()) return "";
-            if (taken->count(toLower(name))) {
-                // Same name twice in one archive (RUS/Game.nes and ENG/Game.nes).
+            std::error_code diskEc;
+            auto isTaken = [&](const std::string& cand) -> bool {
+                if (taken->count(toLower(cand)) > 0) return true;
+                return fs::exists(fs::path(base) / cand, diskEc);
+            };
+            if (isTaken(name)) {
+                // Same name twice in one archive or already on disk from another variant.
                 std::string stem = fs::path(name).stem().string();
                 std::string ext = fs::path(name).extension().string();
                 std::string candidate = name;
-                for (int n = 2; taken->count(toLower(candidate)); ++n) {
+                for (int n = 2; isTaken(candidate); ++n) {
                     candidate = stem + " (" + std::to_string(n) + ")" + ext;
                 }
                 name = candidate;

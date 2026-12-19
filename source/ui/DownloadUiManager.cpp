@@ -87,7 +87,7 @@ void DownloadManager::shutdown() {
     saveDownloads(/*force=*/true);
 }
 
-bool DownloadManager::hasActiveDownload(const std::string& topic_id, const std::string& magnet, int forced_file_index) const {
+bool DownloadManager::hasActiveDownload(const std::string& topic_id, const std::string& magnet, int forced_file_index, const std::string& forced_stream_name) const {
     std::lock_guard<std::recursive_mutex> lock(const_cast<download::DownloadManager&>(impl_).queueMutex());
     std::string newHash;
     if (!magnet.empty()) {
@@ -106,13 +106,18 @@ bool DownloadManager::hasActiveDownload(const std::string& topic_id, const std::
             return true;
         }
 
-        // 2. Hash and file index match
+        // 2. Hash and file index / stream name match
         if (!newHash.empty()) {
             std::string itemHash = item.torrent_hash;
             if (itemHash.empty() && !item.magnet.empty()) {
                 itemHash = util::extractBtihHash(item.magnet);
             }
             if (!itemHash.empty() && util::equalsIgnoreCase(newHash, itemHash)) {
+                if (forced_file_index == -1 && item.forced_file_index == -1 &&
+                    !forced_stream_name.empty() && !item.forced_stream_name.empty()) {
+                    if (item.forced_stream_name == forced_stream_name) return true;
+                    continue;
+                }
                 // If either is full torrent (forced_file_index == -1), or both target same file
                 if (forced_file_index == -1 || item.forced_file_index == -1 || item.forced_file_index == forced_file_index) {
                     return true;
@@ -126,7 +131,7 @@ bool DownloadManager::hasActiveDownload(const std::string& topic_id, const std::
 void DownloadManager::addDownload(const Game& game, const std::vector<int>& selected_files, int forced_file_index, const std::string& forced_stream_name, const std::string& retro_console_id,
                                  const std::string& group_id, const std::string& group_title, const std::string& component_label, const std::string& component_name, int component_type,
                                  unsigned long long initial_file_size, bool no_install, bool resume_enabled) {
-    if (hasActiveDownload(game.topic_id, game.magnet, forced_file_index)) {
+    if (hasActiveDownload(game.topic_id, game.magnet, forced_file_index, forced_stream_name)) {
         util::logLine("download_ui: game " + game.title + " (topic_id=" + game.topic_id + ") is already in download queue, ignoring duplicate");
         brls::Application::notify("app/downloads/already_in_queue"_i18n);
         return;

@@ -7,12 +7,13 @@
 $env:PATH = "C:\devkitPro\msys2\mingw64\bin;C:\devkitPro\msys2\usr\bin;$env:PATH"
 $GPP = "C:\devkitPro\msys2\mingw64\bin\g++.exe"
 if (-not (Test-Path $GPP)) { $GPP = "g++" }
-$flags = @("-O1", "-g", "-Wall", "-Wextra", "-std=c++17", "-Isource")
+$flags = @("-O1", "-g", "-Wall", "-Wextra", "-std=c++17", "-Isource", "-I_external\borealis\library\include")
 
 $tests = @(
     @{ Name = "test_language_metadata"; Src = "pctest\test_language_metadata.cpp" },
     @{ Name = "test_localized_genre_terms"; Src = "pctest\test_localized_genre_terms.cpp" },
-    @{ Name = "test_metadata_locale"; Src = "pctest\test_metadata_locale.cpp" }
+    @{ Name = "test_metadata_locale"; Src = "pctest\test_metadata_locale.cpp" },
+    @{ Name = "test_search_matcher"; Src = "pctest\test_search_matcher.cpp" }
 )
 
 $failed = 0

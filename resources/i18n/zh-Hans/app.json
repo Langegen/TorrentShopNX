@@ -596,7 +596,9 @@
         "sort_date_asc": "按添加日期 (从旧到新)",
         "lang_ara": "包含阿拉伯语 (ARA)",
         "lang_chs": "简体中文 (CHS)",
-        "lang_cht": "繁体中文 (CHT)"
+        "lang_cht": "繁体中文 (CHT)",
+        "only_hacks": "仅改版与模组",
+        "only_installed": "仅已安装"
     },
     "settings": {
         "title": "设置",
@@ -1133,7 +1135,40 @@
         "not_cached_sub": "打开目录即可下载游戏列表与封面",
         "download_and_open": "下载并打开",
         "vita_fw_sony_failed_msg": "Vita3K 已安装！无法从 Sony 服务器下载固件，您可以直接在 Vita3K 内部下载并安装固件。",
-        "emu_not_found": "未找到模拟器安装包"
+        "emu_not_found": "未找到模拟器安装包",
+        "badge_hack": "改版",
+        "badge_versions_fmt": "{0} 个版本",
+        "error_file_not_in_romset": "在 ROM 合集种子中未找到请求的 ROM 文件",
+        "hub_main_section": "主要分区",
+        "hub_genres_section": "游戏类型",
+        "hub_all_games": "全部游戏",
+        "hub_all_games_desc": "不含合集的完整独立游戏目录",
+        "hub_russian": "俄语版本",
+        "hub_russian_desc": "官方本地化与粉丝翻译版本",
+        "hub_top_rated": "高分与热门",
+        "hub_top_rated_desc": "评分最高且最受欢迎的游戏",
+        "hub_hacks": "改版与模组",
+        "hub_hacks_desc": "ROM 改版、玩家模组与原声版",
+        "hub_compilations": "合集与 ROM 全集",
+        "hub_compilations_desc": "No-Intro 完整合集、选集与打包资源",
+        "version_btn_fmt": "版本: {0} ({1}/{2})",
+        "version_picker_title": "选择游戏版本",
+        "version_group_translations": "翻译版本",
+        "version_group_originals": "原版",
+        "version_group_hacks": "改版与模组",
+        "version_translation": "翻译",
+        "version_original": "原版",
+        "version_hack": "改版 / 模组",
+        "version_voice_tag": "语音",
+        "version_text_tag": "文本",
+        "upgrading_to_v2": "正在升级目录至 v2...",
+        "upgraded_to_v2_notify": "目录已升级至 v2：共 {0} 款游戏",
+        "v2_upgrade_prompt_title": "新版 v2 游戏目录可用",
+        "v2_upgrade_prompt_desc": "发现 {0} 个旧版 v1 缓存目录。v2 目录将单机游戏与合集分离，支持翻译/改版选择、封面显示以及从合集中单独安装 ROM。",
+        "v2_upgrade_now_btn": "升级至 v2 ({0})",
+        "v2_available_summary": "可升级至 v2 的旧版 v1 目录：{0} 个。",
+        "badge_v2_available": "可升级 v2",
+        "hint_update_v2": "升级至 v2"
     },
     "dashboard": {
         "catalog_title": "目录新品",
@@ -1741,5 +1776,10 @@
         "hint_done": "完成",
         "hint_cancel": "取消",
         "placeholder": "请输入文本..."
+    },
+    "search": {
+        "exact_matches": "精确匹配",
+        "similar_matches": "相似匹配",
+        "no_exact_matches": "无精确匹配"
     }
 }

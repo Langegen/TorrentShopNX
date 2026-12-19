@@ -48,6 +48,12 @@ struct LayoutPlan {
     std::vector<std::string> placed_top;
 };
 
+// Resolves specific torrent file indices for a variant's `file_path` spec
+// (supports single file path, folder prefix ending in '/', or '|'-separated list).
+// Returns empty vector if nothing matches (callers must fail instead of downloading the whole set).
+std::vector<int> resolveVariantTorrentFiles(const std::vector<TorrentFileRef>& files,
+                                            const std::string& file_path_spec);
+
 LayoutPlan planLayout(const RetroConsoleInfo& console,
                       const std::string& release_title,
                       const std::vector<TorrentFileRef>& files,

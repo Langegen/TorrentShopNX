@@ -268,8 +268,17 @@ void ScreenshotViewer::ensureSlot(size_t index, int priority) {
     root_->addView(slot->img, 0);   // under the status text, top bar and arrows
 
     std::string fallbackUrl = normalizeImageUrl(urls_[index]);
-    std::string url = getOriginalImageUrl(fallbackUrl);
-    setImageFromHTTPS(slot->img, url, slot->token, kPlaceholder, true, fallbackUrl, -1, -1, priority);
+    std::vector<std::string> candidates = getOriginalImageUrls(fallbackUrl);
+    std::string primaryUrl = candidates.empty() ? fallbackUrl : candidates.front();
+    std::vector<std::string> fallbacks;
+    for (size_t i = 1; i < candidates.size(); ++i) {
+        fallbacks.push_back(candidates[i]);
+    }
+    if (!fallbackUrl.empty() && fallbackUrl != primaryUrl) {
+        fallbacks.push_back(fallbackUrl);
+    }
+    setImageFromHTTPSWithFallbacks(slot->img, primaryUrl, slot->token, kPlaceholder,
+                                   true, std::move(fallbacks), -1, -1, priority, true);
     slot->setsAtStart = slot->img->sets;
     slot->placeholderTex = slot->img->getTexture();
 

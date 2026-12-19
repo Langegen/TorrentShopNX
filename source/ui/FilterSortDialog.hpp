@@ -8,12 +8,18 @@
 
 namespace ui {
 
+struct FilterSortDialogOptions {
+    int minGenreCount = 5;
+    bool showRetroFilters = false;
+};
+
 class FilterSortDialog {
 public:
     static void show(const catalog::FilterSortState& currentState,
                      const std::vector<Game>& games,
                      std::function<void(const catalog::FilterSortState&)> onApply,
-                     std::function<void()> onReset);
+                     std::function<void()> onReset,
+                     FilterSortDialogOptions options = {});
 };
 
 } // namespace ui

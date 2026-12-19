@@ -17,112 +17,12 @@ extern std::vector<Game> g_games;
 
 namespace ui {
 
-namespace {
-
-// Suppresses Borealis's default top/bottom cell separator lines around cover rows
-// so only explicit tag section headers draw horizontal dividers.
-class FavoriteRowCell : public GameRowCell {
-public:
-    void frame(brls::FrameContext* ctx) override {
-        setLineTop(0.0f);
-        setLineBottom(0.0f);
-        GameRowCell::frame(ctx);
-    }
-};
-
-// Non-focusable section divider with accent bar, tag title, game count, and bottom rule.
-class FavoriteTagHeaderCell : public brls::RecyclerCell {
-public:
-    FavoriteTagHeaderCell() {
-        setFocusable(false);
-        setAxis(brls::Axis::COLUMN);
-        setJustifyContent(brls::JustifyContent::FLEX_END);
-        setPaddingLeft(24.0f);
-        setPaddingRight(24.0f);
-        setPaddingBottom(6.0f);
-
-        rowBox_ = new brls::Box();
-        rowBox_->setFocusable(false);
-        rowBox_->setAxis(brls::Axis::ROW);
-        rowBox_->setAlignItems(brls::AlignItems::CENTER);
-        rowBox_->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
-        rowBox_->setWidthPercentage(100.0f);
-        rowBox_->setPaddingBottom(8.0f);
-        rowBox_->setLineBottom(2.0f);
-
-        auto* leftGroup = new brls::Box();
-        leftGroup->setFocusable(false);
-        leftGroup->setAxis(brls::Axis::ROW);
-        leftGroup->setAlignItems(brls::AlignItems::CENTER);
-        leftGroup->setShrink(1.0f);
-
-        accentBar_ = new brls::Box();
-        accentBar_->setFocusable(false);
-        accentBar_->setWidth(4.0f);
-        accentBar_->setHeight(22.0f);
-        accentBar_->setCornerRadius(2.0f);
-        accentBar_->setMarginRight(10.0f);
-        accentBar_->setShrink(0.0f);
-
-        titleLabel_ = new brls::Label();
-        titleLabel_->setFocusable(false);
-        titleLabel_->setFontSize(20.0f);
-        titleLabel_->setSingleLine(true);
-
-        leftGroup->addView(accentBar_);
-        leftGroup->addView(titleLabel_);
-
-        countLabel_ = new brls::Label();
-        countLabel_->setFocusable(false);
-        countLabel_->setFontSize(15.0f);
-        countLabel_->setSingleLine(true);
-        countLabel_->setMarginLeft(16.0f);
-        countLabel_->setShrink(0.0f);
-
-        rowBox_->addView(leftGroup);
-        rowBox_->addView(countLabel_);
-        addView(rowBox_);
-    }
-
-    brls::View* getDefaultFocus() override { return nullptr; }
-
-    void frame(brls::FrameContext* ctx) override {
-        setLineTop(0.0f);
-        setLineBottom(0.0f);
-        brls::RecyclerCell::frame(ctx);
-    }
-
-    void configure(const std::string& title, size_t count, bool isUntagged, bool isFirstSection) {
-        setPaddingTop(isFirstSection ? 4.0f : 20.0f);
-
-        const NVGcolor accent = ThemeManager::instance().getAccentColor();
-        const NVGcolor secondary = style::textSecondary();
-        accentBar_->setBackgroundColor(isUntagged ? secondary : accent);
-
-        titleLabel_->setText(title);
-        titleLabel_->setTextColor(isUntagged ? secondary : style::textPrimary());
-
-        countLabel_->setText(util::pluralize("app/plural/games", static_cast<long long>(count)));
-        countLabel_->setTextColor(secondary);
-
-        rowBox_->setLineColor(isUntagged ? style::cardBorder() : ThemeManager::instance().getMediumAccentColor());
-    }
-
-private:
-    brls::Box* rowBox_ = nullptr;
-    brls::Box* accentBar_ = nullptr;
-    brls::Label* titleLabel_ = nullptr;
-    brls::Label* countLabel_ = nullptr;
-};
-
-} // namespace
-
 FavoritesView::FavoritesView() {
 }
 
 void FavoritesView::onContentAvailable() {
-    recycler->registerCell("Row", []() { return new FavoriteRowCell(); });
-    recycler->registerCell("TagHeader", []() { return new FavoriteTagHeaderCell(); });
+    recycler->registerCell("Row", []() { return new NoLineRowCell<GameRowCell>(); });
+    recycler->registerCell("SectionHeader", []() { return new SectionHeaderCell(); });
     recycler->setDataSource(new FavoritesDataSource(this));
 
     // Register search/filter action keys
@@ -287,28 +187,45 @@ void FavoritesView::filterFavorites() {
         }
     }
 
-    std::vector<Game> filtered;
-    filtered.reserve(allFavorites_.size());
+    const bool hasSearch = catalog::hasEffectiveSearchQuery(filterState_.searchQuery);
+    std::vector<catalog::ScoredSearchItem<Game>> exactScored;
+    std::vector<catalog::ScoredSearchItem<Game>> similarScored;
+    exactScored.reserve(allFavorites_.size());
 
     for (const auto& g : allFavorites_) {
         if (!selectedTagId_.empty() && !fm.gameHasTag(g, selectedTagId_)) {
             continue;
         }
-        if (catalog::matchesGameFilter(g, filterState_, true)) {
-            filtered.push_back(g);
+        if (!catalog::matchesNonSearchFilters(g, filterState_, true)) {
+            continue;
+        }
+        if (hasSearch) {
+            auto match = catalog::evaluateGameSearch(g, filterState_.searchQuery);
+            if (match.tier == catalog::search::SearchMatchTier::Exact) {
+                exactScored.push_back({g, match.score});
+            } else if (match.tier == catalog::search::SearchMatchTier::Similar) {
+                similarScored.push_back({g, match.score});
+            }
+        } else {
+            exactScored.push_back({g, 0});
         }
     }
 
-    if (filterState_.sort != catalog::SortOption::DEFAULT) {
-        catalog::sortGamesBy(filtered, filterState_.sort, [](const Game& g) { return &g; });
-    }
+    std::vector<Game> exactGames;
+    std::vector<Game> similarGames;
+    catalog::finalizeSearchBuckets(
+        exactScored, similarScored, exactGames, similarGames,
+        filterState_.sort, hasSearch, catalog::SortOption::DEFAULT,
+        [](const Game& g) { return &g; });
 
-    filteredFavorites_ = std::move(filtered);
+    const size_t shownCount = exactGames.size() + similarGames.size();
+    filteredFavorites_ = exactGames;
+    filteredFavorites_.insert(filteredFavorites_.end(), similarGames.begin(), similarGames.end());
 
     if (statsHint) {
-        std::string countStr = (filteredFavorites_.size() != allFavorites_.size())
-            ? brls::getStr("app/catalog/shown_of", std::to_string(filteredFavorites_.size()), std::to_string(allFavorites_.size()))
-            : brls::getStr("app/catalog/games_count", std::to_string(filteredFavorites_.size()));
+        std::string countStr = (shownCount != allFavorites_.size())
+            ? brls::getStr("app/catalog/shown_of", std::to_string(shownCount), std::to_string(allFavorites_.size()))
+            : brls::getStr("app/catalog/games_count", std::to_string(shownCount));
         statsHint->setText(style::headerMeta(countStr, {
             style::buttonHint(brls::ControllerButton::BUTTON_BACK, "app/header_hint/filter_tag"_i18n),
             style::buttonHint(brls::ControllerButton::BUTTON_LB, "app/header_hint/reset"_i18n),
@@ -317,36 +234,69 @@ void FavoritesView::filterFavorites() {
     }
 
     sections_.clear();
-    if (!filteredFavorites_.empty()) {
+    if (!exactGames.empty()) {
         if (!selectedTagId_.empty()) {
-            sections_.push_back({selectedTagId_, "", filteredFavorites_, false});
+            sections_.push_back({
+                selectedTagId_,
+                (hasSearch && !similarGames.empty()) ? "app/search/exact_matches"_i18n : "",
+                std::move(exactGames),
+                false,
+                "",
+                SectionHeaderStyle::Primary
+            });
         } else {
             const auto allTags = fm.getAllTags();
             for (const auto& t : allTags) {
                 std::vector<Game> tagGames;
-                for (const auto& g : filteredFavorites_) {
+                for (const auto& g : exactGames) {
                     if (fm.gameHasTag(g, t.id)) {
                         tagGames.push_back(g);
                     }
                 }
                 if (!tagGames.empty()) {
-                    sections_.push_back({t.id, t.displayName, std::move(tagGames), false});
+                    sections_.push_back({t.id, t.displayName, std::move(tagGames), false, "", SectionHeaderStyle::Primary});
                 }
             }
 
             std::vector<Game> untaggedGames;
-            for (const auto& g : filteredFavorites_) {
+            for (const auto& g : exactGames) {
                 if (fm.getTagsForGame(g).empty()) {
                     untaggedGames.push_back(g);
                 }
             }
 
             if (sections_.empty()) {
-                sections_.push_back({"", "", std::move(untaggedGames), true});
+                sections_.push_back({
+                    "",
+                    (hasSearch && !similarGames.empty()) ? "app/search/exact_matches"_i18n : "",
+                    std::move(untaggedGames),
+                    !hasSearch,
+                    "",
+                    SectionHeaderStyle::Primary
+                });
             } else if (!untaggedGames.empty()) {
-                sections_.push_back({"", "app/favorites/tag_untagged"_i18n, std::move(untaggedGames), true});
+                sections_.push_back({
+                    "",
+                    "app/favorites/tag_untagged"_i18n,
+                    std::move(untaggedGames),
+                    true,
+                    "",
+                    SectionHeaderStyle::Secondary
+                });
             }
         }
+    }
+
+    if (hasSearch && !similarGames.empty()) {
+        const bool noExact = sections_.empty();
+        sections_.push_back({
+            "",
+            "app/search/similar_matches"_i18n,
+            std::move(similarGames),
+            true,
+            noExact ? "app/search/no_exact_matches"_i18n : "",
+            noExact ? SectionHeaderStyle::Warning : SectionHeaderStyle::Secondary
+        });
     }
 
     // Nothing to show: say why and how to fill the list
@@ -400,17 +350,21 @@ std::string FavoritesView::FavoritesDataSource::titleForHeader(brls::RecyclerFra
 
 float FavoritesView::FavoritesDataSource::heightForHeader(brls::RecyclerFrame* recycler, int section) {
     std::string title = titleForHeader(recycler, section);
-    if (title.empty()) return 0.0f;
-    return section == 0 ? 46.0f : 62.0f;
+    return SectionHeaderCell::preferredHeight(!title.empty(), section == 0);
 }
 
 brls::RecyclerCell* FavoritesView::FavoritesDataSource::cellForHeader(brls::RecyclerFrame* recycler, int section) {
-    FavoriteTagHeaderCell* header = dynamic_cast<FavoriteTagHeaderCell*>(recycler->dequeueReusableCell("TagHeader"));
-    if (!header) return nullptr;
+    auto* header = dynamic_cast<SectionHeaderCell*>(recycler->dequeueReusableCell("SectionHeader"));
+    if (!header) header = new SectionHeaderCell();
     std::string title = titleForHeader(recycler, section);
     if (!title.empty() && section >= 0 && section < static_cast<int>(parent_->sections_.size())) {
         const auto& sec = parent_->sections_[static_cast<size_t>(section)];
-        header->configure(sec.title, sec.games.size(), sec.isUntagged, section == 0);
+        SectionHeaderStyle st = sec.headerStyle;
+        if (st == SectionHeaderStyle::Primary && sec.isUntagged) {
+            st = SectionHeaderStyle::Secondary;
+        }
+        header->configure(sec.title, util::pluralize("app/plural/games", static_cast<long long>(sec.games.size())),
+                          st, section == 0, sec.subtitle);
         header->setVisibility(brls::Visibility::VISIBLE);
         header->setHeight(heightForHeader(recycler, section));
     } else {
@@ -522,7 +476,7 @@ brls::RecyclerCell* FavoritesView::FavoritesDataSource::cellForRow(brls::Recycle
             });
 
             cards[i].card->registerClickAction([game](brls::View* view) {
-                brls::Application::pushActivity(new GameDetailView(game));
+                brls::Application::pushActivity(new GameDetailView(game, getRetroConsoleId(game)));
                 return true;
             });
         } else {

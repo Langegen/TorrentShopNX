@@ -596,7 +596,9 @@
         "sort_date_asc": "依加入日期 (由舊到新)",
         "lang_ara": "包含阿拉伯語 (ARA)",
         "lang_chs": "簡體中文 (CHS)",
-        "lang_cht": "繁體中文 (CHT)"
+        "lang_cht": "繁體中文 (CHT)",
+        "only_hacks": "僅改版與模組",
+        "only_installed": "僅已安裝"
     },
     "settings": {
         "title": "設定",
@@ -1133,7 +1135,40 @@
         "not_cached_sub": "開啟目錄即可下載遊戲列表與封面",
         "download_and_open": "下載並開啟",
         "vita_fw_sony_failed_msg": "Vita3K 已安裝！無法從 Sony 伺服器下載韌體，您可以直接在 Vita3K 內部下載並安裝韌體。",
-        "emu_not_found": "找不到模擬器套件"
+        "emu_not_found": "找不到模擬器套件",
+        "badge_hack": "改版",
+        "badge_versions_fmt": "{0} 個版本",
+        "error_file_not_in_romset": "在 ROM 合集種子中找不到要求的 ROM 檔案",
+        "hub_main_section": "主要分區",
+        "hub_genres_section": "遊戲類型",
+        "hub_all_games": "全部遊戲",
+        "hub_all_games_desc": "不含合集的完整獨立遊戲目錄",
+        "hub_russian": "俄語版本",
+        "hub_russian_desc": "官方在地化與玩家翻譯版本",
+        "hub_top_rated": "高分與熱門",
+        "hub_top_rated_desc": "評分最高且最受歡迎的遊戲",
+        "hub_hacks": "改版與模組",
+        "hub_hacks_desc": "ROM 改版、玩家模組與原音版",
+        "hub_compilations": "合集與 ROM 全集",
+        "hub_compilations_desc": "No-Intro 完整合集、選集與打包資源",
+        "version_btn_fmt": "版本: {0} ({1}/{2})",
+        "version_picker_title": "選擇遊戲版本",
+        "version_group_translations": "翻譯版本",
+        "version_group_originals": "原版",
+        "version_group_hacks": "改版與模組",
+        "version_translation": "翻譯",
+        "version_original": "原版",
+        "version_hack": "改版 / 模組",
+        "version_voice_tag": "語音",
+        "version_text_tag": "文字",
+        "upgrading_to_v2": "正在升級目錄至 v2...",
+        "upgraded_to_v2_notify": "目錄已升級至 v2：共 {0} 款遊戲",
+        "v2_upgrade_prompt_title": "新版 v2 遊戲目錄可用",
+        "v2_upgrade_prompt_desc": "發現 {0} 個舊版 v1 快取目錄。v2 目錄將單機遊戲與合集分離，支援翻譯/改版選擇、封面顯示以及從合集中單獨安裝 ROM。",
+        "v2_upgrade_now_btn": "升級至 v2 ({0})",
+        "v2_available_summary": "可升級至 v2 的舊版 v1 目錄：{0} 個。",
+        "badge_v2_available": "可升級 v2",
+        "hint_update_v2": "升級至 v2"
     },
     "dashboard": {
         "catalog_title": "目錄新品",
@@ -1741,5 +1776,10 @@
         "hint_done": "完成",
         "hint_cancel": "取消",
         "placeholder": "請輸入文字..."
+    },
+    "search": {
+        "exact_matches": "精確符合",
+        "similar_matches": "相似符合",
+        "no_exact_matches": "無精確符合"
     }
 }

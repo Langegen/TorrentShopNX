@@ -34,7 +34,7 @@ public:
                         bool with_optional = false);
     
     // Checks if game/torrent is already active in downloads queue
-    bool hasActiveDownload(const std::string& topic_id, const std::string& magnet = "", int forced_file_index = -1) const;
+    bool hasActiveDownload(const std::string& topic_id, const std::string& magnet = "", int forced_file_index = -1, const std::string& forced_stream_name = "") const;
 
     // Controls download states
     bool pauseDownload(const std::string& topic_id);

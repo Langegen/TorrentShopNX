@@ -166,6 +166,9 @@ HybridNspInstaller::~HybridNspInstaller() {
     }
 #endif
     ring_buffer_.clear();
+    if (boost_held_.exchange(false)) {
+        util::backgroundBoostEnd();
+    }
 }
 
 void HybridNspInstaller::setSourceFileNameHint(const std::string& name) {
@@ -506,9 +509,11 @@ bool HybridNspInstaller::startStreamingPhase() {
     }
 
     threads_started_ = true;
-    // The transfer is now running: hold the console at 1785 MHz so SHA-1
-    // verification, zstd decompression and bsd IPCs all run ~75% faster.
-    util::cpuBoostBegin();
+    // The transfer is now running: enable sleep inhibition and allow 1785 MHz CPU boost
+    // while UI is idle or screen is off (releasing to 1020 MHz on input for 60 FPS UI).
+    if (!boost_held_.exchange(true)) {
+        util::backgroundBoostBegin();
+    }
     util::logLine("hybrid: both threads started");
 #else
     // На хосте — запуск через std::thread
@@ -1299,7 +1304,9 @@ cleanup_sha:
 
     // Every installer-thread exit path converges here (completion, cancel,
     // error), so this is the single place the transfer releases its boost.
-    util::cpuBoostEnd();
+    if (boost_held_.exchange(false)) {
+        util::backgroundBoostEnd();
+    }
 
     logSummary();
 
@@ -1884,7 +1891,9 @@ void HybridNspInstaller::cancel() {
     }
 
     ncm_.cleanup();
-    util::cpuBoostEnd();   // idempotent safety net for the early-cancel paths
+    if (boost_held_.exchange(false)) {
+        util::backgroundBoostEnd();
+    }
 #endif
     ring_buffer_.clear();
 

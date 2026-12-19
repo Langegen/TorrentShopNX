@@ -5,6 +5,7 @@
 #include "HubComponents.hpp"
 #include "HubGamePreviewCard.hpp"
 #include "RetroCatalogView.hpp"
+#include "RetroConsoleHubView.hpp"
 #include "RetroEmulatorsView.hpp"
 #include "RetroUpdateDialog.hpp"
 #include "SectionTabBar.hpp"
@@ -16,6 +17,7 @@
 #include "style/UiTokens.hpp"
 #include "../catalog/game_stats_manager.h"
 #include "../catalog/installed_retro_games.h"
+#include "../catalog/retro_catalog_normalizer.hpp"
 #include "../catalog/retro_emulator_manager.h"
 #include "../catalog/retro_layout.h"
 #include "../catalog/retro_readiness.h"
@@ -91,7 +93,7 @@ std::vector<Game> pickTopRetroPreview(std::vector<Game>& games) {
         c.hasCover = !g.cover.empty();
         c.isStandalone = !isRomsetGame(g);
         c.origIdx = i;
-        if (auto st = statsMgr.getConsoleStats(g.topic_id)) {
+        if (auto st = catalog::retro::aggregateRetroGameStats(g)) {
             c.downloads = st->downloads;
             c.seeds = st->seeds;
         }
@@ -365,6 +367,7 @@ RetroPane::~RetroPane() {
         debounceDelayId_ = 0;
     }
     if (previewImageToken_) *previewImageToken_ = false;
+    catalog::RetroCatalogManager::instance().clearMemoryCache();
 }
 
 void RetroPane::onActivated() {
@@ -384,6 +387,36 @@ void RetroPane::onActivated() {
         BannerArtCache::instance().prewarm(paths);
     }
     refreshData();
+
+    static bool s_promptedV2Upgrade = false;
+    if (!s_promptedV2Upgrade) {
+        s_promptedV2Upgrade = true;
+        auto flag = alive_;
+        brls::async([this, flag]() {
+            auto& mgr = catalog::RetroCatalogManager::instance();
+            mgr.preloadCachedCounts();
+            auto legacyIds = mgr.getLegacyV1CachedConsoles();
+            if (legacyIds.empty()) return;
+            brls::sync([this, flag, count = legacyIds.size()]() {
+                if (!flag->load() || !isPaneVisibleOnTopActivity()) return;
+                std::string msg = "app/retro/v2_upgrade_prompt_title"_i18n + "\n\n" +
+                                  brls::getStr("app/retro/v2_upgrade_prompt_desc", std::to_string(count));
+                auto* dialog = new brls::Dialog(msg);
+                dialog->setCancelable(true);
+                dialog->addButton(brls::getStr("app/retro/v2_upgrade_now_btn", std::to_string(count)), [this, flag]() {
+                    runRetroCatalogV2Upgrade([this, flag](int updated) {
+                        if (!flag->load()) return;
+                        if (updated > 0) {
+                            previewCache_.clear();
+                            refreshData();
+                        }
+                    });
+                });
+                dialog->addButton("app/common/later"_i18n, []() {});
+                dialog->open();
+            });
+        });
+    }
 }
 
 void RetroPane::onResumePane() {
@@ -391,6 +424,7 @@ void RetroPane::onResumePane() {
 }
 
 void RetroPane::refreshData() {
+    pendingPreviewRefresh_ = false;
     refreshGameCountsAndStatuses();
     updateBanner(false);
     rebuildPreviewCards(false);
@@ -412,8 +446,11 @@ std::string RetroPane::headerStats() const {
     std::string stats = games > 0
         ? brls::getStr("app/retro/consoles_stats_fmt", systems, std::to_string(games))
         : brls::getStr("app/retro/consoles_count_fmt", systems);
+    const std::string refreshHint = mgr.countLegacyV1CachedConsoles() > 0
+        ? "app/retro/hint_update_v2"_i18n
+        : "app/header_hint/refresh"_i18n;
     return style::headerMeta(stats, {
-        style::buttonHint(brls::ControllerButton::BUTTON_BACK, "app/header_hint/refresh"_i18n)
+        style::buttonHint(brls::ControllerButton::BUTTON_BACK, refreshHint)
     });
 }
 
@@ -546,7 +583,7 @@ void RetroPane::buildSidebar() {
                 c.color,
                 false,
                 [this, cid]() { selectItem(cid, false); },
-                [cInfo]() { brls::Application::pushActivity(new RetroCatalogView(cInfo)); },
+                [cInfo]() { brls::Application::pushActivity(new RetroConsoleHubView(cInfo)); },
                 [this, cid]() {
                     selectItem(cid, true);
                     if (auto it = sidebarRows_.find(cid); it != sidebarRows_.end() && it->second) {
@@ -664,8 +701,13 @@ void RetroPane::loadConsolePreviewAsync(const std::string& cid) {
                 itRow->second->setCountText(cnt > 0 ? std::to_string(cnt) : "—");
             }
             if (selectedId_ == cid) {
-                updateBanner(false);
-                rebuildPreviewCards(true);
+                if (isPaneVisibleOnTopActivity()) {
+                    pendingPreviewRefresh_ = false;
+                    updateBanner(false);
+                    rebuildPreviewCards(true);
+                } else {
+                    pendingPreviewRefresh_ = true;
+                }
             }
             notifyMetaChanged();
         });
@@ -743,9 +785,14 @@ void RetroPane::refreshGameCountsAndStatuses() {
                 }
             }
             if (selectedId_ == kEmulatorsRowId || readinessCache_.count(selectedId_)) {
-                updateBanner(false);
-                if (selectedId_ == kEmulatorsRowId) {
-                    rebuildPreviewCards(false);
+                if (isPaneVisibleOnTopActivity()) {
+                    updateBanner(false);
+                    if (selectedId_ == kEmulatorsRowId) {
+                        pendingPreviewRefresh_ = false;
+                        rebuildPreviewCards(false);
+                    }
+                } else if (selectedId_ == kEmulatorsRowId) {
+                    pendingPreviewRefresh_ = true;
                 }
             }
             notifyMetaChanged();
@@ -789,7 +836,10 @@ void RetroPane::updateBanner(bool animateCrossfade) {
     } else {
         auto& mgr = catalog::RetroCatalogManager::instance();
         const catalog::RetroConsoleInfo* info = mgr.findConsole(selectedId_);
-        if (!info) return;
+        if (!info) {
+            updateRightNavigationRoutes();
+            return;
+        }
 
         const catalog::RetroConsoleInfo cInfo = *info;
         const std::string cid = cInfo.id;
@@ -833,8 +883,11 @@ void RetroPane::updateBanner(bool animateCrossfade) {
                 });
             }
         }
+        if (mgr.isConsoleCatalogCached(cid) && !mgr.isConsoleCatalogV2(cid)) {
+            content.chips.push_back({"app/retro/badge_v2_available"_i18n, ChipTone::OnBannerGold});
+        }
         content.ctaText = "app/collections/open_all"_i18n + "  \u2192";
-        content.onCta = [cInfo]() { brls::Application::pushActivity(new RetroCatalogView(cInfo)); };
+        content.onCta = [cInfo]() { brls::Application::pushActivity(new RetroConsoleHubView(cInfo)); };
         content.onBack = [this]() { returnFocusToSidebar(); };
     }
 
@@ -946,7 +999,10 @@ void RetroPane::rebuildPreviewCards(bool animateFade) {
     } else {
         auto& mgr = catalog::RetroCatalogManager::instance();
         const catalog::RetroConsoleInfo* info = mgr.findConsole(selectedId_);
-        if (!info) return;
+        if (!info) {
+            updateRightNavigationRoutes();
+            return;
+        }
 
         const catalog::RetroConsoleInfo cInfo = *info;
         const std::string cid = cInfo.id;
@@ -966,7 +1022,7 @@ void RetroPane::rebuildPreviewCards(bool animateFade) {
                               "app/retro/not_cached_title"_i18n,
                               "app/retro/not_cached_sub"_i18n,
                               "app/retro/download_and_open"_i18n,
-                              [cInfo]() { brls::Application::pushActivity(new RetroCatalogView(cInfo)); });
+                              [cInfo]() { brls::Application::pushActivity(new RetroConsoleHubView(cInfo)); });
             empty->registerAction("hints/back"_i18n, brls::ControllerButton::BUTTON_B, [this](brls::View*) {
                 returnFocusToSidebar();
                 return true;
@@ -1002,7 +1058,7 @@ void RetroPane::rebuildPreviewCards(bool animateFade) {
 
             const auto& games = itPrev->second.topGames;
             for (size_t i = 0; i < games.size(); ++i) {
-                const bool onSd = catalog::InstalledRetroGames::instance().isInstalled(games[i].topic_id);
+                const bool onSd = catalog::InstalledRetroGames::instance().isAnyVariantInstalled(games[i]);
                 auto* card = new HubGamePreviewCard(
                     games[i],
                     static_cast<int>(i),
@@ -1153,7 +1209,7 @@ void RetroConsolesView::syncChrome() {
 
 void RetroConsolesView::willAppear(bool resetState) {
     brls::Activity::willAppear(resetState);
-    if (pane_) pane_->onActivated();
+    if (resetState && pane_) pane_->onActivated();
 }
 
 void RetroConsolesView::onResume() {

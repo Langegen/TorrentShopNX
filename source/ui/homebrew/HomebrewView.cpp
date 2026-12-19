@@ -5,11 +5,13 @@
 #include "SysmodulesView.hpp"
 #include "../EmptyState.hpp"
 #include "../HubComponents.hpp"
+#include "../SectionHeaderCell.hpp"
 #include "../SectionTabBar.hpp"
 #include "../ThemeManager.hpp"
 #include "../VirtualKeyboard.hpp"
 #include "../style/HeaderHints.hpp"
 #include "../style/UiTokens.hpp"
+#include "../../catalog/search_matcher.hpp"
 
 #include <algorithm>
 
@@ -380,15 +382,52 @@ brls::View* HomebrewRowCell::getDefaultFocus() {
 class HomebrewPane::DataSource : public brls::RecyclerDataSource {
 public:
     explicit DataSource(HomebrewPane* v) : view_(v) {}
-    int numberOfSections(brls::RecyclerFrame*) override { return 1; }
-    int numberOfRows(brls::RecyclerFrame*, int) override {
-        return static_cast<int>((view_->items_.size() + HomebrewRowCell::kColumns - 1) / HomebrewRowCell::kColumns);
+    int numberOfSections(brls::RecyclerFrame*) override {
+        return std::max(1, static_cast<int>(view_->sections_.size()));
+    }
+    int numberOfRows(brls::RecyclerFrame*, int section) override {
+        if (section < 0 || section >= static_cast<int>(view_->sections_.size())) return 0;
+        const auto& items = view_->sections_[static_cast<size_t>(section)].items;
+        return static_cast<int>((items.size() + HomebrewRowCell::kColumns - 1) / HomebrewRowCell::kColumns);
+    }
+    std::string titleForHeader(brls::RecyclerFrame*, int section) override {
+        if (section < 0 || section >= static_cast<int>(view_->sections_.size())) return "";
+        return view_->sections_[static_cast<size_t>(section)].title;
+    }
+    float heightForHeader(brls::RecyclerFrame* r, int section) override {
+        const std::string title = titleForHeader(r, section);
+        return SectionHeaderCell::preferredHeight(!title.empty(), section == 0);
+    }
+    brls::RecyclerCell* cellForHeader(brls::RecyclerFrame* recycler, int section) override {
+        auto* header = dynamic_cast<SectionHeaderCell*>(recycler->dequeueReusableCell("SectionHeader"));
+        if (!header) header = new SectionHeaderCell();
+        const std::string title = titleForHeader(recycler, section);
+        if (!title.empty() && section >= 0 && section < static_cast<int>(view_->sections_.size())) {
+            const auto& sec = view_->sections_[static_cast<size_t>(section)];
+            header->configure(sec.title, std::to_string(sec.items.size()), sec.style, section == 0, sec.subtitle);
+            header->setVisibility(brls::Visibility::VISIBLE);
+            header->setHeight(heightForHeader(recycler, section));
+        } else {
+            header->setVisibility(brls::Visibility::GONE);
+            header->setHeight(0.0f);
+        }
+        return header;
     }
     float heightForRow(brls::RecyclerFrame*, brls::IndexPath) override { return kRowHeight; }
 
     brls::RecyclerCell* cellForRow(brls::RecyclerFrame* recycler, brls::IndexPath index) override {
         auto* cell = static_cast<HomebrewRowCell*>(recycler->dequeueReusableCell("Row"));
+        if (cell->imageToken) *(cell->imageToken) = false;
+        cell->imageToken = std::make_shared<bool>(true);
+
         const int row = index.row;
+        int globalRow = row;
+        for (size_t s = 0; s < index.section && s < view_->sections_.size(); ++s) {
+            globalRow += static_cast<int>((view_->sections_[s].items.size() + HomebrewRowCell::kColumns - 1) / HomebrewRowCell::kColumns);
+        }
+        const std::vector<homebrew::ViewItem>* secItems =
+            (index.section < view_->sections_.size()) ? &view_->sections_[index.section].items : nullptr;
+
         auto packages = view_->packages_;
         brls::View* sidebarFocus = nullptr;
         auto itRow = view_->categoryRows_.find(static_cast<int>(view_->category_));
@@ -399,13 +438,13 @@ public:
             const size_t idx = static_cast<size_t>(row) * HomebrewRowCell::kColumns + i;
             c->getFocusEvent()->clear();
             c->getFocusLostEvent()->clear();
-            if (idx >= view_->items_.size()) {
+            if (!secItems || idx >= secItems->size()) {
                 c->setVisibility(brls::Visibility::INVISIBLE);
                 c->setFocusable(false);
                 c->registerClickAction([](brls::View*) { return false; });
                 continue;
             }
-            const homebrew::ViewItem it = view_->items_[idx];
+            const homebrew::ViewItem it = (*secItems)[idx];
             const homebrew::Package& p = *it.pkg;
             c->setVisibility(brls::Visibility::VISIBLE);
             c->setFocusable(true);
@@ -416,7 +455,7 @@ public:
             c->sub->setTextColor(style::textSecondary());
             c->sub->setText(sub);
             setCardBadge(c->badge, it);
-            hb::loadImage(c->icon, p.icon_url, cell->imageToken, false, row, i);
+            hb::loadImage(c->icon, p.icon_url, cell->imageToken, false, globalRow, i);
 
             const std::string name = p.name;
             HomebrewPane* view = view_;
@@ -515,6 +554,7 @@ HomebrewPane::HomebrewPane(HubHostCallbacks callbacks)
     recycler_->setPaddingBottom(12.0f);
     recycler_->setPaddingRight(14.0f);
     recycler_->registerCell("Row", []() { return HomebrewRowCell::create(); });
+    recycler_->registerCell("SectionHeader", []() { return new SectionHeaderCell(); });
     recycler_->estimatedRowHeight = kRowHeight;
     recycler_->setDataSource(new DataSource(this));
     rightCol_->addView(recycler_);
@@ -851,6 +891,33 @@ void HomebrewPane::rebuild(bool keepFocus) {
     installed_ = cat.installedSnapshot();
     items_ = homebrew::buildView(*packages_, *installed_, category_, sort_, query_, hb::today());
     counts_ = homebrew::countByCategory(*packages_, *installed_);
+    sections_.clear();
+
+    if (!items_.empty()) {
+        const bool hasQuery = !catalog::search::preparedSearchQuery(query_).norm.spaced.empty();
+        if (!hasQuery) {
+            sections_.push_back({"", "", SectionHeaderStyle::Primary, items_});
+        } else {
+            std::vector<homebrew::ViewItem> exactItems;
+            std::vector<homebrew::ViewItem> similarItems;
+            for (const auto& it : items_) {
+                if (it.is_similar) similarItems.push_back(it);
+                else exactItems.push_back(it);
+            }
+            if (!exactItems.empty()) {
+                sections_.push_back({"app/search/exact_matches"_i18n, "", SectionHeaderStyle::Primary, std::move(exactItems)});
+            }
+            if (!similarItems.empty()) {
+                const bool noExact = sections_.empty();
+                sections_.push_back({
+                    "app/search/similar_matches"_i18n,
+                    noExact ? "app/search/no_exact_matches"_i18n : "",
+                    noExact ? SectionHeaderStyle::Warning : SectionHeaderStyle::Secondary,
+                    std::move(similarItems)
+                });
+            }
+        }
+    }
 
     updateSidebarCounts();
     updateToolbar();
@@ -865,14 +932,23 @@ void HomebrewPane::rebuild(bool keepFocus) {
     emptyHolder_->setVisibility(brls::Visibility::GONE);
     recycler_->setVisibility(brls::Visibility::VISIBLE);
 
-    int target = 0;
+    int targetSec = 0;
+    int targetIdx = 0;
     if (keepFocus && !focusedName_.empty()) {
-        for (size_t i = 0; i < items_.size(); ++i)
-            if (items_[i].pkg->name == focusedName_) target = static_cast<int>(i);
+        for (size_t s = 0; s < sections_.size(); ++s) {
+            for (size_t i = 0; i < sections_[s].items.size(); ++i) {
+                if (sections_[s].items[i].pkg->name == focusedName_) {
+                    targetSec = static_cast<int>(s);
+                    targetIdx = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
     }
-    HomebrewRowCell::s_lastFocusedColumn = target % HomebrewRowCell::kColumns;
+    HomebrewRowCell::s_lastFocusedColumn = targetIdx % HomebrewRowCell::kColumns;
+    recycler_->setDefaultCellFocus(brls::IndexPath(targetSec, targetIdx / HomebrewRowCell::kColumns));
     recycler_->reloadData();
-    recycler_->selectRowAt(brls::IndexPath(0, target / HomebrewRowCell::kColumns), false);
+    recycler_->selectRowAt(brls::IndexPath(targetSec, targetIdx / HomebrewRowCell::kColumns), false);
     updateNavigationRoutes();
 
     if (focusWasInRecycler) {
@@ -1047,7 +1123,7 @@ void HomebrewView::syncChrome() {
 
 void HomebrewView::willAppear(bool resetState) {
     brls::Activity::willAppear(resetState);
-    if (pane_) pane_->onActivated();
+    if (resetState && pane_) pane_->onActivated();
 }
 
 void HomebrewView::onResume() {

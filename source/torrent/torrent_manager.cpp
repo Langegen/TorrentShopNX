@@ -738,11 +738,26 @@ bool TorrentManager::parseAndCacheList(const std::string& body, std::vector<Torr
         double read_useful = extractJsonNumber(obj, "bytes_read_useful_data");
         double read_data   = extractJsonNumber(obj, "bytes_read_data");
         double read_any    = extractJsonNumber(obj, "bytes_read");
+        const bool has_loaded_metric =
+            std::isfinite(loaded) || std::isfinite(read_useful) ||
+            std::isfinite(read_data) || std::isfinite(read_any);
         double loaded_estimate = 0.0;
         if (std::isfinite(loaded) && loaded > loaded_estimate) loaded_estimate = loaded;
         if (std::isfinite(read_useful) && read_useful > loaded_estimate) loaded_estimate = read_useful;
         if (std::isfinite(read_data) && read_data > loaded_estimate) loaded_estimate = read_data;
         if (std::isfinite(read_any) && read_any > loaded_estimate) loaded_estimate = read_any;
+        bool has_preloaded_fallback = false;
+        if (!has_loaded_metric) {
+            // TorrServer-compatible servers (e.g. FluxTorrent) may omit loaded_size/bytes_read_*
+            // and report progress only via preloaded_bytes. Only use it when real loaded metrics
+            // are absent so real TorrServer MatriX's preload cache buffer does not inflate progress.
+            double preloaded = extractJsonNumber(obj, "preloaded_bytes");
+            if (!std::isfinite(preloaded)) preloaded = extractJsonNumber(obj, "PreloadedBytes");
+            if (std::isfinite(preloaded) && preloaded >= 0.0) {
+                has_preloaded_fallback = true;
+                if (preloaded > loaded_estimate) loaded_estimate = preloaded;
+            }
+        }
 
         double p = extractJsonNumber(obj, "progress");
         if (!std::isfinite(p)) p = extractJsonNumber(obj, "Progress");
@@ -751,7 +766,7 @@ bool TorrentManager::parseAndCacheList(const std::string& body, std::vector<Torr
         if (!std::isfinite(p)) p = extractJsonNumber(obj, "percent_done");
         if (!std::isfinite(p)) p = extractJsonNumber(obj, "percentDone");
         if (!std::isfinite(p)) {
-            if (std::isfinite(loaded) && std::isfinite(total) && total > 0.0) {
+            if ((has_loaded_metric || has_preloaded_fallback) && std::isfinite(total) && total > 0.0) {
                 // TorrServer reports loaded_size as BytesCompleted (piece-based),
                 // which may stay zero for a while. Use read counters as smoother fallback.
                 p = loaded_estimate / total;
@@ -790,6 +805,7 @@ bool TorrentManager::parseAndCacheList(const std::string& body, std::vector<Torr
         double seeds_val = extractJsonNumber(obj, "active_seeds");
         if (!std::isfinite(seeds_val)) seeds_val = extractJsonNumber(obj, "seeds");
         if (!std::isfinite(seeds_val)) seeds_val = extractJsonNumber(obj, "ActiveSeeds");
+        if (!std::isfinite(seeds_val)) seeds_val = extractJsonNumber(obj, "connected_seeders");
         if (!std::isfinite(seeds_val) || seeds_val < 0.0) seeds_val = 0.0;
 
         double dht_val = extractJsonNumber(obj, "dht_nodes");

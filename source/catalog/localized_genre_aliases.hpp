@@ -214,7 +214,7 @@ inline const std::unordered_map<std::string, std::vector<std::string>>& localize
 }
 
 inline std::string normalizeGenreSeparators(std::string raw) {
-    for (const char* separator : {"，", "、", "；", "／", "｜"}) {
+    for (const char* separator : {"->", "»", ">", "\\", "，", "、", "；", "／", "｜"}) {
         const std::string token(separator);
         size_t pos = 0;
         while ((pos = raw.find(token, pos)) != std::string::npos) {

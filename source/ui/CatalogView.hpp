@@ -5,6 +5,7 @@
 #include <memory>
 #include "../GameData.hpp"
 #include "../catalog/filter_manager.hpp"
+#include "SectionHeaderCell.hpp"
 
 namespace ui {
 
@@ -104,12 +105,21 @@ public:
     BRLS_BIND(brls::Label, statsHint, "statsHint");
 
 private:
+    struct CatalogSection {
+        std::string title;
+        std::string subtitle;
+        SectionHeaderStyle style = SectionHeaderStyle::Primary;
+        std::vector<const Game*> games;
+    };
+
     void updateHeaderTitle();
+    size_t totalGamesCount() const;
 
     catalog::FilterSortState filterState_;
     std::string filterBadgeLabel_;
     std::shared_ptr<const std::vector<Game>> catalogSnapshot_;
-    std::vector<const Game*> filteredGames_;
+    std::vector<CatalogSection> sections_;
+    size_t focusedSection_ = 0;
     int focusedRow_ = 0;
     int focusedCol_ = 0;
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
@@ -119,8 +129,11 @@ private:
     public:
         CatalogDataSource(CatalogView* parent) : parent_(parent) {}
         
-        int numberOfSections(brls::RecyclerFrame* recycler) override { return 1; }
+        int numberOfSections(brls::RecyclerFrame* recycler) override;
         int numberOfRows(brls::RecyclerFrame* recycler, int section) override;
+        std::string titleForHeader(brls::RecyclerFrame* recycler, int section) override;
+        float heightForHeader(brls::RecyclerFrame* recycler, int section) override;
+        brls::RecyclerCell* cellForHeader(brls::RecyclerFrame* recycler, int section) override;
         brls::RecyclerCell* cellForRow(brls::RecyclerFrame* recycler, brls::IndexPath index) override;
         float heightForRow(brls::RecyclerFrame* recycler, brls::IndexPath index) override { return 320; }
 
