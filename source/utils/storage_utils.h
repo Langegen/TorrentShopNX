@@ -10,6 +10,9 @@ namespace util {
 uint64_t dirSizeRecursive(const std::string& path,
                           const std::function<bool()>& shouldCancel = nullptr);
 
+// Суммарный размер файлов непосредственно внутри каталога (без подкаталогов).
+uint64_t dirLooseFilesSize(const std::string& path);
+
 // Размер одного файла или суммарный размер каталога (рекурсивно).
 // 0, если пути нет.
 uint64_t pathSize(const std::string& path);
@@ -17,6 +20,10 @@ uint64_t pathSize(const std::string& path);
 // Удаляет содержимое каталога (сам каталог остаётся).
 // Возвращает количество освобождённых байт.
 uint64_t deleteDirContents(const std::string& path);
+
+// Удаляет файлы непосредственно внутри каталога (подкаталоги не трогает).
+// Возвращает количество освобождённых байт.
+uint64_t deleteLooseFilesInDir(const std::string& path);
 
 // Удаляет файл, возвращает освобождённые байты (0, если файла нет).
 uint64_t deleteFile(const std::string& path);

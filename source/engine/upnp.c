@@ -174,6 +174,8 @@ static int ssdp_discover(char *location, size_t loclen, uint32_t gw) {
         "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
         "urn:schemas-upnp-org:service:WANIPConnection:1",
         "urn:schemas-upnp-org:service:WANPPPConnection:1",
+        "urn:schemas-upnp-org:device:InternetGatewayDevice:2",
+        "urn:schemas-upnp-org:service:WANIPConnection:2",
     };
 
     char req[512];
@@ -291,10 +293,20 @@ static char *http_get(const char *url) {
     return m.data;
 }
 
+static int parse_soap_error_code(const char *xml) {
+    if (!xml) return 0;
+    const char *tag = str_find_ci(xml, "<errorCode>");
+    if (!tag) return 0;
+    tag += strlen("<errorCode>");
+    return atoi(tag);
+}
+
 // SOAP AddPortMapping POST; returns 1 on success.
 static int soap_add_mapping(const char *control_url, const char *svc_type,
                             const char *local_ip, int internal_port,
-                            const char *proto) {
+                            const char *proto, int lease_secs,
+                            CURLcode *out_rc, long *out_http_code,
+                            int *out_soap_err) {
     char body[1024];
     snprintf(body, sizeof(body),
              "<?xml version=\"1.0\"?>"
@@ -308,16 +320,21 @@ static int soap_add_mapping(const char *control_url, const char *svc_type,
              "<NewInternalClient>%s</NewInternalClient>"
              "<NewEnabled>1</NewEnabled>"
              "<NewPortMappingDescription>TorrentShopNX</NewPortMappingDescription>"
-             "<NewLeaseDuration>0</NewLeaseDuration>"
+             "<NewLeaseDuration>%d</NewLeaseDuration>"
              "</u:AddPortMapping></s:Body></s:Envelope>",
-             svc_type, internal_port, proto, internal_port, local_ip);
+             svc_type, internal_port, proto, internal_port, local_ip, lease_secs);
 
     membuf m = {0};
     CURL *c = curl_easy_init();
-    if (!c) return 0;
+    if (!c) {
+        if (out_rc) *out_rc = CURLE_OUT_OF_MEMORY;
+        if (out_http_code) *out_http_code = 0;
+        if (out_soap_err) *out_soap_err = 0;
+        return 0;
+    }
 
     char soapaction[192];
-    snprintf(soapaction, sizeof(soapaction), "\"%s#AddPortMapping\"", svc_type);
+    snprintf(soapaction, sizeof(soapaction), "SOAPAction: \"%s#AddPortMapping\"", svc_type);
 
     struct curl_slist *hdrs = NULL;
     hdrs = curl_slist_append(hdrs, "Content-Type: text/xml; charset=\"utf-8\"");
@@ -345,8 +362,35 @@ static int soap_add_mapping(const char *control_url, const char *svc_type,
     curl_easy_cleanup(c);
 
     int ok = (rc == CURLE_OK && code == 200);
+    int soap_err = ok ? 0 : parse_soap_error_code(m.data);
+    if (out_rc) *out_rc = rc;
+    if (out_http_code) *out_http_code = code;
+    if (out_soap_err) *out_soap_err = soap_err;
     free(m.data);
     return ok;
+}
+
+static int soap_add_mapping_with_fallback(const char *control_url, const char *svc_type,
+                                          const char *local_ip, int internal_port,
+                                          const char *proto) {
+    CURLcode rc = CURLE_OK;
+    long code = 0;
+    int soap_err = 0;
+    if (soap_add_mapping(control_url, svc_type, local_ip, internal_port, proto, 0,
+                         &rc, &code, &soap_err)) {
+        return 1;
+    }
+    if (rc == CURLE_OK && code != 200 && !s_stop) {
+        // Some IGDv2 routers reject permanent leases (0) with error 725 OnlyPermanentLeasesSupported
+        // or vice versa; retry once with a 1-hour lease.
+        if (soap_add_mapping(control_url, svc_type, local_ip, internal_port, proto, 3600,
+                             &rc, &code, &soap_err)) {
+            return 1;
+        }
+    }
+    engine_log(ENGINE_LOG_WARN, "[upnp] AddPortMapping %s failed (curl=%d http=%ld soap_err=%d)",
+               proto, (int)rc, code, soap_err);
+    return 0;
 }
 
 // Our LAN IP, as seen by the IGD: connect a UDP socket towards the IGD host
@@ -430,11 +474,16 @@ static int igd_map(int port, uint32_t gw) {
 
     static const char *WANIP   = "urn:schemas-upnp-org:service:WANIPConnection:1";
     static const char *WANPPP  = "urn:schemas-upnp-org:service:WANPPPConnection:1";
+    static const char *WANIP2  = "urn:schemas-upnp-org:service:WANIPConnection:2";
     char *ctl = find_control_url(desc, WANIP);
     const char *svc = WANIP;
     if (!ctl) {
         ctl = find_control_url(desc, WANPPP);
         svc = WANPPP;
+    }
+    if (!ctl) {
+        ctl = find_control_url(desc, WANIP2);
+        svc = WANIP2;
     }
     if (!ctl) {
         free(desc);
@@ -476,13 +525,12 @@ static int igd_map(int port, uint32_t gw) {
 
     engine_log(ENGINE_LOG_INFO, "[upnp] AddPortMapping %s:%d TCP+UDP -> %s:%d",
                local_ip, port, local_ip, port);
-    if (!soap_add_mapping(curl_full, svc, local_ip, port, "TCP")) {
-        engine_log(ENGINE_LOG_WARN, "[upnp] AddPortMapping failed");
+    if (!soap_add_mapping_with_fallback(curl_full, svc, local_ip, port, "TCP")) {
         return 0;
     }
     // uTP runs on the same port number over UDP. A router that refuses the
     // second mapping still leaves TCP working.
-    int udp_ok = s_stop ? 0 : soap_add_mapping(curl_full, svc, local_ip, port, "UDP");
+    int udp_ok = s_stop ? 0 : soap_add_mapping_with_fallback(curl_full, svc, local_ip, port, "UDP");
     torrent_set_announce_port(port);
     engine_log(ENGINE_LOG_INFO,
                "[upnp] port %d mapped (tcp=1 udp=%d): peers can dial in now", port, udp_ok);

@@ -2289,6 +2289,13 @@ void LibraryView::showGameActionMenu(const LibraryItem& item, int currentSection
 
     // 2. Delete completely
     dialog->addButton("app/library/action_uninstall_all"_i18n, [this, item, displayName, currentSection, currentRow]() {
+        if (ui::DownloadManager::instance().getImpl().hasActiveTransfers()) {
+            util::logLine("library: uninstall blocked while transfers are active");
+            auto* busyDlg = new brls::Dialog("app/settings/storage_placeholder_busy"_i18n);
+            busyDlg->addButton("app/common/ok"_i18n, []() {});
+            busyDlg->open();
+            return;
+        }
         if (item.hasMods) {
             std::string modMsg = brls::getStr("app/library/uninstall_with_mods_prompt", displayName, item.modDetails.empty() ? "RomFS" : item.modDetails);
             brls::Dialog* modDialog = new brls::Dialog(modMsg);
@@ -2339,7 +2346,19 @@ void LibraryView::showPortActionMenu(const LibraryItem& item, int currentSection
     dialog->open();
 }
 
+static bool blockIfTransfersActive() {
+    if (ui::DownloadManager::instance().getImpl().hasActiveTransfers()) {
+        util::logLine("library: uninstall blocked while transfers are active");
+        auto* dlg = new brls::Dialog("app/settings/storage_placeholder_busy"_i18n);
+        dlg->addButton("app/common/ok"_i18n, []() {});
+        dlg->open();
+        return true;
+    }
+    return false;
+}
+
 void LibraryView::uninstallPort(const LibraryItem& item, int currentSection, int currentRow) {
+    if (blockIfTransfersActive()) return;
     auto cancelToken = cancelToken_;
     const std::string key = item.portKey;
     const std::string displayName = cleanTitle(item.game.title);
@@ -2360,6 +2379,7 @@ void LibraryView::uninstallPort(const LibraryItem& item, int currentSection, int
 }
 
 void LibraryView::uninstallGame(uint64_t titleId, const std::string& displayName, int currentSection, int currentRow, bool deleteMods) {
+    if (blockIfTransfersActive()) return;
     auto cancelToken = cancelToken_;
     // Read the view's data here, on the main thread: the worker below runs for
     // seconds and the list may be rescanned (or the view closed) meanwhile.
@@ -2557,6 +2577,7 @@ void LibraryView::showComponentManager(const LibraryItem& item, int currentSecti
             delBtn->setBackgroundColor(nvgRGB(211, 47, 47));
 
             delBtn->registerClickAction([this, comp, currentItem, displayName, currentSection, currentRow, compDialog, refreshOrClose](brls::View* v) {
+                if (blockIfTransfersActive()) return true;
                 std::string confirmMsg;
                 if (comp.type == InstalledComponent::Type::BaseGame) {
                     confirmMsg = "app/library/comp_confirm_delete_base"_i18n;
@@ -2690,6 +2711,7 @@ void LibraryView::showComponentManager(const LibraryItem& item, int currentSecti
 
     if (currentItem.dlcCount > 1) {
         compDialog->addButton("app/library/comp_delete_all_dlc"_i18n, [this, currentItem, displayName, currentSection, currentRow, compDialog, refreshOrClose]() {
+            if (blockIfTransfersActive()) return;
             std::string confirmMsg = brls::getStr("app/library/comp_delete_all_dlc_confirm", std::to_string(currentItem.dlcCount), displayName);
             brls::Dialog* confirmDlg = new brls::Dialog(confirmMsg);
             confirmDlg->addButton("app/common/yes"_i18n, [this, currentItem, displayName, currentSection, currentRow, compDialog, refreshOrClose]() {

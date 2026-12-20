@@ -81,7 +81,7 @@ public:
     bool saveLocalManifest();
     bool refreshManifest(std::function<void(float progress, const std::string& status)> progress_cb = nullptr);
     // Takes the latest version, size and download link of Tico and its modules from GitHub.
-    bool refreshGithubReleases();
+    bool refreshGithubReleases(bool saveIfUpdated = true);
     bool parseManifestFromJson(const std::string& json_str);
     void applyPackageDefaults();
     std::vector<EmulatorPackage> getBuiltinBiosPackages() const;

@@ -683,4 +683,66 @@ private:
     std::unordered_map<std::string, HostCooldownEntry> hosts_;
 };
 
+inline bool containsCaseInsensitive(std::string_view hay, std::string_view needle) {
+    if (needle.empty() || hay.size() < needle.size()) return false;
+    for (size_t i = 0; i + needle.size() <= hay.size(); ++i) {
+        bool match = true;
+        for (size_t j = 0; j < needle.size(); ++j) {
+            if (std::tolower(static_cast<unsigned char>(hay[i + j])) !=
+                std::tolower(static_cast<unsigned char>(needle[j]))) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return true;
+    }
+    return false;
+}
+
+inline bool endsWithCaseInsensitive(std::string_view s, std::string_view suffix) {
+    if (s.size() < suffix.size()) return false;
+    const size_t off = s.size() - suffix.size();
+    for (size_t i = 0; i < suffix.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(s[off + i])) !=
+            std::tolower(static_cast<unsigned char>(suffix[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline bool shouldCooldownHostOnInvalidImagePayload(std::string_view body) {
+    size_t start = 0;
+    while (start < body.size() && std::isspace(static_cast<unsigned char>(body[start]))) {
+        ++start;
+    }
+    if (start < body.size() && body[start] == '<') {
+        return true;
+    }
+    const std::string_view sample = body.substr(0, std::min<size_t>(body.size(), 4096));
+    return containsCaseInsensitive(sample, "<html") ||
+           containsCaseInsensitive(sample, "<!doctype") ||
+           containsCaseInsensitive(sample, "<title") ||
+           containsCaseInsensitive(sample, "cloudflare") ||
+           containsCaseInsensitive(sample, "just a moment") ||
+           containsCaseInsensitive(sample, "attention required") ||
+           containsCaseInsensitive(sample, "access denied");
+}
+
+inline bool isLikelyGitSymlinkPayload(std::string_view body) {
+    if (body.empty() || body.size() > 256) return false;
+    if (body.find('\0') != std::string_view::npos) return false;
+    if (body.find('<') != std::string_view::npos) return false;
+    size_t b = 0;
+    size_t e = body.size();
+    while (b < e && std::isspace(static_cast<unsigned char>(body[b]))) ++b;
+    while (e > b && std::isspace(static_cast<unsigned char>(body[e - 1]))) --e;
+    if (b >= e) return false;
+    const std::string_view trimmed = body.substr(b, e - b);
+    return endsWithCaseInsensitive(trimmed, ".png") ||
+           endsWithCaseInsensitive(trimmed, ".jpg") ||
+           endsWithCaseInsensitive(trimmed, ".jpeg") ||
+           endsWithCaseInsensitive(trimmed, ".webp");
+}
+
 } // namespace net

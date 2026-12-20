@@ -1531,7 +1531,7 @@ bool RetroEmulatorManager::refreshManifest(std::function<void(float progress, co
     }
 
     // Tico and its modules come from GitHub releases rather than the manifest.
-    refreshGithubReleases();
+    refreshGithubReleases(false);
 
     // Save the fully merged manifest to disk so all BIOSes are preserved
     saveLocalManifest();
@@ -1573,7 +1573,7 @@ std::string normalizeReleaseTag(const std::string& id, std::string tag) {
 
 } // namespace
 
-bool RetroEmulatorManager::refreshGithubReleases() {
+bool RetroEmulatorManager::refreshGithubReleases(bool saveIfUpdated) {
     struct Target {
         std::string id, repo, asset;
         bool low_priority = false;
@@ -1610,6 +1610,7 @@ bool RetroEmulatorManager::refreshGithubReleases() {
             std::string tag = normalizeReleaseTag(t.id, j.value("tag_name", ""));
             int64_t size = 0;
             std::string url;
+            std::string matchedAssetName;
             const bool wildcardSuffix = (t.asset.size() > 2 && t.asset.rfind("*.", 0) == 0);
             const std::string suffix = wildcardSuffix ? t.asset.substr(1) : std::string();
             if (j.contains("assets") && j["assets"].is_array()) {
@@ -1621,6 +1622,7 @@ bool RetroEmulatorManager::refreshGithubReleases() {
                     if (match) {
                         size = a.value("size", (int64_t)0);
                         url = a.value("browser_download_url", "");
+                        matchedAssetName = assetName;
                         break;
                     }
                 }
@@ -1631,7 +1633,10 @@ bool RetroEmulatorManager::refreshGithubReleases() {
                 if (p.id != t.id) continue;
                 p.version = tag;
                 if (size > 0) p.file_size = size;
-                if (!url.empty()) p.download_url = url;
+                if (!url.empty()) {
+                    p.download_url = url;
+                    if (!matchedAssetName.empty()) p.filename = matchedAssetName;
+                }
                 ++updated;
                 break;
             }
@@ -1641,7 +1646,7 @@ bool RetroEmulatorManager::refreshGithubReleases() {
     }
     util::logLine("RetroEmulatorManager: GitHub releases checked, " + std::to_string(updated) + " of " +
                   std::to_string(targets.size()) + " updated");
-    if (updated > 0) saveLocalManifest();
+    if (updated > 0 && saveIfUpdated) saveLocalManifest();
     return updated > 0;
 }
 

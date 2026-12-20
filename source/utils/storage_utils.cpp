@@ -1,4 +1,5 @@
 #include "storage_utils.h"
+#include "log.h"
 
 #include <filesystem>
 #include <mutex>
@@ -112,6 +113,50 @@ uint64_t dirSizeRecursive(const std::string& path,
     return total;
 }
 
+uint64_t dirLooseFilesSize(const std::string& path) {
+#ifdef __SWITCH__
+    {
+        struct stat st;
+        if (stat(path.c_str(), &st) != 0) return 0;
+        FsFileSystem* fs = nullptr;
+        char root[FS_MAX_PATH] = {0};
+        if (fsdevTranslatePath(path.c_str(), &fs, root) >= 0 && fs) {
+            FsDir d;
+            if (R_FAILED(fsFsOpenDirectory(fs, root, FsDirOpenMode_ReadFiles, &d))) {
+                return 0;
+            }
+            constexpr size_t kBatch = 64;
+            std::vector<FsDirectoryEntry> entries(kBatch);
+            uint64_t total = 0;
+            for (;;) {
+                s64 got = 0;
+                if (R_FAILED(fsDirRead(&d, &got, kBatch, entries.data())) || got <= 0) break;
+                for (s64 i = 0; i < got; ++i) {
+                    const FsDirectoryEntry& e = entries[static_cast<size_t>(i)];
+                    if (e.type == FsDirEntryType_File && e.file_size > 0) {
+                        total += static_cast<uint64_t>(e.file_size);
+                    }
+                }
+            }
+            fsDirClose(&d);
+            return total;
+        }
+    }
+#endif
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return 0;
+    uint64_t total = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(
+             path, std::filesystem::directory_options::skip_permission_denied, ec)) {
+        std::error_code ec2;
+        if (entry.is_regular_file(ec2)) {
+            auto sz = entry.file_size(ec2);
+            if (!ec2) total += static_cast<uint64_t>(sz);
+        }
+    }
+    return total;
+}
+
 uint64_t pathSize(const std::string& path) {
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) return 0;
@@ -124,17 +169,169 @@ uint64_t pathSize(const std::string& path) {
 }
 
 uint64_t deleteDirContents(const std::string& path) {
+    const uint64_t before = dirSizeRecursive(path);
+    size_t failed = 0;
+    bool existed = (before > 0);
+
+#ifdef __SWITCH__
+    {
+        struct stat st;
+        if (stat(path.c_str(), &st) != 0) {
+            return 0;
+        }
+        existed = true;
+        FsFileSystem* fs = nullptr;
+        char root[FS_MAX_PATH] = {0};
+        if (fsdevTranslatePath(path.c_str(), &fs, root) >= 0 && fs) {
+            Result cleanRc = fsFsCleanDirectoryRecursively(fs, root);
+            if (R_FAILED(cleanRc)) {
+                struct Entry {
+                    std::string childPath;
+                    bool isDir;
+                };
+                std::vector<Entry> items;
+                FsDir d;
+                if (R_SUCCEEDED(fsFsOpenDirectory(fs, root, FsDirOpenMode_ReadDirs | FsDirOpenMode_ReadFiles, &d))) {
+                    constexpr size_t kBatch = 64;
+                    std::vector<FsDirectoryEntry> entries(kBatch);
+                    for (;;) {
+                        s64 got = 0;
+                        if (R_FAILED(fsDirRead(&d, &got, kBatch, entries.data())) || got <= 0) break;
+                        for (s64 i = 0; i < got; ++i) {
+                            const FsDirectoryEntry& e = entries[static_cast<size_t>(i)];
+                            std::string child = root;
+                            if (child.empty() || child.back() != '/') child += '/';
+                            child += e.name;
+                            items.push_back({std::move(child), e.type == FsDirEntryType_Dir});
+                        }
+                    }
+                    fsDirClose(&d);
+                } else {
+                    ++failed;
+                }
+                for (size_t i = 0; i < items.size(); ++i) {
+                    const auto& item = items[i];
+                    Result rc = item.isDir
+                        ? fsFsDeleteDirectoryRecursively(fs, item.childPath.c_str())
+                        : fsFsDeleteFile(fs, item.childPath.c_str());
+                    if (R_FAILED(rc)) ++failed;
+                    if ((i & 7) == 7) svcSleepThread(0);
+                }
+            }
+            const uint64_t after = dirSizeRecursive(path);
+            const uint64_t freed = (before > after) ? (before - after) : 0;
+            util::logLine("storage: deleteDirContents " + path +
+                          " before=" + std::to_string(before) +
+                          " freed=" + std::to_string(freed) +
+                          " remaining=" + std::to_string(after) +
+                          " failed=" + std::to_string(failed));
+            return freed;
+        }
+    }
+#endif
+
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) return 0;
-    uint64_t freed = 0;
-    for (const auto& entry : std::filesystem::directory_iterator(
-             path, std::filesystem::directory_options::skip_permission_denied, ec)) {
-        std::error_code ec2;
-        if (entry.is_regular_file(ec2)) {
-            freed += entry.file_size(ec2);
+    existed = true;
+
+    std::vector<std::filesystem::path> entries;
+    {
+        for (const auto& entry : std::filesystem::directory_iterator(
+                 path, std::filesystem::directory_options::skip_permission_denied, ec)) {
+            entries.push_back(entry.path());
         }
-        std::filesystem::remove_all(entry.path(), ec2);
     }
+    for (const auto& p : entries) {
+        std::error_code ec2;
+        std::filesystem::remove_all(p, ec2);
+        if (ec2) ++failed;
+    }
+
+    const uint64_t after = dirSizeRecursive(path);
+    const uint64_t freed = (before > after) ? (before - after) : 0;
+    if (existed) {
+        util::logLine("storage: deleteDirContents " + path +
+                      " before=" + std::to_string(before) +
+                      " freed=" + std::to_string(freed) +
+                      " remaining=" + std::to_string(after) +
+                      " failed=" + std::to_string(failed));
+    }
+    return freed;
+}
+
+uint64_t deleteLooseFilesInDir(const std::string& path) {
+    const uint64_t before = dirLooseFilesSize(path);
+    size_t failed = 0;
+
+#ifdef __SWITCH__
+    {
+        struct stat st;
+        if (stat(path.c_str(), &st) != 0) return 0;
+        FsFileSystem* fs = nullptr;
+        char root[FS_MAX_PATH] = {0};
+        if (fsdevTranslatePath(path.c_str(), &fs, root) >= 0 && fs) {
+            std::vector<std::string> files;
+            FsDir d;
+            if (R_SUCCEEDED(fsFsOpenDirectory(fs, root, FsDirOpenMode_ReadFiles, &d))) {
+                constexpr size_t kBatch = 64;
+                std::vector<FsDirectoryEntry> entries(kBatch);
+                for (;;) {
+                    s64 got = 0;
+                    if (R_FAILED(fsDirRead(&d, &got, kBatch, entries.data())) || got <= 0) break;
+                    for (s64 i = 0; i < got; ++i) {
+                        const FsDirectoryEntry& e = entries[static_cast<size_t>(i)];
+                        if (e.type == FsDirEntryType_File) {
+                            std::string child = root;
+                            if (child.empty() || child.back() != '/') child += '/';
+                            child += e.name;
+                            files.push_back(std::move(child));
+                        }
+                    }
+                }
+                fsDirClose(&d);
+            } else {
+                ++failed;
+            }
+            for (size_t i = 0; i < files.size(); ++i) {
+                if (R_FAILED(fsFsDeleteFile(fs, files[i].c_str()))) ++failed;
+                if ((i & 7) == 7) svcSleepThread(0);
+            }
+            const uint64_t after = dirLooseFilesSize(path);
+            const uint64_t freed = (before > after) ? (before - after) : 0;
+            util::logLine("storage: deleteLooseFilesInDir " + path +
+                          " before=" + std::to_string(before) +
+                          " freed=" + std::to_string(freed) +
+                          " remaining=" + std::to_string(after) +
+                          " failed=" + std::to_string(failed));
+            return freed;
+        }
+    }
+#endif
+
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return 0;
+
+    std::vector<std::filesystem::path> files;
+    {
+        for (const auto& entry : std::filesystem::directory_iterator(
+                 path, std::filesystem::directory_options::skip_permission_denied, ec)) {
+            std::error_code ec2;
+            if (entry.is_regular_file(ec2)) {
+                files.push_back(entry.path());
+            }
+        }
+    }
+    for (const auto& f : files) {
+        std::error_code ec2;
+        if (!std::filesystem::remove(f, ec2) || ec2) ++failed;
+    }
+    const uint64_t after = dirLooseFilesSize(path);
+    const uint64_t freed = (before > after) ? (before - after) : 0;
+    util::logLine("storage: deleteLooseFilesInDir " + path +
+                  " before=" + std::to_string(before) +
+                  " freed=" + std::to_string(freed) +
+                  " remaining=" + std::to_string(after) +
+                  " failed=" + std::to_string(failed));
     return freed;
 }
 

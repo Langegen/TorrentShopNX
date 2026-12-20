@@ -265,6 +265,39 @@ inline std::vector<std::string> getGithubMirrorFallbackUrls(const std::string& o
     return detail::buildMirrorUrls(originalUrl, "", false);
 }
 
+// Mirror list for large (>20 MB) raw GitHub files such as pc_games.json that exceed
+// jsDelivr's 20 MB per-file limit (HTTP 403). Uses GitHub proxies instead, keeping
+// jsDelivr only when explicitly forced via MirrorPreference::JsDelivr.
+inline std::vector<std::string> getLargeGithubFileFallbackUrls(const std::string& originalUrl) {
+    std::vector<std::string> urls;
+    if (originalUrl.empty()) return urls;
+
+    std::string ghProxy1;
+    std::string ghProxy2;
+    if (originalUrl.rfind("https://raw.githubusercontent.com/", 0) == 0 ||
+        originalUrl.rfind("https://github.com/", 0) == 0) {
+        ghProxy1 = "https://gh-proxy.com/" + originalUrl;
+        ghProxy2 = "https://ghfast.top/" + originalUrl;
+    }
+
+    const auto pref = getMirrorPreference();
+    if (pref == MirrorPreference::JsDelivr) {
+        detail::appendUniqueAll(urls, toJsDelivrUrls(originalUrl));
+        detail::appendUnique(urls, originalUrl);
+        detail::appendUnique(urls, ghProxy1);
+        detail::appendUnique(urls, ghProxy2);
+    } else if (getPreferChinaMirrors() || pref == MirrorPreference::GitLabMirror) {
+        detail::appendUnique(urls, ghProxy1);
+        detail::appendUnique(urls, ghProxy2);
+        detail::appendUnique(urls, originalUrl);
+    } else {
+        detail::appendUnique(urls, originalUrl);
+        detail::appendUnique(urls, ghProxy1);
+        detail::appendUnique(urls, ghProxy2);
+    }
+    return urls;
+}
+
 // Mirror list for fortheusers / HB App Store assets (repo.json, packages/, manifests).
 inline std::vector<std::string> getFortheusersFallbackUrls(const std::string& originalUrl) {
     std::vector<std::string> urls;

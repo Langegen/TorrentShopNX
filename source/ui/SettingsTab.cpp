@@ -134,9 +134,13 @@ AppReleaseInfo fetchLatestAppRelease(const std::string& primaryUrl,
         auto res = http.httpGet(u);
         info.lastStatus = res.status_code;
         if (res.status_code != 200 || res.body.empty()) {
+            std::string errDetail;
+            if (res.status_code == 0 && !res.body.empty()) {
+                errDetail = " err=" + res.body.substr(0, 160);
+            }
             util::logLine("app_update_check: failed host=" + extractHostFromUrl(u) +
                           " http=" + std::to_string(res.status_code) +
-                          " curl=" + std::to_string(res.curl_code));
+                          " curl=" + std::to_string(res.curl_code) + errDetail);
             continue;
         }
         try {

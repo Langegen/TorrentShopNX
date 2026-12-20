@@ -502,6 +502,7 @@ typedef struct {
     uint8_t timeout_strikes; // strikes before closing on stall
     u64 choked_at;         // tick when peer last choked us (0 = unchoked)
     u64 no_pieces_since;   // tick when peer with ext_ok reported 0 needed pieces on scarce swarm
+    uint32_t reported_yourip; // first non-private yourip reported by this peer (1 vote/session)
 } sess;
 
 static void sess_drop_requests(torrentfs *t, sess *s);
@@ -790,6 +791,11 @@ struct torrentfs {
     int st_dial_n[3][2], st_dial_ok[3][2], st_dial_to[3][2], st_dial_ref[3][2], st_dial_hs[3][2];
     u64 last_peers_line;
     uint32_t ext_ip;           // our address as peers report it (yourip), network order
+    uint32_t ext_ip_cand[4];   // candidate external IPs seen in BEP 10 yourip
+    int ext_ip_votes[4];       // vote counts for ext_ip_cand[]
+    int ext_ip_confirmed_votes;
+    int utp_consec_fail;       // consecutive failed outbound uTP dials
+    u64 utp_backoff_until;     // tick until which routine uTP dials are paused
     // Receive-window budget and socket-pool pressure (netloop).
     int rcvbuf_total_kb;
     int pressure_level;        // 0 = none
@@ -1996,6 +2002,13 @@ static void sess_close(torrentfs *t, sess *s, bool failed) {
         else if (kind == PEER_FAIL_TIMEOUT) t->st_dial_to[s->src][tr]++;
         else t->st_dial_ref[s->src][tr]++;
     }
+    if (!was_tcp && !s->incoming && !had_conn && failed) {
+        t->utp_consec_fail++;
+        if (t->utp_consec_fail >= 24 && t->st_live >= 2) {
+            u64 secs = (t->utp_consec_fail >= 48) ? 300 : 60;
+            t->utp_backoff_until = armGetSystemTick() + secs * t->freq;
+        }
+    }
     if (s->pidx >= 0 && s->svc_ticks > 0) {
         float kb = (float)(sess_capability(t, s) / 1024.0);
         mutexLock(&t->lock);
@@ -3008,7 +3021,7 @@ static void handle_ext_handshake(torrentfs *t, sess *s, uint8_t *pl,
         peer_addr pa = s->addr;
         add_peers_ex(t, &pa, NULL, 1, PEER_SRC_PEX, -1);
     }
-    if (x.yourip != 0 && x.yourip != t->ext_ip) {
+    if (x.yourip != 0 && s->reported_yourip == 0) {
         const uint32_t ip = x.yourip;
         const uint8_t a = ip & 0xff;
         // Ignore private / loopback answers (a peer on our own LAN).
@@ -3016,10 +3029,36 @@ static void handle_ext_handshake(torrentfs *t, sess *s, uint8_t *pl,
                           (a == 192 && ((ip >> 8) & 0xff) == 168) ||
                           (a == 172 && (((ip >> 8) & 0xff) & 0xf0) == 16);
         if (!priv) {
-            t->ext_ip = ip;
-            torrent_set_external_ip(ip);
-            engine_log(ENGINE_LOG_INFO, "[net] external ip %u.%u.%u.%u (reported by a peer)",
-                       ip & 0xff, (ip >> 8) & 0xff, (ip >> 16) & 0xff, (ip >> 24) & 0xff);
+            s->reported_yourip = ip;
+            int slot = -1;
+            int replace_slot = -1;
+            int min_votes = 0x7fffffff;
+            for (int i = 0; i < 4; i++) {
+                if (t->ext_ip_cand[i] == ip) { slot = i; break; }
+                if (t->ext_ip_cand[i] == 0 && slot < 0) slot = i;
+                if (t->ext_ip_cand[i] != 0 && t->ext_ip_cand[i] != t->ext_ip &&
+                    t->ext_ip_votes[i] < min_votes) {
+                    min_votes = t->ext_ip_votes[i];
+                    replace_slot = i;
+                }
+            }
+            if (slot < 0) slot = (replace_slot >= 0) ? replace_slot : 0;
+            if (t->ext_ip_cand[slot] != ip) {
+                t->ext_ip_cand[slot] = ip;
+                t->ext_ip_votes[slot] = 1;
+            } else {
+                t->ext_ip_votes[slot]++;
+            }
+            int votes = t->ext_ip_votes[slot];
+            if (t->ext_ip == ip) {
+                t->ext_ip_confirmed_votes = votes;
+            } else if (t->ext_ip == 0 || (votes >= 2 && votes > t->ext_ip_confirmed_votes)) {
+                t->ext_ip = ip;
+                t->ext_ip_confirmed_votes = votes;
+                torrent_set_external_ip(ip);
+                engine_log(ENGINE_LOG_INFO, "[net] external ip %u.%u.%u.%u (votes=%d)",
+                           ip & 0xff, (ip >> 8) & 0xff, (ip >> 16) & 0xff, (ip >> 24) & 0xff, votes);
+            }
         }
     }
 }
@@ -3837,6 +3876,10 @@ static void sess_service(torrentfs *t, sess *s, int sid, u64 now) {
             }
             t->st_live++;
             if (t->st_live > t->st_peak_live) t->st_peak_live = t->st_live;
+            if (s->nb.utp) {
+                t->utp_consec_fail = 0;
+                t->utp_backoff_until = 0;
+            }
             s->rcvbuf_kb = peer_nb_apply_speed_opts(&s->nb);
             s->rcvbuf_eval = now;
             if (!s->incoming && !s->ok_counted && s->src <= PEER_SRC_DHT) {
@@ -5254,7 +5297,10 @@ static void netloop_main(void *arg) {
                 // µTP runs through a userspace stack and tops out well below
                 // plain TCP on the Switch; keep it as a rare NAT fallback
                 // (1 dial in 8) rather than an every-4th-dial transport.
+                bool utp_backed_off = (t->st_live >= 2 && t->utp_backoff_until &&
+                                       now < t->utp_backoff_until);
                 bool try_utp = utp_nb_fd() >= 0 &&
+                               !utp_backed_off &&
                                ((!few_peers && (t->dial_toggle % 8) == 7) ||
                                 (t->st_live == 0 && (t->dial_toggle % 4) == 3)) &&
                                utp_connecting < UTP_MAX_CONNECTING;

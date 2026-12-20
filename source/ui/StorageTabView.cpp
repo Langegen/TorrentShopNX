@@ -7,6 +7,7 @@
 #include "../utils/switch_utils.h"
 #include "../utils/app_paths.h"
 #include "../utils/log.h"
+#include "../net/image_downloader.h"
 #include <cstdio>
 
 namespace ui {
@@ -48,8 +49,27 @@ StorageTabView::StorageTabView() : brls::Box(brls::Axis::COLUMN) {
     });
     this->addView(cacheThumbnailsCell);
 
-    addCacheRow("app/settings/storage_cache_thumbnails"_i18n, TSNX_CACHE_THUMBNAILS, false);
-    addCacheRow("app/settings/cache_catalog"_i18n, TSNX_CACHE_CATALOG, false);
+    addCacheRow("app/settings/storage_cache_thumbnails"_i18n, TSNX_CACHE_THUMBNAILS, false,
+                 nullptr,
+                 []() {
+                     struct PauseGuard {
+                         PauseGuard() { net::ImageDownloader::instance().pause(); }
+                         ~PauseGuard() { net::ImageDownloader::instance().resume(); }
+                     } guard;
+                     return util::deleteDirContents(TSNX_CACHE_THUMBNAILS);
+                 });
+    addCacheRow("app/settings/cache_catalog"_i18n, "", false,
+                 [alive = alive_]() {
+                     auto shouldCancel = [alive]() { return !alive->load(); };
+                     return util::dirSizeRecursive(TSNX_CACHE_CATALOG, shouldCancel) +
+                            util::dirSizeRecursive(TSNX_CACHE_HOMEBREW, shouldCancel) +
+                            util::dirLooseFilesSize(TSNX_CACHE_DIR);
+                 },
+                 []() {
+                     return util::deleteDirContents(TSNX_CACHE_CATALOG) +
+                            util::deleteDirContents(TSNX_CACHE_HOMEBREW) +
+                            util::deleteLooseFilesInDir(TSNX_CACHE_DIR);
+                 });
     addCacheRow("app/settings/cache_meta"_i18n, TSNX_CACHE_META, false);
     addCacheRow("app/settings/cache_collections"_i18n, TSNX_CACHE_COLLECTIONS, false);
     addCacheRow("app/settings/cache_icons"_i18n, TSNX_CACHE_ICONS, false);
@@ -58,12 +78,24 @@ StorageTabView::StorageTabView() : brls::Box(brls::Axis::COLUMN) {
                      auto shouldCancel = [alive]() { return !alive->load(); };
                      return util::dirSizeRecursive(TSNX_CACHE_STREAM, shouldCancel) +
                             util::dirSizeRecursive(TSNX_CACHE_TMP, shouldCancel) +
-                            util::dirSizeRecursive(TSNX_CACHE_LOCALENGINE, shouldCancel);
+                            util::dirSizeRecursive(TSNX_CACHE_LOCALENGINE, shouldCancel) +
+                            util::dirSizeRecursive(TSNX_CACHE_LOCALENGINE_OLD, shouldCancel) +
+                            util::dirSizeRecursive(TSNX_CACHE_TORRENTFS, shouldCancel) +
+                            util::dirSizeRecursive(TSNX_CACHE_DHT, shouldCancel);
                  },
                  []() {
-                     return util::deleteDirContents(TSNX_CACHE_STREAM) +
-                            util::deleteDirContents(TSNX_CACHE_TMP) +
-                            util::deleteDirContents(TSNX_CACHE_LOCALENGINE);
+                     uint64_t freed = 0;
+                     if (ui::DownloadManager::instance().getImpl().hasActiveTransfers()) {
+                         util::logLine("storage: skipping active transfer cache dirs (stream_install, local_engine, torrentfs)");
+                     } else {
+                         freed += util::deleteDirContents(TSNX_CACHE_STREAM);
+                         freed += util::deleteDirContents(TSNX_CACHE_LOCALENGINE);
+                         freed += util::deleteDirContents(TSNX_CACHE_TORRENTFS);
+                     }
+                     freed += util::deleteDirContents(TSNX_CACHE_TMP);
+                     freed += util::deleteDirContents(TSNX_CACHE_LOCALENGINE_OLD);
+                     freed += util::deleteDirContents(TSNX_CACHE_DHT);
+                     return freed;
                  });
 
     for (size_t i = 0; i < rows_.size(); ++i) {
@@ -77,12 +109,17 @@ StorageTabView::StorageTabView() : brls::Box(brls::Axis::COLUMN) {
         cell->setDetailText("app/settings/storage_calculating"_i18n);
         allSizeLabel_ = cell->detail;
         cell->registerClickAction([this](brls::View* view) {
-            if (busy_) return true;
+            if (busy_) {
+                brls::Application::notify("app/settings/storage_calculating"_i18n);
+                return true;
+            }
             uint64_t total = 0;
             for (uint64_t sz : lastSizes_) total += sz;
+            auto alive = alive_;
             brls::Dialog* dlg = new brls::Dialog(
                 brls::getStr("app/settings/storage_confirm_clear_all", util::formatFileSize(total)));
-            dlg->addButton("app/common/yes"_i18n, [this]() {
+            dlg->addButton("app/common/yes"_i18n, [this, alive]() {
+                if (!alive->load()) return;
                 runClearAll();
             });
             dlg->addButton("app/common/no"_i18n, []() {});
@@ -197,11 +234,16 @@ void StorageTabView::addCacheCell(brls::Box* parent, size_t index) {
     rows_[index].sizeLabel = cell->detail;
 
     cell->registerClickAction([this, index](brls::View* view) {
-        if (busy_) return true;
+        if (busy_) {
+            brls::Application::notify("app/settings/storage_calculating"_i18n);
+            return true;
+        }
         uint64_t size = (index < lastSizes_.size()) ? lastSizes_[index] : 0;
+        auto alive = alive_;
         brls::Dialog* dlg = new brls::Dialog(
             brls::getStr("app/settings/storage_confirm_clear", rows_[index].title, util::formatFileSize(size)));
-        dlg->addButton("app/common/yes"_i18n, [this, index]() {
+        dlg->addButton("app/common/yes"_i18n, [this, alive, index]() {
+            if (!alive->load()) return;
             runClear(index);
         });
         dlg->addButton("app/common/no"_i18n, []() {});
@@ -219,7 +261,10 @@ void StorageTabView::addPlaceholderCell(brls::Box* parent) {
     placeholderDetail_ = cell->detail;
 
     cell->registerClickAction([this](brls::View* view) {
-        if (busy_) return true;
+        if (busy_) {
+            brls::Application::notify("app/settings/storage_calculating"_i18n);
+            return true;
+        }
         if (ui::DownloadManager::instance().getImpl().hasActiveTransfers()) {
             brls::Dialog* dlg = new brls::Dialog("app/settings/storage_placeholder_busy"_i18n);
             dlg->addButton("app/common/ok"_i18n, []() {});
@@ -232,10 +277,12 @@ void StorageTabView::addPlaceholderCell(brls::Box* parent) {
             dlg->open();
             return true;
         }
+        auto alive = alive_;
         brls::Dialog* dlg = new brls::Dialog(brls::getStr(
             "app/settings/storage_confirm_placeholders",
             std::to_string(placeholderCount_), util::formatFileSize(placeholderSize_)));
-        dlg->addButton("app/common/yes"_i18n, [this]() {
+        dlg->addButton("app/common/yes"_i18n, [this, alive]() {
+            if (!alive->load()) return;
             runCleanupPlaceholders();
         });
         dlg->addButton("app/common/no"_i18n, []() {});
@@ -373,9 +420,11 @@ void StorageTabView::runClear(size_t index) {
     auto alive = alive_;
     std::string title = rows_[index].title;
     auto clearFn = rows_[index].clear; // копия: вызов на фоновом потоке
+    util::logLine("storage: clearing cache row '" + title + "'");
 
     brls::async([alive, title, clearFn, this]() {
         uint64_t freed = clearFn ? clearFn() : 0;
+        util::logLine("storage: cleared cache row '" + title + "' freed=" + std::to_string(freed));
         brls::sync([alive, title, freed, this]() {
             if (!*alive) return;
             busy_ = false;
@@ -398,12 +447,14 @@ void StorageTabView::runClearAll() {
     for (auto& r : rows_) {
         fns.push_back(r.clear);
     }
+    util::logLine("storage: clearing all caches (" + std::to_string(fns.size()) + " rows)");
 
     brls::async([alive, fns, this]() {
         uint64_t freed = 0;
         for (auto& fn : fns) {
             if (fn) freed += fn();
         }
+        util::logLine("storage: cleared all caches freed=" + std::to_string(freed));
         brls::sync([alive, freed, this]() {
             if (!*alive) return;
             busy_ = false;

@@ -155,6 +155,8 @@ void showEmulatorInstallDialog(const catalog::EmulatorPackage& pkg,
                         fwInfoDlg->open();
                     } else if (err.rfind("extract", 0) == 0) {
                         brls::Application::notify("app/retro/extract_error_prefix"_i18n + err);
+                    } else if (err.rfind("cannot write", 0) == 0 || err.rfind("copy failed", 0) == 0) {
+                        brls::Application::notify(brls::getStr("app/ports/error_write", err));
                     } else {
                         std::string msg = "app/retro/download_error_offline"_i18n;
                         if (!err.empty() && err != "download failed") {
