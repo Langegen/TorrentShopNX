@@ -904,10 +904,21 @@ void ImageDownloader::processTask(ImageTask& task, net::HttpClient& http) {
         ) != 0;
         if (!infoOk || !isImageDimensionsSafeToDecode(infoW, infoH)) {
             if (!infoOk) {
+                const bool isGitHost = (host == "raw.githubusercontent.com" ||
+                                        host == "fastly.jsdelivr.net" ||
+                                        host == "cdn.jsdelivr.net");
+                const bool isSymlink = isGitHost && isLikelyGitSymlinkPayload(bodyToDisplay);
                 util::logLine("ImageDownloader: invalid image payload (HTTP 200, bytes=" +
-                              std::to_string(bodyToDisplay.size()) + ") url=" + task.url);
-                if (!host.empty()) {
+                              std::to_string(bodyToDisplay.size()) +
+                              (isSymlink ? ", git-symlink" : "") +
+                              ") url=" + task.url);
+                if (!host.empty() && shouldCooldownHostOnInvalidImagePayload(bodyToDisplay)) {
                     markHostFailed(host);
+                }
+                if (isSymlink) {
+                    notFoundCache_.insert(task.url);
+                    setPlaceholderOnUi(task);
+                    return;
                 }
             } else {
                 util::logLine("ImageDownloader: skipping oversized image (" +

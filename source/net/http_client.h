@@ -60,9 +60,12 @@ public:
     struct DownloadResult {
         bool success = false;
         int http_code = 0;
+        int curl_code = 0;
         bool not_modified = false; // true if HTTP 304
+        bool file_open_failed = false;
         std::string etag;
         std::string last_modified;
+        std::string error;
         uint64_t bytes_written = 0;
     };
 

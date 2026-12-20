@@ -2,6 +2,7 @@
 #include "../utils/log.h"
 
 #include <cctype>
+#include <cerrno>
 #include <cstring>
 #include <sstream>
 #include <algorithm>
@@ -181,6 +182,7 @@ static CURL* getReusableCurl(void*& handle) {
         handle = curl;
     }
     if (curl) {
+        curl_easy_reset(curl);
         initGlobalCurlShare();
         if (g_curlShareHandle) {
             curl_easy_setopt(curl, CURLOPT_SHARE, g_curlShareHandle);
@@ -261,7 +263,8 @@ HttpResponse HttpClient::request(const std::string& method, const std::string& u
             return resp;
         }
 
-        curl_easy_reset(curl);
+        char errbuf[CURL_ERROR_SIZE];
+        errbuf[0] = '\0';
 
         struct curl_slist* headers = nullptr;
         headers = curl_slist_append(headers, "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
@@ -313,6 +316,7 @@ HttpResponse HttpClient::request(const std::string& method, const std::string& u
         curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
         curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, errbuf);
         curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlXferInfoCb);
         curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &xfer_ctx);
 
@@ -350,8 +354,17 @@ HttpResponse HttpClient::request(const std::string& method, const std::string& u
             curl_easy_getinfo(curl, CURLINFO_OS_ERRNO, &os_errno);
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
             curl_easy_getinfo(curl, CURLINFO_SIZE_DOWNLOAD_T, &got);
-            resp.body = std::string(curl_easy_strerror(res)) + "; errno=" + std::to_string(os_errno) +
-                        " http=" + std::to_string(http_code) + " got=" + std::to_string((long long)got) + "B";
+            const char* strerror_msg = curl_easy_strerror(res);
+            resp.body = std::string(strerror_msg);
+            if (errbuf[0] != '\0' && std::strcmp(errbuf, strerror_msg) != 0) {
+                resp.body += " [" + std::string(errbuf) + "]";
+            }
+            resp.body += "; errno=" + std::to_string(os_errno) +
+                         " http=" + std::to_string(http_code) + " got=" + std::to_string((long long)got) + "B";
+            if (res == CURLE_SSL_CONNECT_ERROR) {
+                curl_easy_cleanup(curl);
+                curl_handle_ = nullptr;
+            }
         }
 
         curl_slist_free_all(headers);
@@ -393,8 +406,6 @@ int HttpClient::httpGetStream(const std::string& url, uint64_t offset, uint64_t 
 #if TSNX_HAVE_CURL
     CURL* curl = getReusableCurl(curl_handle_);
     if (!curl) return 0;
-
-    curl_easy_reset(curl);
 
     struct curl_slist* headers = nullptr;
     headers = curl_slist_append(headers, "User-Agent: TorrentShopNX/0.2");
@@ -512,9 +523,14 @@ HttpClient::DownloadResult HttpClient::downloadToFileEx(const std::string& url, 
         std::filesystem::create_directories(p.parent_path(), ec);
     }
 
+    errno = 0;
     FILE* fp = std::fopen(dest_path.c_str(), "wb");
     if (!fp) {
-        util::logLine("HttpClient: failed to open dest file for writing: " + dest_path);
+        const int openErr = errno;
+        result.file_open_failed = true;
+        result.error = "file open failed (errno=" + std::to_string(openErr) + ")";
+        util::logLine("HttpClient: failed to open dest file for writing: " + dest_path +
+                      " errno=" + std::to_string(openErr));
         return result;
     }
 
@@ -523,10 +539,9 @@ HttpClient::DownloadResult HttpClient::downloadToFileEx(const std::string& url, 
     if (!curl) {
         std::fclose(fp);
         std::remove(dest_path.c_str());
+        result.error = "curl init failed";
         return result;
     }
-
-    curl_easy_reset(curl);
 
     struct curl_slist* headers = nullptr;
     headers = curl_slist_append(headers, "User-Agent: Mozilla/5.0 (Nintendo Switch; TorrentShopNX/2.17)");
@@ -627,9 +642,18 @@ HttpClient::DownloadResult HttpClient::downloadToFileEx(const std::string& url, 
         return result;
     }
 
+    long os_errno = 0;
+    curl_easy_getinfo(curl, CURLINFO_OS_ERRNO, &os_errno);
+    if (res == CURLE_SSL_CONNECT_ERROR) {
+        curl_easy_cleanup(curl);
+        curl_handle_ = nullptr;
+    }
     std::string errStr = (errbuf[0] != '\0') ? errbuf : curl_easy_strerror(res);
+    result.curl_code = static_cast<int>(res);
+    result.error = errStr;
     util::logLine("HttpClient: downloadToFileEx failed for " + url + " res=" + std::to_string(res) +
-                  " (" + errStr + ") http_code=" + std::to_string(http_code) +
+                  " (" + errStr + ") errno=" + std::to_string(os_errno) +
+                  " http_code=" + std::to_string(http_code) +
                   " written=" + std::to_string(file_ctx.written));
     std::remove(dest_path.c_str());
     return result;

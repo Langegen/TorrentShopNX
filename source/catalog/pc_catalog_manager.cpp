@@ -488,7 +488,7 @@ bool PcCatalogManager::downloadCatalog(ProgressCallback progress_cb) {
     }
 
     bool dlOk = false;
-    for (const auto& u : catalog::getGithubMirrorFallbackUrls(kPcGamesUrl)) {
+    for (const auto& u : catalog::getLargeGithubFileFallbackUrls(kPcGamesUrl)) {
         if (g_appExiting.load()) break;
         util::logLine("PcCatalogManager: downloading PC games catalog from " + u);
         if (client.downloadToFile(u, tmpJson, &g_appExiting, 180)) {

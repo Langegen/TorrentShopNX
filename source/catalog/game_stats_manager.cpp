@@ -295,8 +295,12 @@ void GameStatsManager::updateStatsInBackground(std::function<void(bool success)>
                         }
                     }
                     lastStatus = res.status_code;
+                    std::string errDetail;
+                    if (res.status_code == 0 && !res.body.empty()) {
+                        errDetail = " (" + res.body.substr(0, 160) + ")";
+                    }
                     util::logLine(std::string("GameStatsManager: ") + label + " stats fetch failed from " +
-                                  u + " with status " + std::to_string(res.status_code));
+                                  u + " with status " + std::to_string(res.status_code) + errDetail);
                 }
                 if (warn404 && lastStatus == 404) {
                     util::logLine(std::string("GameStatsManager: ") + label +

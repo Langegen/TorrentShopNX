@@ -325,6 +325,7 @@ ssize_t peer_nb_pump_rx(peer_nb *p) {
                             p->rx + p->rx_len, (int)want);
             if (n < 0) {
                 if (p->mse_want && !p->mse_active) p->mse_failed = true;
+                errno = 0;  // utp_nb_read does not set errno; avoid logging stale errno (e.g. EAGAIN=11)
                 return -1;
             }
             if (n == 0) return total;

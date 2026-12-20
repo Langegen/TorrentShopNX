@@ -8,8 +8,12 @@
 #include "../utils/log.h"
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
+#include <unordered_map>
 #ifndef _WIN32
 #include <strings.h>
 #endif
@@ -37,7 +41,9 @@ bool downloadFile(const std::string& url, const std::string& dest, int64_t expec
                   const std::shared_ptr<std::atomic<bool>>& cancel,
                   const std::function<void(int64_t done, int64_t total)>& on_progress,
                   std::string* out_detail = nullptr) {
-    std::string tmp = std::string(TSNX_CACHE_TMP) + "/" + fs::path(dest).filename().string() + ".part";
+    static std::atomic<uint64_t> s_dlSeq{0};
+    std::string tmp = std::string(TSNX_CACHE_TMP) + "/" + fs::path(dest).filename().string() +
+                      "." + std::to_string(++s_dlSeq) + ".part";
     tsnx_ensure_parent_dirs(tmp.c_str());
     std::error_code ec;
 
@@ -52,6 +58,7 @@ bool downloadFile(const std::string& url, const std::string& dest, int64_t expec
     }
 
     int lastHttp = 0;
+    int lastCurlCode = 0;
     for (const auto& candidate : urls) {
         if (cancelled(cancel)) break;
         fs::remove(tmp, ec);
@@ -87,9 +94,17 @@ bool downloadFile(const std::string& url, const std::string& dest, int64_t expec
             return true;
         }
 
+        if (res.file_open_failed) {
+            if (out_detail) *out_detail = "cannot write file (" + res.error + ")";
+            util::logLine("EmulatorInstall: cannot open temp file " + tmp + ": " + res.error);
+            return false;
+        }
+
         lastHttp = res.http_code;
+        lastCurlCode = res.curl_code;
         util::logLine("EmulatorInstall: download failed url=" + candidate +
                       " http=" + std::to_string(res.http_code) +
+                      " curl=" + std::to_string(res.curl_code) +
                       " bytes=" + std::to_string(res.bytes_written));
         fs::remove(tmp, ec);
         ec.clear();
@@ -99,6 +114,7 @@ bool downloadFile(const std::string& url, const std::string& dest, int64_t expec
     if (out_detail) {
         if (cancelled(cancel)) *out_detail = "cancelled";
         else if (lastHttp > 0) *out_detail = "HTTP " + std::to_string(lastHttp);
+        else if (lastCurlCode == 35) *out_detail = "SSL error (35)";
         else *out_detail = "network error";
     }
     return false;
@@ -155,12 +171,22 @@ void normalizeExtractedNro(const EmulatorPackage& pkg, const std::string& destDi
     }
 }
 
-} // namespace
+struct ActiveInstall {
+    bool done = false;
+    bool ok = false;
+    std::string error;
+    uint64_t progressSeq = 0;
+    InstallProgress lastProgress;
+};
 
-bool installEmulatorPackage(const EmulatorPackage& pkg,
-                            const InstallProgressFn& progress,
-                            const std::shared_ptr<std::atomic<bool>>& cancel,
-                            std::string& out_error) {
+std::mutex g_activeInstallsMutex;
+std::condition_variable g_activeInstallsCv;
+std::unordered_map<std::string, std::shared_ptr<ActiveInstall>> g_activeInstalls;
+
+bool installEmulatorPackageImpl(const EmulatorPackage& pkg,
+                                const InstallProgressFn& progress,
+                                const std::shared_ptr<std::atomic<bool>>& cancel,
+                                std::string& out_error) {
     auto report = [&](const InstallProgress& p) {
         if (progress) progress(p);
     };
@@ -321,6 +347,91 @@ bool installEmulatorPackage(const EmulatorPackage& pkg,
     RetroEmulatorManager::instance().recordInstalledVersion(pkg.id, pkg.version);
     util::logLine("EmulatorInstall: installed " + pkg.id + " (" + pkg.version + ")");
     return true;
+}
+
+} // namespace
+
+bool installEmulatorPackage(const EmulatorPackage& pkg,
+                            const InstallProgressFn& progress,
+                            const std::shared_ptr<std::atomic<bool>>& cancel,
+                            std::string& out_error) {
+    if (pkg.id.empty()) {
+        return installEmulatorPackageImpl(pkg, progress, cancel, out_error);
+    }
+
+    std::shared_ptr<ActiveInstall> state;
+    bool isPrimary = false;
+    {
+        std::lock_guard<std::mutex> lock(g_activeInstallsMutex);
+        auto it = g_activeInstalls.find(pkg.id);
+        if (it != g_activeInstalls.end()) {
+            state = it->second;
+        } else {
+            state = std::make_shared<ActiveInstall>();
+            g_activeInstalls[pkg.id] = state;
+            isPrimary = true;
+        }
+    }
+
+    if (!isPrimary) {
+        util::logLine("EmulatorInstall: joining in-progress install for " + pkg.id);
+        uint64_t seenSeq = 0;
+        std::unique_lock<std::mutex> lock(g_activeInstallsMutex);
+        while (!state->done) {
+            if (cancelled(cancel)) {
+                out_error = "cancelled";
+                return false;
+            }
+            g_activeInstallsCv.wait_for(lock, std::chrono::milliseconds(100), [&]() {
+                return state->done || state->progressSeq != seenSeq;
+            });
+            if (state->progressSeq != seenSeq) {
+                seenSeq = state->progressSeq;
+                InstallProgress p = state->lastProgress;
+                lock.unlock();
+                if (progress) progress(p);
+                lock.lock();
+            }
+        }
+        out_error = state->error;
+        return state->ok;
+    }
+
+    bool ok = false;
+    std::string err;
+    struct ActiveGuard {
+        std::string id;
+        std::shared_ptr<ActiveInstall> state;
+        bool* ok;
+        std::string* err;
+        ~ActiveGuard() {
+            {
+                std::lock_guard<std::mutex> lock(g_activeInstallsMutex);
+                state->ok = *ok;
+                state->error = *err;
+                state->done = true;
+                auto it = g_activeInstalls.find(id);
+                if (it != g_activeInstalls.end() && it->second == state) {
+                    g_activeInstalls.erase(it);
+                }
+            }
+            g_activeInstallsCv.notify_all();
+        }
+    } guard{pkg.id, state, &ok, &err};
+
+    auto wrappedProgress = [&](const InstallProgress& p) {
+        {
+            std::lock_guard<std::mutex> lock(g_activeInstallsMutex);
+            state->lastProgress = p;
+            ++state->progressSeq;
+        }
+        g_activeInstallsCv.notify_all();
+        if (progress) progress(p);
+    };
+
+    ok = installEmulatorPackageImpl(pkg, wrappedProgress, cancel, err);
+    out_error = err;
+    return ok;
 }
 
 } // namespace catalog

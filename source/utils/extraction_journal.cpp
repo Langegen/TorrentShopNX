@@ -2,6 +2,7 @@
 #include "file_ops.h"
 #include "log.h"
 
+#include <chrono>
 #include <filesystem>
 
 namespace util {
@@ -83,9 +84,24 @@ void ExtractionJournal::rollback() {
     size_t removedFiles = 0, removedDirs = 0, failed = 0;
     bool interrupted = false;
     std::error_code ec;
+    const bool exitingAtStart = g_appExiting.load();
+    auto exitDeadline = exitingAtStart
+        ? (std::chrono::steady_clock::now() + std::chrono::milliseconds(500))
+        : std::chrono::steady_clock::time_point::max();
+    bool deadlineArmed = exitingAtStart;
+
+    auto shouldStop = [&]() -> bool {
+        if (!g_appExiting.load()) return false;
+        if (!deadlineArmed) {
+            exitDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+            deadlineArmed = true;
+        }
+        return std::chrono::steady_clock::now() >= exitDeadline;
+    };
 
     for (auto it = files_.rbegin(); it != files_.rend(); ++it) {
-        if (g_appExiting.load()) { interrupted = true; break; }
+        if (shouldStop()) { interrupted = true; break; }
+        ec.clear();
         if (std::filesystem::remove(toFsPath(*it), ec)) {
             removedFiles++;
         } else if (ec) {
@@ -97,7 +113,8 @@ void ExtractionJournal::rollback() {
     // deepest first. remove() refuses non-empty dirs, which keeps foreign files.
     if (!interrupted) {
         for (auto it = dirs_.rbegin(); it != dirs_.rend(); ++it) {
-            if (g_appExiting.load()) { interrupted = true; break; }
+            if (shouldStop()) { interrupted = true; break; }
+            ec.clear();
             if (std::filesystem::remove(toFsPath(*it), ec)) removedDirs++;
         }
     }
