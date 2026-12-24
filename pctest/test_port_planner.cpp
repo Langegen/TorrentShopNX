@@ -35,6 +35,7 @@
 // Build and run from the repo root:  powershell -File pctest\build_port_planner.ps1
 
 #include "../source/installer/PortInstallPlanner.hpp"
+#include "../source/installer/installed_ports.h"
 #include "../source/datasource/concat_data_source.h"
 
 #include <algorithm>
@@ -491,7 +492,81 @@ void zipChecks(int& failed) {
     check(!util::parseZipDirectory(10, reader, peek, err), "too small archive is rejected");
 }
 
+void launcherChecks(int& failed) {
+    auto check = [&](bool ok, const char* what) {
+        if (!ok) { ++failed; std::cerr << "FAIL launcher: " << what << "\n"; }
+    };
+    const std::string data = "atmosphere/contents/0100ABCDEF002000/romfs/common.bin";
+    const std::string name = "Example [0100ABCDEF002000].nsp";
+    using Files = std::vector<torrent::TorrentFileInfo>;
+    Files files{{5, name, 67108865}, {3, data, 42}, {7, "switch/audio/test.dat", 1}};
+    auto plan = [](const Files& list) {
+        return installer::PortInstallPlanner::instance().analyze("Example port [NRO]", list);
+    };
+    const auto p = plan(files);
+    check(p.launcher_candidate.index == 5 && p.launcher_candidate.size == 67108865, "review only");
+    check(p.getFilesForVariant(0, true) == std::vector<int>({3, 7}) &&
+          p.forwardersForVariant(0).empty(), "no automatic package or shortcut");
+    installer::InstalledPort port;
+    port.files = {"sdmc:/" + data, "sdmc:/switch/audio/test.dat", "sdmc:/switch/old.dat"};
+    port.topic_id = "123";
+    port.variant_id = "default";
+    port.release_hash = std::string(40, 'a');
+    auto matches = [&] { return p.matchesLauncherData(port, "123", std::string(40, 'a')); };
+    check(matches(), "same release with extra installed files");
+    check(!p.matchesLauncherData(port, "123", "") && !p.matchesLauncherData(port, "123", std::string(40, 'b')) &&
+          !p.matchesLauncherData(port, "124", port.release_hash), "wrong release");
+    port.variant_id = "other";
+    check(!matches(), "wrong variant");
+    port.variant_id = "default";
+    port.recipe_id = "recipe";
+    check(!matches(), "explicit recipe");
+    port.recipe_id.clear();
+    port.forwarder_tids = {1};
+    check(!matches(), "existing shortcut");
+    port.forwarder_tids.clear();
+    port.files.push_back("sdmc:/switch/app.NRO");
+    check(!matches(), "NRO from an archive");
+    port.files.back() = "sdmc:/atmosphere/contents/0100000000004000/romfs/test";
+    check(!matches(), "multiple applications");
+    port.files.resize(1);
+    check(!matches(), "missing data path");
+    for (const char* path : {"switch/app.nro", "other.nsp", "other.NSZ", "other.xci", "other.xcz"}) {
+        auto ambiguous = files;
+        ambiguous.push_back({1, path, 1024});
+        check(plan(ambiguous).launcher_candidate.index < 0, path);
+    }
+    for (const char* path : {"bad.nsp", "other [0100000000004000].nsp", "../bad [0100ABCDEF002000].nsp",
+                             "Extras/Test [0100ABCDEF002000].nsp"}) {
+        auto bad = files;
+        bad[0].name = path;
+        check(plan(bad).launcher_candidate.index < 0, path);
+    }
+    files[0].size = 67108864;
+    auto normal = plan(files);
+    check(normal.launcher_candidate.index < 0 && normal.forwardersForVariant(0) == std::vector<int>{5},
+          "normal size boundary");
+    const std::string root = data.substr(0, data.rfind('/') + 1);
+    const std::string base = root + "switch/metadata.dat";
+    const std::string update = root + "update/switch/metadata.dat";
+    Files nested{{0, name, 67108865}, {1, data, 42}, {2, base, 100}, {3, update, 200}};
+    auto layout = plan(nested);
+    check(layout.file_destinations.at(2) == "sdmc:/" + base &&
+          layout.file_destinations.at(3) == "sdmc:/" + update, "two distinct RomFS paths");
+    port.files.push_back("sdmc:/switch/metadata.dat");
+    auto rejected = layout;
+    check(!rejected.prepareLayoutRepair(port, "123", "other", nested), "reject mismatched release");
+    auto equal = nested;
+    equal[2].size = 200;
+    check(!rejected.prepareLayoutRepair(port, "123", port.release_hash, equal), "ambiguous collision");
+    check(layout.prepareLayoutRepair(port, "123", port.release_hash, nested) &&
+          layout.layout_repair->moves.at(port.files.back()) == "sdmc:/" + update &&
+          layout.getFilesForVariant(0, true) == std::vector<int>{2} &&
+          layout.variants.at(0).total_size == 100, "reuse winner and fetch only missing data");
+}
+
 void unitChecks(int& failed) {
+    launcherChecks(failed);
     concatChecks(failed);
     zipChecks(failed);
     struct Case { const char* path; bool prot; };

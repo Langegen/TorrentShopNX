@@ -5,11 +5,23 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <memory>
+#include <map>
 #include <mutex>
 #include "torrent/torrent_manager.h"
 #include "utils/archive_peek.h"
 
 namespace installer {
+
+struct InstalledPort;
+struct PortLayoutRepair {
+    std::map<std::string, std::string> moves;
+    std::map<std::string, uint64_t> expected;
+    std::vector<std::string> original;
+    std::string release;
+};
+// A manifest can own RomFS data without owning the application that uses it.
+// Empty for NRO ports, explicit recipes and ambiguous layouts.
+std::string portDataTitleId(const InstalledPort& port);
 
 struct PortVariant {
     std::string id;            // "ru", "en", "modded", "vanilla", "main", "v1"..., "all", "default"
@@ -67,6 +79,15 @@ struct PortInstallPlan {
 
     // Files that are not installed, with the reason (readme/screenshots, unsafe paths, big NSPs)
     std::unordered_map<int, std::string> skipped_files;
+
+    // Review only. Never in the forwarder list or automatic download set.
+    torrent::TorrentFileInfo launcher_candidate;
+    std::string launcher_title_id;
+    std::shared_ptr<const PortLayoutRepair> layout_repair;
+    bool prepareLayoutRepair(const InstalledPort& port, const std::string& topic,
+                             const std::string& release_hash, const std::vector<torrent::TorrentFileInfo>& files);
+    bool matchesLauncherData(const InstalledPort& port, const std::string& topic,
+                             const std::string& release_hash) const;
 
     // Optional extras ("Mods" without a vanilla twin, "Add-ons", "Extras"):
     // installed only when the user asks for them, on top of the chosen version.

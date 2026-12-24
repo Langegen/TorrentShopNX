@@ -33,7 +33,7 @@ private:
     void checkInstalled();
     // `appId`: the release's game that is installed (a multi-game release holds several)
     void applyInstalledState(const util::InstalledGameInfo& info, uint64_t appId);
-    void applyPortInstalledState(const installer::InstalledPort& port, bool installed);
+    void applyPortInstalledState(const installer::InstalledPort& port, bool installed, bool dataOnly = false);
     void updateModButtons(uint64_t appId = 0);
     void updateNavigationRoutes();
     void rebuildMetaBox();
@@ -55,6 +55,7 @@ private:
     catalog::PortUpdateStatus portUpdateStatus_ = catalog::PortUpdateStatus::VersionUnavailable;
     std::string portInstalledVersion_;
     std::string portInstalledVariant_;
+    bool portDataOnly_ = false;
     std::time_t portInstalledAt_ = 0;
     uint64_t resolvedAppId_ = 0;
     util::SdkVersion installedGameSdk_;

@@ -8,6 +8,7 @@
 
 #include "DownloadUiManager.hpp"
 #include "DownloadsView.hpp"
+#include "FileSelectView.hpp"
 #include "ThemeManager.hpp"
 #include "../config/config.h"
 #include "../installer/PortInstallPlanner.hpp"
@@ -24,6 +25,7 @@
 #include <chrono>
 #include <mutex>
 #include <thread>
+#include <sys/stat.h>
 
 using namespace brls::literals;
 
@@ -136,7 +138,8 @@ void showPreview(const Game& game, std::shared_ptr<installer::PortInstallPlan> p
         }
     }
     const size_t forwarders = plan->forwardersForVariant(variant).size();
-    lines.push_back({forwarders == 0 ? "app/ports/preview_no_forwarder"_i18n
+    lines.push_back({plan->launcher_candidate.index >= 0 ? "app/ports/data_preview"_i18n
+                     : forwarders == 0 ? "app/ports/preview_no_forwarder"_i18n
                      : forwarders == 1 ? "app/ports/preview_forwarder"_i18n
                                        : brls::getStr("app/ports/preview_forwarders", std::to_string(forwarders))});
     const bool hasExtras = !plan->optional_file_indices.empty();
@@ -248,9 +251,63 @@ void showMessage(const std::string& text, const std::string& actionLabel = "",
     d->open();
 }
 
+// Re-read the manifest after probing. Do not use saveReplacing() for this:
+// the data still belongs to the port, not to the separate application.
+bool launcherReady(const Game& game, installer::PortInstallPlan& plan,
+                   const std::vector<torrent::TorrentFileInfo>& files) {
+    installer::InstalledPort port;
+    auto key = installer::InstalledPorts::keyFor(game.topic_id, game.title);
+    if (!installer::InstalledPorts::instance().load(key, port) || plan.launcher_title_id.empty()) return false;
+    const auto app = std::stoull(plan.launcher_title_id, nullptr, 16);
+    if (torrentFileTitleId(plan.launcher_candidate.name, "") != app ||
+        queryLauncherState(app) != LauncherState::Absent) return false;
+    const auto hash = catalog::portReleaseHash(game.magnet);
+    if (!plan.matchesLauncherData(port, game.topic_id, hash)) {
+        return plan.prepareLayoutRepair(port, game.topic_id, hash, files) &&
+               installer::InstalledPorts::instance().repairLayout(key, *plan.layout_repair, false);
+    }
+    std::map<int, uint64_t> sizes;
+    for (const auto& f : files) if (!sizes.emplace(f.index, f.size).second) return false;
+    for (int idx : plan.getLooseFilesForVariant(0)) {
+        const auto& path = plan.file_destinations.at(idx);
+        struct stat st{};
+        if (stat(path.c_str(), &st) || !S_ISREG(st.st_mode) ||
+            static_cast<uint64_t>(st.st_size) != sizes.at(idx)) {
+            util::logLine("port launcher: missing or changed data #" + std::to_string(idx));
+            return false;
+        }
+    }
+    return true;
+}
+
+void reviewLauncher(Game game, const installer::PortInstallPlan& plan) {
+    const auto file = plan.launcher_candidate;
+    const auto loc = config::ConfigManager::instance().getInstallLocation();
+    const auto target = loc == "sd" ? "app/fileselect/storage_sd"_i18n :
+                        loc == "nand" ? "app/fileselect/storage_nand"_i18n :
+                        loc == "usb" ? "app/fileselect/storage_usb"_i18n : "app/fileselect/storage_auto"_i18n;
+    // The catalog entry describes the entire port, not this one package.
+    game.title = cleanTitle(game.title);
+    game.image_format = "NSP";
+    game.title_id = plan.launcher_title_id;
+    if (isHomebrewGame(game) || isPcGame(game)) {
+        showMessage("app/ports/launcher_unverified"_i18n);
+        return;
+    }
+    auto once = std::make_shared<std::atomic<bool>>(false);
+    showMessage("app/ports/launcher_prompt"_i18n + "\n" + file.name + "\n" +
+                brls::getStr("app/ports/preview_download", formatSize(file.size)) + " • " + target,
+                "app/ports/install_btn"_i18n, [game, file, once]() {
+        if (once->exchange(true) || g_appExiting.load()) return;
+        // Same single-file queue, duplicate guard and installer as file selection.
+        queueSwitchPackage(game, file);
+        brls::sync([]() { brls::Application::pushActivity(new ui::DownloadsView()); });
+    });
+}
+
 } // namespace
 
-void startPortInstallFlow(const Game& game) {
+void startPortInstallFlow(const Game& game, bool launcherOnly) {
     if (ui::DownloadManager::instance().hasActiveDownload(game.topic_id, game.magnet, -1)) {
         brls::Application::notify("app/downloads/already_in_queue"_i18n);
         return;
@@ -334,7 +391,7 @@ void startPortInstallFlow(const Game& game) {
     }
 
     Game gameCopy = game;
-    brls::async([gameCopy, ui]() {
+    brls::async([gameCopy, ui, launcherOnly]() {
         std::vector<torrent::TorrentFileInfo> files;
         std::string err;
         bool ok = false;
@@ -354,18 +411,35 @@ void startPortInstallFlow(const Game& game) {
         } else if (!ui->cancelled.load()) {
             util::logLine("PortInstallFlow: probe failed for " + gameCopy.title + ": " + err);
         }
-        brls::sync([gameCopy, ok, plan, ui]() {
+        const bool ready = launcherOnly && plan && !ui->cancelled.load() && launcherReady(gameCopy, *plan, files);
+        brls::sync([gameCopy, ok, plan, ui, launcherOnly, ready]() {
             ui->running.store(false);
             g_probeRunning.store(false);
-            if (ui->cancelled.load()) return;   // the dialog is already closed
+            if (ui->cancelled.load() || g_appExiting.load()) return;
             ui->status = nullptr;
             // Next step only after the waiting window is gone.
-            ui->dialog->close([gameCopy, ok, plan]() {
+            ui->dialog->close([gameCopy, ok, plan, launcherOnly, ready]() {
                 if (!ok || !plan) {
                     showMessage("app/detail/auto_install_probe_failed"_i18n + "\n\n" + "app/ports/probe_failed_hint"_i18n,
-                                "app/ports/retry_btn"_i18n, [gameCopy]() {
-                        brls::sync([gameCopy]() { startPortInstallFlow(gameCopy); });
+                                "app/ports/retry_btn"_i18n, [gameCopy, launcherOnly]() {
+                        brls::sync([gameCopy, launcherOnly]() { startPortInstallFlow(gameCopy, launcherOnly); });
                     });
+                    return;
+                }
+                if (launcherOnly) {
+                    if (!ready) showMessage("app/ports/launcher_unverified"_i18n);
+                    else if (plan->layout_repair) {
+                        auto once = std::make_shared<std::atomic<bool>>(false);
+                        showMessage(brls::getStr("app/ports/layout_prompt",
+                                                std::to_string(plan->layout_repair->moves.size())) +
+                                    "\n" + brls::getStr("app/ports/preview_download",
+                                                        formatSize(plan->variants.front().total_size)),
+                                    "app/ports/install_btn"_i18n, [gameCopy, plan, once]() {
+                            if (once->exchange(true) || g_appExiting.load()) return;
+                            ui::DownloadManager::instance().addPortInstall(gameCopy, plan, 0, false);
+                            brls::sync([]() { brls::Application::pushActivity(new ui::DownloadsView()); });
+                        });
+                    } else reviewLauncher(gameCopy, *plan);
                     return;
                 }
                 if (!plan->is_port || plan->variants.empty()) {

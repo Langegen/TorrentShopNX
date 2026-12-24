@@ -1,4 +1,5 @@
 #include "PortInstallPlanner.hpp"
+#include "installed_ports.h"
 #include "utils/log.h"
 #include "utils/app_paths.h"
 #include <algorithm>
@@ -13,7 +14,7 @@ namespace installer {
 
 namespace {
 
-// Forwarders are tiny (300 KB - 5 MB). A bigger NSP is a game, not a shortcut.
+// A larger NSP might be an application. Never auto-install it as a shortcut.
 constexpr int64_t kMaxForwarderSize = 64LL * 1024 * 1024;
 
 // ── Strings ─────────────────────────────────────────────────────────────────
@@ -414,6 +415,14 @@ Mapping mapRelPath(const std::vector<std::string>& rel, const std::string& game)
     }
     std::vector<std::string> rest(rel.begin() + static_cast<std::ptrdiff_t>(start), rel.end());
 
+    // "switch" below an Atmosphere root belongs to the game, not hbmenu.
+    // Keep the entire path, including distinct romfs/{,update/}switch trees.
+    if (rest.size() > 1 && lowerName(rest.front()) == "atmosphere") {
+        m.kind = MapKind::Copy;
+        m.dest = "sdmc:/" + join(rest, 0, rest.size());
+        return m;
+    }
+
     // .../switch/<...> -> sdmc:/switch/<...>
     for (size_t i = 0; i + 1 < rest.size(); ++i) {
         if (isSwitchSeg(rest[i])) {
@@ -717,6 +726,102 @@ std::string archiveEntryTarget(const PortArchiveTask& task, const std::string& e
 PortInstallPlanner& PortInstallPlanner::instance() {
     static PortInstallPlanner inst;
     return inst;
+}
+
+static std::string dataTitleId(const std::vector<std::string>& paths) {
+    const std::string prefix = "sdmc:/atmosphere/contents/";
+    std::string id;
+    for (const auto& path : paths) {
+        auto p = lowerName(path);
+        if (isNroFile(p)) return {};
+        if (!startsWith(p, prefix)) continue;
+        auto rest = p.substr(prefix.size());
+        if (rest.size() <= 23 || rest.compare(16, 7, "/romfs/") != 0) continue;
+        auto candidate = rest.substr(0, 16);
+        if (titleIdOf(candidate) != candidate || !startsWith(candidate, "0100") ||
+            (std::stoull(candidate, nullptr, 16) & 0x1fff) != 0 ||
+            (!id.empty() && id != candidate)) return {};
+        id = candidate;
+    }
+    return id;
+}
+
+std::string portDataTitleId(const InstalledPort& port) {
+    if (!port.recipe_id.empty() || !port.forwarder_tids.empty()) return {};
+    return dataTitleId(port.files);
+}
+
+bool PortInstallPlan::matchesLauncherData(const InstalledPort& port, const std::string& topic,
+                                         const std::string& release_hash) const {
+    if (launcher_candidate.index < 0 || launcher_title_id.empty() || topic.empty() ||
+        port.topic_id != topic || release_hash.empty() || port.release_hash != release_hash ||
+        variants.size() != 1 || variants.front().id != port.variant_id ||
+        portDataTitleId(port) != launcher_title_id) return false;
+    std::set<std::string> owned;
+    for (const auto& path : port.files) owned.insert(lowerName(path));
+    for (int idx : getLooseFilesForVariant(0)) {
+        if (!owned.count(lowerName(file_destinations.at(idx)))) return false;
+    }
+    return true;
+}
+
+// Reconstruct only the old nested-switch collision. An arbitrary missing
+// path is not evidence of this bug. No file operations during planning.
+bool PortInstallPlan::prepareLayoutRepair(const InstalledPort& port, const std::string& topic,
+                                          const std::string& release_hash,
+                                          const std::vector<torrent::TorrentFileInfo>& files) {
+    if (launcher_candidate.index < 0 || launcher_title_id.empty() || topic.empty() ||
+        port.topic_id != topic || release_hash.empty() || port.release_hash != release_hash ||
+        variants.size() != 1 || variants.front().id != port.variant_id ||
+        portDataTitleId(port) != launcher_title_id || !getArchivesForVariant(0).empty()) return false;
+    const std::string prefix = "sdmc:/atmosphere/contents/" + launcher_title_id + "/romfs/";
+    auto repair = std::make_shared<PortLayoutRepair>();
+    repair->original = port.files;
+    repair->release = release_hash;
+    std::map<std::string, std::string> owned;
+    for (const auto& path : port.files) if (!owned.emplace(lowerName(path), path).second) return false;
+    std::map<int, uint64_t> sizes;
+    for (const auto& file : files) if (!sizes.emplace(file.index, file.size).second) return false;
+    std::map<std::string, std::vector<int>> groups;
+    for (int idx : getLooseFilesForVariant(0)) {
+        const auto& path = file_destinations.at(idx);
+        const auto lower = lowerName(path);
+        if (!startsWith(lower, prefix) || !sizes.count(idx) || isProtectedSdPath(sdRel(path))) return false;
+        repair->expected[path] = sizes.at(idx);
+        if (owned.count(lower)) continue;
+        size_t pos = lower.find("/switch/", prefix.size() - 1);
+        if (pos == std::string::npos) return false;
+        auto old = owned.find("sdmc:" + lower.substr(pos));
+        if (old == owned.end()) return false;
+        groups[old->second].push_back(idx);
+    }
+    if (groups.empty()) return false;
+    std::vector<int> missing;
+    for (const auto& group : groups) {
+        // Loose files of one root were resolved last-wins in torrent order.
+        const auto& ids = group.second;
+        int last = ids.back();
+        repair->moves[group.first] = file_destinations.at(last);
+        for (int idx : ids) {
+            if (idx == last) continue;
+            if (!sizes.at(idx) || sizes.at(idx) > UINT32_MAX || sizes.at(idx) == sizes.at(last)) return false;
+            missing.push_back(idx);
+        }
+    }
+    // A restored queue must never rebuild this as a full port install.
+    if (missing.empty()) return false;
+    PortInstallPlan out;
+    out.is_port = true;
+    out.layout_repair = repair;
+    out.variants.resize(1);
+    out.variants[0].id = ":repair-romfs:";
+    for (int idx : missing) {
+        out.common_file_indices.push_back(idx);
+        out.file_destinations[idx] = file_destinations.at(idx);
+        out.variants[0].total_size += sizes.at(idx);
+    }
+    *this = std::move(out);
+    return true;
 }
 
 std::vector<int> PortInstallPlan::forwardersForVariant(int variant_idx) const {
@@ -1082,6 +1187,7 @@ PortInstallPlan PortInstallPlanner::analyze(const std::string& release_title,
             if (dirWithNro.empty() && isNroFile(e.lowerFile) && r.size() >= start + 2) {
                 dirWithNro = r[r.size() - 2];
             }
+            if (r.size() > start && lowerName(r[start]) == "atmosphere") continue;
             for (size_t i = start; i + 2 < r.size(); ++i) {
                 if (!isSwitchSeg(r[i])) continue;
                 if (any.empty()) any = r[i + 1];
@@ -1327,6 +1433,30 @@ PortInstallPlan PortInstallPlanner::analyze(const std::string& release_title,
         else if (startsWith(v.id, "alt")) {
             v.title_key = "app/ports/variant_folder";
             v.title_arg = v.title;
+        }
+    }
+
+    // Only surface a separate review for a unique application matching the
+    // actual planned RomFS destination. Never promote a skipped NSP to a
+    // forwarder: doing so would also claim it for deletion on uninstall.
+    if (!has_nro && has_nsp && plan.variants.size() == 1 && plan.forwardersForVariant(0).empty()) {
+        const Entry* package = nullptr;
+        for (const auto& e : entries) {
+            if (!isNspFile(e.lowerFile) && !endsWith(e.lowerFile, ".nsz") &&
+                !endsWith(e.lowerFile, ".xci") && !endsWith(e.lowerFile, ".xcz")) continue;
+            if (package) { package = nullptr; break; }
+            package = &e;
+        }
+        if (package && !package->unsafe && isNspFile(package->lowerFile) &&
+            package->size > kMaxForwarderSize && !units.at(package->unit).optional) {
+            std::vector<std::string> paths;
+            for (int idx : plan.getLooseFilesForVariant(0)) paths.push_back(plan.file_destinations.at(idx));
+            auto id = dataTitleId(paths);
+            if (!id.empty() && titleIdOf(package->lowerFile) == id &&
+                lowerName(package->raw).find("[" + id + "]") != std::string::npos) {
+                plan.launcher_candidate = {package->idx, package->raw, static_cast<unsigned long long>(package->size)};
+                plan.launcher_title_id = id;
+            }
         }
     }
 

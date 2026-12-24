@@ -1880,6 +1880,11 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
         util::logLine("port_file: " + std::to_string(tfiles.size() - 2000) + " more files not logged");
     }
 
+    if (variant_id == ":repair-romfs:" && (!plan || !plan->layout_repair)) {
+        st->failed = true;
+        st->error = "app/ports/error_variant_unavailable"_i18n;
+        return;
+    }
     if (!plan) {
         {
             std::lock_guard<std::mutex> lk(st->msg_mutex);
@@ -1969,6 +1974,24 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
     }
 
     std::vector<int> target_indices = plan->getFilesForVariant(variant_index, with_optional);
+    const auto repair = plan->layout_repair;
+    if (repair) {
+        const auto key = installer::InstalledPorts::keyFor(topic_id, release_title);
+        if (repair->release != catalog::installedPortReleaseHash(hash, magnet) ||
+            !installer::InstalledPorts::instance().repairLayout(key, *repair, false)) {
+            st->failed = true;
+            st->error = "app/ports/launcher_unverified"_i18n;
+            return;
+        }
+        for (int idx : target_indices) {
+            const auto* f = findFile(idx);
+            if (!f || f->size != repair->expected.at(plan->file_destinations.at(idx))) {
+                st->failed = true;
+                st->error = "app/ports/launcher_unverified"_i18n;
+                return;
+            }
+        }
+    }
     if (with_optional) util::logLine("port_installer: with optional extras (" + std::to_string(plan->optional_file_indices.size()) + " files)");
     if (target_indices.empty()) {
         st->failed = true;
@@ -2058,9 +2081,13 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
 
         // Only a file this install started may be continued: a shorter file at the
         // same path can be the previous version of the port.
-        const bool own_partial = resume->partial_files.count(resolved_dest) > 0;
-        noteWrite();
-        resume->partial_files.insert(resolved_dest);
+        const bool own_partial = !repair && resume->partial_files.count(resolved_dest) > 0;
+        if (!repair) {
+            noteWrite();
+            resume->partial_files.insert(resolved_dest);
+        } else {
+            resume->journal.createDirectories(std::filesystem::path(resolved_dest).parent_path().string());
+        }
 
         static constexpr size_t kChunk = 2 * 1024 * 1024;
         uint64_t offset = 0;
@@ -2090,7 +2117,7 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
         }
         if (!f) {
             util::prepareBigFile(resolved_dest, file_size);
-            f = std::fopen(resolved_dest.c_str(), "wb");
+            f = std::fopen(resolved_dest.c_str(), repair ? "wbx" : "wb");
         }
         if (!f) {
             st->error = brls::getStr("app/ports/error_create", resolved_dest);
@@ -2160,10 +2187,10 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
             return true;
         } else {
             source->notifyStreamingComplete(false);
-            if (cancel->load() || g_appExiting.load()) {
+            if (repair || cancel->load() || g_appExiting.load()) {
                 std::error_code ec;
                 std::filesystem::remove(resolved_dest, ec);
-                if (st->error.empty()) st->error = "app/ports/error_cancelled"_i18n;
+                if (st->error.empty()) st->error = cancel->load() ? "app/ports/error_cancelled"_i18n : "app/ports/error_failed"_i18n;
             } else if (!ok && (disk_write_error || not_found_error)) {
                 std::error_code ec;
                 std::filesystem::remove(resolved_dest, ec);
@@ -2416,6 +2443,15 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
         return;
     }
 
+    // Only remove new files actually created by this attempt, never a
+    // conflicting file observed after the review or an existing port file.
+    struct NewLayoutFiles {
+        std::vector<std::string> paths;
+        ~NewLayoutFiles() {
+            std::error_code ec;
+            for (const auto& path : paths) std::filesystem::remove(path, ec);
+        }
+    } freshLayout;
     // ── ЭТАП 3: СКАЧИВАНИЕ LOOSE И OVERLAY ФАЙЛОВ (.NRO / РУСИФИКАТОРЫ) ──
     if (!loose_indices.empty()) {
         int current_stage = std::min(stage_num, total_stages);
@@ -2458,7 +2494,8 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
                 st->failed = true;
                 return;
             }
-            resume->done_files.insert(idx);
+            if (repair) freshLayout.paths.push_back(resolved);
+            else resume->done_files.insert(idx);
             if (resolved.size() > 4 && util::equalsIgnoreCase(resolved.substr(resolved.size() - 4), ".nro")) {
                 installed_nros.push_back(resolved);
             }
@@ -2593,7 +2630,9 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
             }
         }
         std::string note = plan->note;
-        if (forwarder_indices.empty()) {
+        if (repair || (plan->launcher_candidate.index >= 0 && installed_nros.empty())) {
+            note = "app/ports/data_preview"_i18n;
+        } else if (forwarder_indices.empty()) {
             if (note.empty()) note = brls::getStr("app/ports/note_no_forwarder");
         } else if (installed_nros.empty()) {
             note += (note.empty() ? "" : "\n") + brls::getStr("app/ports/note_no_nro");
@@ -2620,7 +2659,23 @@ static void portInstallWorker(std::shared_ptr<datasource::IDataSource> source,
         record.installed_at = std::time(nullptr);
         record.files = resume->written;
         record.forwarder_tids = resume->forwarder_tids;
-        installer::InstalledPorts::instance().saveReplacing(record);
+        if (repair) {
+            if (freshLayout.paths.size() != target_indices.size()) {
+                st->failed = true;
+                st->error = "app/ports/launcher_unverified"_i18n;
+                return;
+            }
+            if (cancel->load() || !installer::InstalledPorts::instance().repairLayout(record.key, *repair, true)) {
+                st->failed = true;
+                st->error = "app/ports/launcher_unverified"_i18n;
+                return;
+            }
+            freshLayout.paths.clear();
+            util::logLine("port layout: committed moves=" + std::to_string(repair->moves.size()) +
+                          " fetched=" + std::to_string(target_indices.size()));
+        } else {
+            installer::InstalledPorts::instance().saveReplacing(record);
+        }
 
         // Готово: следующий «Повторить» начнёт с нуля.
         resume->journal = util::ExtractionJournal();

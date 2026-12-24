@@ -1,4 +1,5 @@
 #include "installed_ports.h"
+#include "PortInstallPlanner.hpp"
 #include "shared_settings_ownership.hpp"
 
 #include "utils/app_paths.h"
@@ -113,6 +114,92 @@ bool InstalledPorts::load(const std::string& key, InstalledPort& out) const {
         }
     }
     return true;
+}
+
+bool InstalledPorts::repairLayout(const std::string& key, const PortLayoutRepair& repair, bool commit) {
+    namespace fs = std::filesystem;
+    InstalledPort port;
+    if (!load(key, port) || port.files != repair.original || port.release_hash != repair.release ||
+        !port.forwarder_tids.empty() || repair.moves.empty()) return false;
+    const auto path = manifestPath(key);
+    const auto backup = path + ".before-layout";
+    const auto staged = path + ".layout-new";
+    auto absent = [](const std::string& name) {
+        std::error_code ec;
+        return !fs::exists(name, ec) && !ec;
+    };
+    auto sized = [](const std::string& name, uint64_t size) {
+        std::error_code ec;
+        return fs::is_regular_file(name, ec) && fs::file_size(name, ec) == size && !ec;
+    };
+    if (!absent(backup) || !absent(staged)) return false;
+    std::set<std::string> touched, targets;
+    for (const auto& move : repair.moves) {
+        touched.insert(lowerAscii(move.first));
+        touched.insert(lowerAscii(move.second));
+        if (!targets.insert(move.second).second || !absent(move.second) ||
+            !sized(move.first, repair.expected.at(move.second))) return false;
+    }
+    std::set<std::string> owned(port.files.begin(), port.files.end());
+    for (const auto& file : repair.expected) {
+        if (targets.count(file.first)) continue;
+        if (owned.count(file.first)) {
+            if (!sized(file.first, file.second)) return false;
+        } else {
+            if (commit ? !sized(file.first, file.second) : !absent(file.first)) return false;
+            port.files.push_back(file.first);
+            touched.insert(lowerAscii(file.first));
+        }
+    }
+    std::error_code ec;
+    const auto dir = fs::path(path).parent_path();
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().extension() != ".json" || it->path().stem().string() == key) continue;
+        InstalledPort other;
+        if (!load(it->path().stem().string(), other)) return false;
+        for (const auto& file : other.files) if (touched.count(lowerAscii(file))) return false;
+    }
+    if (ec) return false;
+    if (!commit) return true;
+
+    for (auto& file : port.files) {
+        auto it = repair.moves.find(file);
+        if (it != repair.moves.end()) file = it->second;
+    }
+    std::ifstream in(path, std::ios::binary);
+    auto j = nlohmann::json::parse(in, nullptr, false);
+    in.close();
+    if (!j.is_object() || j["files"] != repair.original || j["release_hash"] != repair.release) return false;
+    j["files"] = port.files;
+    {
+        std::ofstream out(staged, std::ios::binary);
+        out << j.dump(1);
+        out.close();
+        if (!out) return false;
+        std::ifstream verify(staged, std::ios::binary);
+        if (nlohmann::json::parse(verify, nullptr, false) != j) return false;
+    }
+    auto next = repair.moves.begin();
+    for (; next != repair.moves.end(); ++next) {
+        fs::create_directories(fs::path(next->second).parent_path(), ec);
+        if (ec || !absent(next->second)) break;
+        fs::rename(next->first, next->second, ec);
+        if (ec) break;
+    }
+    if (next == repair.moves.end()) {
+        fs::rename(path, backup, ec);
+        if (!ec) {
+            fs::rename(staged, path, ec);
+            if (!ec) return true;
+            if (absent(path)) fs::rename(backup, path, ec);
+        }
+    }
+    while (next != repair.moves.begin()) {
+        --next;
+        if (absent(next->first)) fs::rename(next->second, next->first, ec);
+    }
+    util::logLine("port layout: commit failed; inspect original and staged manifests before retry");
+    return false;
 }
 
 std::vector<InstalledPort> InstalledPorts::list() const {

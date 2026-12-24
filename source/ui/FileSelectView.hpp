@@ -23,6 +23,9 @@ bool isSwitchPackageFile(const std::string& filename);
 // Title ID a torrent file installs: from its name ([0100...] tag), or the
 // game's title_id for an unlabelled base-game package. 0 if unknown.
 uint64_t torrentFileTitleId(const std::string& filename, const std::string& gameTitleId);
+// A patch, orphaned HOME record or failed query must not authorize a repair.
+enum class LauncherState { Unknown, Absent, Present };
+LauncherState queryLauncherState(uint64_t appId); // worker thread only
 // Queues one package of `game` for download + install (or raw download without install)
 void queueSwitchPackage(const Game& game, const torrent::TorrentFileInfo& file,
                         bool no_install = false, bool resume_enabled = false);

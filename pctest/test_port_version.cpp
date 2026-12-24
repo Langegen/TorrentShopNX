@@ -261,6 +261,49 @@ int main() {
         fs::remove(mpath, ec);
     }
 
+    // Exercise the file/manifest transaction only inside this temporary tree.
+    {
+        auto previous = fs::current_path();
+        fs::current_path(tmpRoot);
+        auto& db = installer::InstalledPorts::instance();
+        installer::InstalledPort p;
+        p.key = p.topic_id = "123";
+        p.release_hash = hexHash;
+        p.variant_id = "default";
+        p.files = {"old/a", "old/b", "untouched"};
+        fs::create_directories("old");
+        std::ofstream("old/a") << "a";
+        std::ofstream("old/b") << "bb";
+        std::ofstream("untouched") << "keep";
+        db.saveReplacing(p);
+        installer::PortLayoutRepair r;
+        r.original = p.files;
+        r.release = hexHash;
+        r.moves = {{"old/a","new/a"}, {"old/b","new/b"}};
+        r.expected = {{"new/a",1}, {"new/b",2}, {"missing",3}};
+        assert(db.repairLayout(p.key, r, false));
+        assert(!fs::exists("new/a") && !fs::exists("missing")); // cancel at preview
+        assert(!db.repairLayout(p.key, r, true)); // not downloaded
+        auto other = p;
+        other.key = other.topic_id = "456";
+        db.saveReplacing(other);
+        assert(!db.repairLayout(p.key, r, false)); // shared ownership
+        fs::remove(std::string(TSNX_DATA_DIR) + "/ports/456.json");
+        fs::create_directories("new");
+        std::ofstream("new/b") << "foreign";
+        assert(!db.repairLayout(p.key, r, false));
+        assert(fs::file_size("new/b") == 7);
+        fs::remove("new/b");
+        std::ofstream("missing") << "123";
+        assert(db.repairLayout(p.key, r, true));
+        assert(!db.repairLayout(p.key, r, true)); // no replay
+        assert(fs::file_size("new/a") == 1 && fs::file_size("new/b") == 2 && !fs::exists("old/a"));
+        assert(fs::file_size("untouched") == 4 && fs::exists(std::string(TSNX_DATA_DIR) + "/ports/123.json.before-layout"));
+        installer::InstalledPort after;
+        assert(db.load("123", after) && after.files == std::vector<std::string>({"new/a","new/b","untouched","missing"}));
+        assert(after.release_hash == hexHash && after.forwarder_tids.empty());
+        fs::current_path(previous);
+    }
     fs::remove_all(tmpRoot, ec);
     std::cout << "test_port_version: ALL PASSED\n";
     return 0;

@@ -747,7 +747,8 @@ void GameDetailView::onContentAvailable() {
                 return true;
             }
             std::string summary = cleanTitle(game_.title) + "\n\n" +
-                brls::getStr("app/ports/installed_release", portInstalledVersion_.empty() ? "—" : portInstalledVersion_) +
+                (portDataOnly_ ? "app/ports/data_only"_i18n :
+                 brls::getStr("app/ports/installed_release", portInstalledVersion_.empty() ? "—" : portInstalledVersion_)) +
                 "\n" + brls::getStr("app/ports/release_version", game_.version.empty() ? "—" : game_.version);
             if (!portInstalledVariant_.empty()) {
                 summary += "\n" + brls::getStr("app/ports/preview_variant", portInstalledVariant_);
@@ -772,7 +773,9 @@ void GameDetailView::onContentAvailable() {
             content->addView(label);
             auto* dialog = new brls::Dialog(content);
             dialog->setCancelable(true);
-            if (portUpdateNeedsReview(portUpdateStatus_)) {
+            if (portDataOnly_ && !portUpdateNeedsReview(portUpdateStatus_)) {
+                dialog->addButton("app/ports/review_launcher"_i18n, [game = game_]() { ui::startPortInstallFlow(game, true); });
+            } else if (portUpdateNeedsReview(portUpdateStatus_)) {
                 const auto action = portUpdateStatus_ == catalog::PortUpdateStatus::ReleaseChanged
                     ? "app/ports/review_update_btn"_i18n : "app/ports/update_btn"_i18n;
                 dialog->addButton(action, [game = game_]() { ui::startPortInstallFlow(game); });
@@ -997,10 +1000,12 @@ void GameDetailView::checkInstalled() {
         brls::async([this, alive, key]() {
             installer::InstalledPort port;
             const bool installed = installer::InstalledPorts::instance().load(key, port);
-            brls::sync([this, alive, port = std::move(port), installed]() {
+            const auto id = installer::portDataTitleId(port);
+            const bool dataOnly = !id.empty() && queryLauncherState(std::stoull(id, nullptr, 16)) != LauncherState::Present;
+            brls::sync([this, alive, port = std::move(port), installed, dataOnly]() {
                 if (!alive || !*alive) return;
                 installCheckRunning_ = false;
-                applyPortInstalledState(port, installed);
+                applyPortInstalledState(port, installed, dataOnly);
             });
         });
         return;
@@ -1027,7 +1032,8 @@ void GameDetailView::checkInstalled() {
     });
 }
 
-void GameDetailView::applyPortInstalledState(const installer::InstalledPort& port, bool installed) {
+void GameDetailView::applyPortInstalledState(const installer::InstalledPort& port, bool installed, bool dataOnly) {
+    portDataOnly_ = dataOnly;
     if (installedBadge_) {
         badgesBox->removeView(installedBadge_);
         installedBadge_ = nullptr;
@@ -1043,7 +1049,7 @@ void GameDetailView::applyPortInstalledState(const installer::InstalledPort& por
     }
     portUpdateStatus_ = port.topic_id.empty() ? catalog::PortUpdateStatus::VersionUnavailable
                                              : catalog::compareInstallablePortRelease(port, game_);
-    const bool actionable = portUpdateNeedsReview(portUpdateStatus_);
+    const bool actionable = dataOnly || portUpdateNeedsReview(portUpdateStatus_);
     const bool current = portUpdateStatus_ == catalog::PortUpdateStatus::UpToDate;
     const NVGcolor color = actionable ? style::stateWarn() : (current ? style::stateOk() : style::textSecondary());
     installedBadge_ = new brls::Box();
@@ -1056,8 +1062,9 @@ void GameDetailView::applyPortInstalledState(const installer::InstalledPort& por
     auto* label = new brls::Label();
     label->setFontSize(14);
     label->setTextColor(color);
-    label->setText(brls::getStr("app/ports/installed_release", port.version.empty() ? "—" : port.version) +
-                   " • " + portUpdateStatusText(portUpdateStatus_));
+    label->setText(dataOnly ? "app/ports/data_only"_i18n :
+        brls::getStr("app/ports/installed_release", port.version.empty() ? "—" : port.version) +
+        " • " + portUpdateStatusText(portUpdateStatus_));
     installedBadge_->addView(label);
     attachBadgeTap(installedBadge_, []() { brls::Application::pushActivity(new LibraryView()); });
     badgesBox->addView(installedBadge_, 0);
@@ -1066,6 +1073,8 @@ void GameDetailView::applyPortInstalledState(const installer::InstalledPort& por
         btnDownload->setText(brls::getStr("app/detail/update_to_btn", game_.version));
     } else if (portUpdateStatus_ == catalog::PortUpdateStatus::ReleaseChanged) {
         btnDownload->setText("app/ports/review_update_btn"_i18n);
+    } else if (dataOnly) {
+        btnDownload->setText("app/ports/review_launcher"_i18n);
     } else {
         btnDownload->setText("app/ports/installed_btn"_i18n);
     }
