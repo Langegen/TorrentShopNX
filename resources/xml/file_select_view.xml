@@ -230,16 +230,17 @@
                 axis="column"
                 justifyContent="spaceBetween"
                 cornerRadius="14"
-                paddingTop="18"
+                paddingTop="12"
                 paddingRight="20"
-                paddingBottom="18"
+                paddingBottom="12"
                 paddingLeft="20">
 
                 <!-- Top: Selection Summary -->
-                <brls:Box width="auto" height="auto" axis="column">
+                <brls:Box width="auto" height="auto" axis="column" shrink="0">
                     <brls:Box
                         width="auto"
                         height="auto"
+                        shrink="0"
                         axis="row"
                         alignItems="center"
                         justifyContent="spaceBetween">
@@ -261,9 +262,9 @@
                     <brls:Label
                         id="totalSizeText"
                         text="0 MB"
-                        fontSize="30"
+                        fontSize="24"
                         singleLine="true"
-                        marginTop="4" />
+                        marginTop="2" />
 
                     <brls:Label
                         id="unpackedSizeText"
@@ -277,8 +278,8 @@
                         id="summaryDivider"
                         width="auto"
                         height="1px"
-                        marginTop="12"
-                        marginBottom="12" />
+                        marginTop="6"
+                        marginBottom="6" />
                 </brls:Box>
 
                 <!-- Middle: Storage Target & Space Bar -->
@@ -297,7 +298,7 @@
                         height="38px"
                         axis="row"
                         alignItems="center"
-                        marginTop="8">
+                        marginTop="6">
 
                         <brls:Box
                             id="chipAuto"
@@ -427,13 +428,14 @@
                         id="resumeToggleRow"
                         width="auto"
                         height="auto"
+                        shrink="0"
                         axis="row"
                         alignItems="center"
                         justifyContent="spaceBetween"
                         marginTop="8"
-                        paddingTop="9"
+                        paddingTop="5"
                         paddingRight="12"
-                        paddingBottom="9"
+                        paddingBottom="5"
                         paddingLeft="12"
                         cornerRadius="8"
                         focusable="true">
@@ -456,7 +458,7 @@
                                 fontSize="12"
                                 lineHeight="1.10"
                                 maxLines="2"
-                                marginTop="4"
+                                marginTop="2"
                                 autoAnimate="false" />
                         </brls:Box>
 
@@ -507,38 +509,53 @@
                         id="storageBarSlot"
                         width="auto"
                         height="12px"
-                        marginTop="14" />
+                        marginTop="8" />
 
                     <brls:Label
                         id="spaceStatusText"
                         text=""
                         fontSize="14"
                         singleLine="true"
-                        marginTop="8" />
+                        marginTop="6" />
 
                     <brls:Label
                         id="secondarySpaceText"
                         text=""
                         fontSize="14"
                         singleLine="true"
-                        marginTop="4"
+                        marginTop="2"
                         textColor="@theme/brls/header/subtitle" />
 
                 </brls:Box>
 
                 <!-- Bottom: Action Buttons -->
-                <brls:Box width="auto" height="auto" axis="column" marginTop="12">
+                <brls:Box width="auto" height="auto" axis="column" marginTop="10" shrink="0">
                     <brls:Button
                         id="btnDownload"
                         text="@i18n/app/fileselect/download_btn"
                         style="primary"
                         width="auto"
-                        height="48px" />
+                        padding="6"
+                        singleLine="true"
+                        height="44px" />
+
+                    <brls:Button
+                        id="btnHbpUpdate"
+                        text="@i18n/app/hbp_handoff/stage"
+                        visibility="gone"
+                        width="auto"
+                        padding="6"
+                        fontSize="14"
+                        singleLine="true"
+                        height="42px"
+                        marginTop="8" />
 
                     <brls:Button
                         id="btnToggleAll"
                         text="@i18n/app/fileselect/select_all"
                         width="auto"
+                        padding="6"
+                        singleLine="true"
                         height="42px"
                         marginTop="8" />
                 </brls:Box>

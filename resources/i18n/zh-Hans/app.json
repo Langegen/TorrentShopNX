@@ -1,4 +1,12 @@
 {
+    "hbp_handoff": {
+        "stage": "下载并交给压缩工具",
+        "open": "打开压缩工具",
+        "invalid_selection": "请选择一个游戏 ID 匹配且版本明确的更新包。",
+        "no_request": "未能确认待处理请求。重试前请先在 hacBrewPackLZ 中核对。",
+        "no_space": "SD 卡空间不足，无法保存此补丁。",
+        "manual": "补丁已暂存。请手动打开支持补丁交接的 hacBrewPackLZ 核对。"
+    },
     "menu": {
         "catalog": "游戏目录",
         "remote_add": "远程添加",

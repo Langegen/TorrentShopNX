@@ -1,4 +1,12 @@
 {
+    "hbp_handoff": {
+        "stage": "Für hacBrewPackLZ vorbereiten",
+        "open": "hacBrewPackLZ öffnen",
+        "invalid_selection": "Wähle ein Update mit passender Spiel-ID und eindeutiger Version.",
+        "no_request": "Übergabe unbestätigt. Prüfe vor einem neuen Versuch hacBrewPackLZ.",
+        "no_space": "Auf der SD-Karte ist nicht genug Platz für dieses Update.",
+        "manual": "Update bereitgestellt. Öffne zur Prüfung manuell eine kompatible Version von hacBrewPackLZ."
+    },
     "menu": {
         "catalog": "Katalog",
         "remote_add": "Hinzufügen",

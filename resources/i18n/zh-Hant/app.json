@@ -1,4 +1,12 @@
 {
+    "hbp_handoff": {
+        "stage": "下載並交給壓縮工具",
+        "open": "開啟壓縮工具",
+        "invalid_selection": "請選擇一個遊戲 ID 相符且版本明確的更新套件。",
+        "no_request": "未能確認待處理要求。重試前請先在 hacBrewPackLZ 中核對。",
+        "no_space": "SD 卡空間不足，無法儲存此補丁。",
+        "manual": "補丁已暫存。請手動開啟支援補丁交接的 hacBrewPackLZ 核對。"
+    },
     "menu": {
         "catalog": "遊戲目錄",
         "remote_add": "遠端新增",
