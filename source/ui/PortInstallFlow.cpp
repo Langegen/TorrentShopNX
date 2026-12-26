@@ -280,6 +280,52 @@ bool launcherReady(const Game& game, installer::PortInstallPlan& plan,
     return true;
 }
 
+// A slow first piece can outlast the streaming installer's header timeout.
+// Stage this explicitly reviewed package before starting the normal installer.
+// Reuse one exact failed row, including rows created before staging was used.
+bool queueReviewedLauncher(const Game& game, const torrent::TorrentFileInfo& file) {
+    auto& manager = ui::DownloadManager::instance();
+    auto& impl = manager.getImpl();
+    const auto topic = game.topic_id + "_" + std::to_string(file.index);
+    const auto release = catalog::portReleaseHash(game.magnet);
+    if (release.empty() || file.index < 0 || !file.size) return false;
+    bool retried = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(impl.queueMutex());
+        if (manager.hasActiveDownload(topic, game.magnet, file.index, file.name)) return false;
+        auto& queue = impl.queueMutable();
+        size_t match = queue.size();
+        for (size_t i = 0; i < queue.size(); ++i) {
+            const auto& row = queue[i];
+            if (row.topic_id != topic || row.state != download::DownloadState::Failed) continue;
+            if (match != queue.size() || row.group_id != game.topic_id || row.title_id != game.title_id ||
+                row.forced_file_index != file.index || row.forced_stream_name != file.name ||
+                row.download_total_bytes != file.size || row.selected_files.size() != 1 ||
+                row.selected_files.front() != file.index || row.no_install || row.is_pc ||
+                row.is_homebrew || row.is_port_auto_install || !row.retro_console_id.empty() ||
+                catalog::portReleaseHash(row.magnet) != release) return false;
+            match = i;
+        }
+        if (match != queue.size()) {
+            auto& row = queue[match];
+            const bool previous = row.resume_enabled;
+            row.resume_enabled = true;
+            if (!impl.retryDownload(match)) {
+                row.resume_enabled = previous;
+                return false;
+            }
+            retried = true;
+        }
+    }
+    if (retried) {
+        manager.saveDownloads();
+        manager.triggerCallback();
+    } else {
+        queueSwitchPackage(game, file, false, true);
+    }
+    return true;
+}
+
 void reviewLauncher(Game game, const installer::PortInstallPlan& plan) {
     const auto file = plan.launcher_candidate;
     const auto loc = config::ConfigManager::instance().getInstallLocation();
@@ -296,11 +342,14 @@ void reviewLauncher(Game game, const installer::PortInstallPlan& plan) {
     }
     auto once = std::make_shared<std::atomic<bool>>(false);
     showMessage("app/ports/launcher_prompt"_i18n + "\n" + file.name + "\n" +
-                brls::getStr("app/ports/preview_download", formatSize(file.size)) + " • " + target,
+                brls::getStr("app/ports/preview_download", formatSize(file.size)) + " • " + target +
+                "\n" + "app/fileselect/resume_install_desc"_i18n,
                 "app/ports/install_btn"_i18n, [game, file, once]() {
         if (once->exchange(true) || g_appExiting.load()) return;
-        // Same single-file queue, duplicate guard and installer as file selection.
-        queueSwitchPackage(game, file);
+        if (!queueReviewedLauncher(game, file)) {
+            showMessage("app/ports/launcher_unverified"_i18n);
+            return;
+        }
         brls::sync([]() { brls::Application::pushActivity(new ui::DownloadsView()); });
     });
 }
