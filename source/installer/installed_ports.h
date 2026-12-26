@@ -15,6 +15,7 @@
 
 namespace installer {
 
+struct PortLayoutRepair;
 struct InstalledPort {
     std::string key;            // topic id, or a name derived from the title
     std::string topic_id;
@@ -57,6 +58,8 @@ public:
     static std::string keyFor(const std::string& topic_id, const std::string& title);
 
     bool load(const std::string& key, InstalledPort& out) const;
+    // Check again at commit; never remove stale paths or claim a launcher.
+    bool repairLayout(const std::string& key, const PortLayoutRepair& repair, bool commit);
     // Every installed port (reads all manifests; call off the UI thread).
     std::vector<InstalledPort> list() const;
     // Size of the port's files still on the SD card (stat of each file).

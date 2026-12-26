@@ -12,7 +12,7 @@ namespace ui {
 // "Automatic installation" of a homebrew port: reads the torrent's file list,
 // builds the plan (recipe or heuristics), lets the user pick a version, shows
 // where the files will go and how much space is needed, then queues the install.
-void startPortInstallFlow(const Game& game);
+void startPortInstallFlow(const Game& game, bool launcherOnly = false);
 
 // True if the auto-installer has a manifest for this release.
 bool isPortInstalled(const Game& game);

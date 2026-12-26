@@ -597,6 +597,47 @@ uint64_t torrentFileTitleId(const std::string& filename, const std::string& game
     return resolveFileTitleId(filename, gameTitleId);
 }
 
+LauncherState queryLauncherState(uint64_t appId) {
+#ifdef __SWITCH__
+    SwitchServiceGuard guard;
+    if (!appId || !guard.ns_ok || !guard.db_sd_open || !guard.db_nand_open) return LauncherState::Unknown;
+    bool home = false;
+    for (s32 offset = 0; !home;) {
+        NsApplicationRecord batch[32]{};
+        s32 n = 0;
+        if (R_FAILED(nsListApplicationRecord(batch, 32, offset, &n))) return LauncherState::Unknown;
+        for (s32 i = 0; i < n; ++i) if (batch[i].application_id == appId) home = true;
+        if (n < 32) break;
+        offset += n;
+    }
+    bool base = false, patch = false;
+    for (auto* db : {&guard.db_sd, &guard.db_nand}) {
+        for (auto type : {NcmContentMetaType_Application, NcmContentMetaType_Patch}) {
+            const uint64_t id = type == NcmContentMetaType_Application ? appId : appId + 0x800;
+            NcmContentMetaKey key{};
+            s32 total = 0, written = 0;
+            if (R_FAILED(ncmContentMetaDatabaseList(db, &total, &written, &key, 1, type,
+                                                    0, id, id, NcmContentInstallType_Full)))
+                return LauncherState::Unknown;
+            if (!total) continue;
+            if (written != 1 || key.id != id) return LauncherState::Unknown;
+            if (type == NcmContentMetaType_Patch) { patch = true; continue; }
+            NcmContentId program{};
+            if (R_FAILED(ncmContentMetaDatabaseGetContentIdByType(db, &program, &key, NcmContentType_Program)) ||
+                !guard.hasContentId(program)) return LauncherState::Unknown;
+            base = true;
+        }
+    }
+    util::logLine("port launcher: app=" + std::to_string(appId) + " HOME=" + std::to_string(home) +
+                  " base=" + std::to_string(base) + " patch=" + std::to_string(patch));
+    if (base && home) return LauncherState::Present;
+    if (!base && !patch && !home) return LauncherState::Absent;
+#else
+    (void)appId;
+#endif
+    return LauncherState::Unknown;
+}
+
 void queueSwitchPackage(const Game& game, const torrent::TorrentFileInfo& file,
                         bool no_install, bool resume_enabled) {
     std::vector<int> singleSelected = { file.index };
