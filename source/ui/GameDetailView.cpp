@@ -14,6 +14,7 @@
 #include "ThemeManager.hpp"
 #include "FileSelectView.hpp"
 #include "DownloadUiManager.hpp"
+#include "../download/hbp_receiver.hpp"
 #include "DownloadsView.hpp"
 #include "FavoritesManager.hpp"
 #include "ScreenshotViewer.hpp"
@@ -116,20 +117,9 @@ std::string compactImageFormat(const std::string& raw) {
 
 class ScrollAndFocusController : public brls::View {
 public:
-    ScrollAndFocusController(brls::ScrollingFrame* targetScroll,
-                             brls::Button* btnDownload,
-                             brls::Button* btnVersion,
-                             brls::Button* btnFavorite,
-                             brls::Button* btnQr,
-                             brls::Button* btnModCd = nullptr,
-                             brls::Button* btnModKit = nullptr)
+    ScrollAndFocusController(brls::ScrollingFrame* targetScroll, brls::Button* btnDownload)
         : targetScroll_(targetScroll),
-          btnDownload_(btnDownload),
-          btnVersion_(btnVersion),
-          btnFavorite_(btnFavorite),
-          btnQr_(btnQr),
-          btnModCd_(btnModCd),
-          btnModKit_(btnModKit) {
+          btnDownload_(btnDownload) {
         setHeight(0);
         setWidth(0);
     }
@@ -140,15 +130,10 @@ public:
         brls::View* currentFocus = brls::Application::getCurrentFocus();
         if (!currentFocus) return;
         
-        // Focus is in right column if it is NOT on the left action buttons
-        bool inRightColumn = (currentFocus != btnDownload_ &&
-                              currentFocus != btnVersion_ &&
-                              currentFocus != btnFavorite_ &&
-                              currentFocus != btnQr_ &&
-                              currentFocus != btnModCd_ &&
-                              currentFocus != btnModKit_);
-                              
-        if (inRightColumn) {
+        // Only scroll for focus inside this pane, including nested screenshots.
+        auto* ancestor = currentFocus;
+        while (ancestor && ancestor != targetScroll_) ancestor = ancestor->getParent();
+        if (ancestor) {
             auto& state = brls::Application::getControllerState();
             float leftY = state.axes[brls::LEFT_Y];
             float rightY = state.axes[brls::RIGHT_Y];
@@ -191,15 +176,10 @@ public:
 private:
     brls::ScrollingFrame* targetScroll_;
     brls::Button* btnDownload_;
-    brls::Button* btnVersion_;
-    brls::Button* btnFavorite_;
-    brls::Button* btnQr_;
-    brls::Button* btnModCd_;
-    brls::Button* btnModKit_;
 };
 
-GameDetailView::GameDetailView(const Game& game, const std::string& retro_console_id)
-    : game_(game), retro_console_id_(retro_console_id) {
+GameDetailView::GameDetailView(const Game& game, const std::string& retro_console_id, uint64_t handoff_context)
+    : game_(game), handoffContext_(handoff_context), retro_console_id_(retro_console_id) {
 }
 
 GameDetailView::~GameDetailView() {
@@ -697,6 +677,22 @@ void GameDetailView::onContentAvailable() {
     const bool isPortRelease = retro_console_id_.empty() && (isHomebrewGame(game_) || isHomebrewPort(game_));
     isPcRelease_ = isPcGame(game_) && !isPortRelease;
     isSwitchRelease_ = retro_console_id_.empty() && !isPortRelease && !isPcRelease_ && catalog::releaseAppId(game_) != 0;
+#ifdef __SWITCH__
+    // Add a discoverable entry without changing the existing Download action.
+    handoffCandidate_ = btnHbpDetail && !game_.magnet.empty() && retro_console_id_.empty() &&
+        !isPortRelease && !isPcRelease_ && !catalog::releaseAppIds(game_).empty();
+    if (handoffCandidate_) {
+        btnHbpDetail->registerClickAction([this, alive = alive_](brls::View*) {
+            if (!*alive || paused_ || btnHbpDetail->getVisibility() != brls::Visibility::VISIBLE) return true;
+            if (!download::hbp::receiverAvailable()) {
+                updateHandoffButton(false);
+                return true;
+            }
+            brls::Application::pushActivity(new FileSelectView(game_, "", true, true, handoffContext_));
+            return true;
+        });
+    }
+#endif
     if (isPortRelease || !retro_console_id_.empty() || isPcRelease_) {
         // Ports, retro games, and PC games: picking files by hand is on X
         btnDownload->registerAction("app/detail/select_files_btn"_i18n, brls::ControllerButton::BUTTON_X,
@@ -717,7 +713,7 @@ void GameDetailView::onContentAvailable() {
         // Switch games: X is "Download without installing" (saves raw NSPs/NSZs to SD card)
         btnDownload->registerAction("app/detail/download_no_install_btn"_i18n, brls::ControllerButton::BUTTON_X,
                                     [this](brls::View*) {
-            brls::Application::pushActivity(new FileSelectView(game_, "", true /* no_install */));
+            brls::Application::pushActivity(new FileSelectView(game_, "", true /* no_install */, false, handoffContext_));
             return true;
         });
     }
@@ -825,7 +821,7 @@ void GameDetailView::onContentAvailable() {
             return true;
         }
 
-        brls::Application::pushActivity(new FileSelectView(game_));
+        brls::Application::pushActivity(new FileSelectView(game_, "", false, false, handoffContext_));
         return true;
     });
     
@@ -891,7 +887,7 @@ void GameDetailView::onContentAvailable() {
     // Update initial button state
     updateFavoriteButton();
 
-    ScrollAndFocusController* scrollController = new ScrollAndFocusController(scroll, btnDownload, btnVersion, btnFavorite, btnQr, btnModCd, btnModKit);
+    ScrollAndFocusController* scrollController = new ScrollAndFocusController(scroll, btnDownload);
     contentBox->addView(scrollController);
 
     // Configure scroll container navigation and actions to always allow returning to action buttons
@@ -964,6 +960,22 @@ void GameDetailView::onContentAvailable() {
 
     // Explicitly request focus on the download button to guarantee focus is not lost or dropped
     brls::Application::giveFocus(btnDownload);
+
+    if (handoffCandidate_) {
+        download::hbp::whenReceiverChecked([this, alive = alive_](bool available) {
+            if (*alive) updateHandoffButton(available);
+        });
+    }
+}
+
+void GameDetailView::updateHandoffButton(bool available) {
+    if (paused_ || !handoffCandidate_) return;
+    const auto visibility = available ? brls::Visibility::VISIBLE : brls::Visibility::GONE;
+    if (btnHbpDetail->getVisibility() == visibility) return;
+    if (!available && brls::Application::getCurrentFocus() == btnHbpDetail)
+        brls::Application::giveFocus(btnDownload);
+    btnHbpDetail->setVisibility(visibility);
+    updateNavigationRoutes();
 }
 
 void GameDetailView::updateFavoriteButton() {
@@ -1268,20 +1280,17 @@ void GameDetailView::confirmRetroRemoval() {
 
 void GameDetailView::updateNavigationRoutes() {
     brls::View* rightTarget = static_cast<brls::View*>(scroll);
-    const bool hasVersionBtn = (btnVersion && btnVersion->getVisibility() == brls::Visibility::VISIBLE);
-
-    if (hasVersionBtn) {
-        btnDownload->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnVersion);
-        btnVersion->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
-        btnVersion->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnFavorite);
-        btnVersion->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightTarget);
-        btnFavorite->setCustomNavigationRoute(brls::FocusDirection::UP, btnVersion);
-        btnQr->setCustomNavigationRoute(brls::FocusDirection::UP, btnVersion);
-    } else {
-        btnDownload->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnFavorite);
-        btnFavorite->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
-        btnQr->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
+    brls::Button* last = btnDownload;
+    for (auto* button : {btnHbpDetail.getView(), btnVersion.getView()}) {
+        if (!button || button->getVisibility() != brls::Visibility::VISIBLE) continue;
+        last->setCustomNavigationRoute(brls::FocusDirection::DOWN, button);
+        button->setCustomNavigationRoute(brls::FocusDirection::UP, last);
+        button->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightTarget);
+        last = button;
     }
+    last->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnFavorite);
+    btnFavorite->setCustomNavigationRoute(brls::FocusDirection::UP, last);
+    btnQr->setCustomNavigationRoute(brls::FocusDirection::UP, last);
     btnFavorite->setCustomNavigationRoute(brls::FocusDirection::RIGHT, btnQr);
     btnQr->setCustomNavigationRoute(brls::FocusDirection::LEFT, btnFavorite);
     btnDownload->setCustomNavigationRoute(brls::FocusDirection::RIGHT, rightTarget);
@@ -1387,7 +1396,24 @@ void GameDetailView::updateModButtons(uint64_t appId) {
 }
 
 void GameDetailView::willDisappear(bool resetState) {
+    if (alive_) *alive_ = false;
     brls::Activity::willDisappear(resetState);
+}
+
+void GameDetailView::onPause() {
+    paused_ = true;
+    brls::Activity::onPause();
+}
+
+void GameDetailView::onResume() {
+    brls::Activity::onResume();
+    paused_ = false;
+    if (!handoffCandidate_) return;
+    // Borealis restores the saved focus after onResume. Hide a stale action
+    // afterwards so its focus can move to Download instead of being lost.
+    brls::sync([this, alive = alive_] {
+        if (*alive) updateHandoffButton(download::hbp::receiverAvailable());
+    });
 }
 
 } // namespace ui

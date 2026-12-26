@@ -4,25 +4,28 @@
         
         <!-- Left Column: Cover & Actions -->
         <brls:Box width="280px" height="auto" axis="column" marginRight="35" alignItems="center">
-            <brls:Box id="coverFrame" width="280px" height="390px" cornerRadius="10" alignItems="center" justifyContent="center" backgroundColor="@theme/brls/sidebar/separator">
-                <brls:Image id="cover" width="280px" height="390px" cornerRadius="10" />
+            <!-- Borealis height also sets minHeight. Only the cover gives up
+                 space when extra actions appear, keeping its 280:390 ratio. -->
+            <brls:Box id="coverFrame" axis="column" width="auto" height="390px" minHeight="0px" shrink="1" aspectRatio="0.7179487" cornerRadius="10" alignItems="center" justifyContent="center" backgroundColor="@theme/brls/sidebar/separator">
+                <brls:Image id="cover" width="100%" height="100%" minWidth="0px" minHeight="0px" scalingType="fit" cornerRadius="10" />
             </brls:Box>
 
             <!-- Action: Download -->
-            <brls:Button id="btnDownload" text="@i18n/app/detail/download_btn" width="280px" height="48px" marginTop="15" style="primary" />
+            <brls:Button id="btnDownload" text="@i18n/app/detail/download_btn" width="280px" height="48px" marginTop="15" paddingTop="6" paddingBottom="6" singleLine="true" style="primary" />
 
+            <brls:Button id="btnHbpDetail" text="@i18n/app/hbp_handoff/stage" width="280px" height="42px" marginTop="8" paddingTop="6" paddingBottom="6" paddingLeft="4" paddingRight="4" fontSize="14" singleLine="true" visibility="gone" />
             <!-- Retro Version / Translation / Hack Selector -->
-            <brls:Button id="btnVersion" width="280px" height="44px" marginTop="10" paddingLeft="8" paddingRight="8" singleLine="true" fontSize="12" visibility="gone" />
+            <brls:Button id="btnVersion" width="280px" height="44px" marginTop="10" paddingTop="6" paddingBottom="6" paddingLeft="8" paddingRight="8" singleLine="true" fontSize="12" visibility="gone" />
 
             <!-- Secondary Actions: Favorite & QR -->
-            <brls:Box width="280px" height="auto" axis="row" justifyContent="spaceBetween" marginTop="10">
-                <brls:Button id="btnFavorite" text="@i18n/app/detail/add_favorite_btn" width="135px" height="42px" paddingLeft="4" paddingRight="4" singleLine="true" fontSize="12" />
-                <brls:Button id="btnQr" text="@i18n/app/detail/torrent_link_btn" width="135px" height="42px" paddingLeft="4" paddingRight="4" singleLine="true" fontSize="12" />
+            <brls:Box width="280px" height="auto" shrink="0" axis="row" justifyContent="spaceBetween" marginTop="10">
+                <brls:Button id="btnFavorite" text="@i18n/app/detail/add_favorite_btn" width="135px" height="42px" padding="4" singleLine="true" fontSize="12" />
+                <brls:Button id="btnQr" text="@i18n/app/detail/torrent_link_btn" width="135px" height="42px" padding="4" singleLine="true" fontSize="12" />
             </brls:Box>
 
             <!-- Companion Actions: ModCD & ModKitNX -->
-            <brls:Button id="btnModCd" width="280px" height="42px" marginTop="10" singleLine="true" fontSize="13" visibility="gone" />
-            <brls:Button id="btnModKit" width="280px" height="42px" marginTop="10" singleLine="true" fontSize="13" visibility="gone" />
+            <brls:Button id="btnModCd" width="280px" height="42px" marginTop="10" padding="6" singleLine="true" fontSize="13" visibility="gone" />
+            <brls:Button id="btnModKit" width="280px" height="42px" marginTop="10" padding="6" singleLine="true" fontSize="13" visibility="gone" />
         </brls:Box>
         
         <!-- Right Column: Scrollable Content -->

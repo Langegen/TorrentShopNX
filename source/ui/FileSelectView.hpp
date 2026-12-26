@@ -31,9 +31,12 @@ class FileSelectView : public brls::Activity {
 public:
     CONTENT_FROM_XML_RES("file_select_view.xml");
 
-    FileSelectView(const Game& game, const std::string& retro_console_id = "", bool no_install = false);
+    FileSelectView(const Game& game, const std::string& retro_console_id = "", bool no_install = false, bool prefer_handoff = false, uint64_t handoff_context = 0);
     ~FileSelectView();
     void onContentAvailable() override;
+    void willDisappear(bool resetState = false) override;
+    void onPause() override;
+    void onResume() override;
     static brls::View* create(); // XML support stub
 
     void toggleAllSelection();
@@ -48,6 +51,17 @@ private:
     Game game_;
     std::string retro_console_id_;
     bool noInstall_ = false;
+    bool preferHandoff_ = false;
+    bool handoffCandidate_ = false;
+    bool handoffQueued_ = false;
+    bool paused_ = false;
+    std::vector<std::string> handoffAppIds_;
+    std::string handoffContextId_;
+    std::string hbpMatchedAppId(size_t i) const;
+    size_t hbpSelection() const;
+    void queueHbpUpdate();
+    void updateHandoffButton(bool available);
+    void updateHandoffActionRoutes();
     bool resumeEnabled_ = false;
     bool isFolderHierarchyMode() const { return !retro_console_id_.empty() || isHomebrewGame(game_); }
     std::vector<torrent::TorrentFileInfo> files_;
@@ -111,6 +125,7 @@ private:
     BRLS_BIND(brls::Label,          spaceStatusText,     "spaceStatusText");
     BRLS_BIND(brls::Label,          secondarySpaceText,  "secondarySpaceText");
     BRLS_BIND(brls::Button,         btnDownload,         "btnDownload");
+    BRLS_BIND(brls::Button,         btnHbpUpdate,        "btnHbpUpdate");
     BRLS_BIND(brls::Button,         btnToggleAll,        "btnToggleAll");
 
     // Embedded NanoVG / Borealis widgets
@@ -121,6 +136,7 @@ private:
 
     // Cached storage stats (populated asynchronously by refreshStorageStats)
     bool sdOk_ = false;
+    bool sdFat32_ = true;
     int64_t sdFree_ = 0;
     int64_t sdTotal_ = 0;
     bool nandOk_ = false;

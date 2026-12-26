@@ -6,6 +6,7 @@
 #include "FileManagerView.hpp"
 #include "ThemeManager.hpp"
 #include "../config/config.h"
+#include "../download/hbp_receiver.hpp"
 #include "../utils/switch_utils.h"
 #include "../utils/screen_sleep_manager.h"
 #include "../utils/app_paths.h"
@@ -19,6 +20,9 @@
 #include <map>
 #include "../utils/string_utils.h"
 #include "../utils/i18n_plural.h"
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
 
 extern std::vector<Game> g_games;
 
@@ -62,6 +66,11 @@ std::string getDownloadFileName(const download::DownloadItem& item) {
     return name;
 }
 
+std::string openActionLabel(const download::DownloadItem& item) {
+    return item.hbp_ready_token.empty() ? "app/downloads/action_open_folder"_i18n
+                                        : "app/hbp_handoff/open"_i18n;
+}
+
 void openDownloadsFolderForItem(const download::DownloadItem& item) {
     std::string targetDir = TSNX_DOWNLOADS_DIR;
     std::string focusChild;
@@ -87,6 +96,50 @@ void openDownloadsFolderForItem(const download::DownloadItem& item) {
 }
 
 } // namespace
+
+void DownloadsView::openCompletedItem(const download::DownloadItem& item) {
+    if (item.hbp_ready_token.empty()) {
+        openDownloadsFolderForItem(item);
+        return;
+    }
+    if (openingHandoff_ || !g_hbpNextLoadToken.empty()) return;
+    // Keep the identity of this click, not an index or a reference into a
+    // snapshot which can be replaced while the worker reads the SD card.
+    auto token = std::make_shared<const std::string>(item.hbp_ready_token);
+    openingHandoff_ = token;
+    download::hbp::checkHandoffForOpen(*token, [this, alive = alive_, token](download::hbp::OpenResult result) {
+        if (!alive->load() || openingHandoff_ != token) return;
+        openingHandoff_.reset();
+        const auto& stack = brls::Application::getActivitiesStack();
+        if (g_appExiting.load() || !isVisible_ || stack.empty() || stack.back() != this) return;
+        using State = download::DownloadState;
+        bool present = false, pending = false;
+        for (const auto& row : queueSnapshot_) {
+            if (row.state == State::Completed) {
+                if (row.hbp_ready_token == *token) present = true;
+            } else if (row.state != State::Cancelled && row.state != State::Failed) {
+                pending = true; // quitting would also interrupt queued or paused work
+            }
+        }
+        if (!present || result == download::hbp::OpenResult::MissingRequest) {
+            brls::Application::notify("app/hbp_handoff/no_request"_i18n);
+            return;
+        }
+#ifdef __SWITCH__
+        if (!pending && result == download::hbp::OpenResult::Ready && envHasNextLoad() &&
+            !ui::DownloadManager::instance().getImpl().hasActiveTransfers() &&
+            !g_appUpdateRunning.load() && !g_appUpdatePendingRestart.load() &&
+            !g_relaunchAfterUpdate.load() && g_hbpNextLoadToken.empty()) {
+            g_hbpNextLoadToken = *token;
+            brls::Application::quit();
+            return;
+        }
+#else
+        (void)pending;
+#endif
+        brls::Application::notify("app/hbp_handoff/manual"_i18n);
+    });
+}
 
 static void showPeerInspector(const download::DownloadItem& item);
 
@@ -617,9 +670,15 @@ void DownloadsView::willAppear(bool resetState) {
     }
 }
 
+void DownloadsView::onPause() {
+    openingHandoff_.reset();
+    brls::Activity::onPause();
+}
+
 void DownloadsView::willDisappear(bool resetState) {
     brls::Activity::willDisappear(resetState);
     isVisible_ = false;
+    openingHandoff_.reset();
     ui::DownloadManager::instance().setProgressCallback(nullptr);
 }
 
@@ -1695,8 +1754,8 @@ void DownloadsView::updateHeaderCell(DownloadCell* cell, const DownloadGroup& gr
             } else if (!group.item_indices.empty()) {
                 size_t qidx = group.item_indices.front();
                 if (qidx < queue.size() && isFileDownloadItem(queue[qidx])) {
-                    cell->headerBox->registerAction("app/downloads/action_open_folder"_i18n, brls::ControllerButton::BUTTON_A, [item = queue[qidx]](brls::View* view) {
-                        openDownloadsFolderForItem(item);
+                    cell->headerBox->registerAction(openActionLabel(queue[qidx]), brls::ControllerButton::BUTTON_A, [this, item = queue[qidx]](brls::View* view) {
+                        openCompletedItem(item);
                         return true;
                     }, false, false, brls::SOUND_CLICK);
                 }
@@ -1969,8 +2028,8 @@ void DownloadsView::updateComponentCell(DownloadComponentCell* cell, const Downl
         });
 
         if (isFileDownloadItem(itm)) {
-            cell->rowBox->registerAction("app/downloads/action_open_folder"_i18n, brls::ControllerButton::BUTTON_A, [itm](brls::View* view) {
-                openDownloadsFolderForItem(itm);
+            cell->rowBox->registerAction(openActionLabel(itm), brls::ControllerButton::BUTTON_A, [this, itm](brls::View* view) {
+                openCompletedItem(itm);
                 return true;
             }, false, false, brls::SOUND_CLICK);
         }
@@ -2074,7 +2133,7 @@ void DownloadsView::DownloadsDataSource::didSelectRowAt(brls::RecyclerFrame* rec
         if (item.state == download::DownloadState::Failed || item.state == download::DownloadState::Cancelled) {
             ui::DownloadManager::instance().retryDownload(item.topic_id);
         } else if (item.state == download::DownloadState::Completed && isFileDownloadItem(item)) {
-            openDownloadsFolderForItem(item);
+            parent_->openCompletedItem(item);
         }
         return;
     }
@@ -2106,7 +2165,7 @@ void DownloadsView::DownloadsDataSource::didSelectRowAt(brls::RecyclerFrame* rec
             }
         }
         if (folderItem) {
-            openDownloadsFolderForItem(*folderItem);
+            parent_->openCompletedItem(*folderItem);
         } else if (!retryTopicId.empty()) {
             ui::DownloadManager::instance().retryDownload(retryTopicId);
         }

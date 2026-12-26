@@ -54,6 +54,48 @@ T jsonValue(const json& object, const char* key, T fallback) {
     return fallback;
 }
 
+// File-copy progress can still be zero when the queue is saved. Keep the
+// selected size separately and never infer a handoff from a path or topic ID.
+void saveHandoff(json& saved, const download::DownloadItem& item) {
+    if (!item.hbp_update) return;
+    saved["hbp_update_size"] = item.hbp_update->size;
+    if (item.state == download::DownloadState::Completed)
+        saved["hbp_ready_token"] = item.hbp_ready_token;
+}
+
+void restoreHandoff(const json& saved, download::DownloadItem& item) {
+    if (!saved.contains("hbp_update_size")) return;
+    using State = download::DownloadState;
+    namespace hbp = download::hbp;
+    const auto patch = hbp::candidate(item.title_id, item.forced_stream_name,
+                                     jsonValue<uint64_t>(saved, "hbp_update_size", 0));
+    // Even an inconsistent record must not turn into an ordinary install.
+    item.no_install = true;
+    item.resume_enabled = false;
+    item.hbp_update = patch;
+    item.hbp_ready_token.clear();
+    if (!patch || item.forced_file_index < 0 || item.selected_files.size() != 1 ||
+        item.selected_files.front() != item.forced_file_index ||
+        item.is_pc || item.is_homebrew || !item.retro_console_id.empty()) {
+        item.hbp_update.emplace(); // invalid even on retry, never an ordinary download
+        item.state = State::Failed;
+        item.error_message = "app/hbp_handoff/invalid_selection"_i18n;
+    } else if (item.state == State::Completed) {
+        const auto token = jsonValue<std::string>(saved, "hbp_ready_token", "");
+        if (hbp::lowerHex(token, 32) && item.file_dl_dest ==
+            (std::filesystem::path(hbp::inbox) / token / patch->payload).string()) {
+            item.hbp_ready_token = token; // Open still checks the request asynchronously.
+            return;
+        }
+    } else if (item.state == State::Queued && jsonValue<std::string>(saved, "state", "") != "queued") {
+        // A worker may have published before shutdown. Do not silently replay
+        // an interrupted transfer as a second independent request.
+        item.state = State::Failed;
+        item.error_message = "app/hbp_handoff/no_request"_i18n;
+    }
+    item.file_dl_dest.clear();
+}
+
 } // namespace
 
 void DownloadManager::init() {
@@ -130,7 +172,13 @@ bool DownloadManager::hasActiveDownload(const std::string& topic_id, const std::
 
 void DownloadManager::addDownload(const Game& game, const std::vector<int>& selected_files, int forced_file_index, const std::string& forced_stream_name, const std::string& retro_console_id,
                                  const std::string& group_id, const std::string& group_title, const std::string& component_label, const std::string& component_name, int component_type,
-                                 unsigned long long initial_file_size, bool no_install, bool resume_enabled) {
+                                 unsigned long long initial_file_size, bool no_install, bool resume_enabled, std::optional<download::hbp::Candidate> hbp_update) {
+    if (hbp_update && (!no_install || resume_enabled || forced_file_index < 0 ||
+                       selected_files.size() != 1 || selected_files.front() != forced_file_index ||
+                       isHomebrewGame(game) || isPcGame(game) || !retro_console_id.empty())) {
+        brls::Application::notify("app/hbp_handoff/invalid_selection"_i18n);
+        return;
+    }
     if (hasActiveDownload(game.topic_id, game.magnet, forced_file_index, forced_stream_name)) {
         util::logLine("download_ui: game " + game.title + " (topic_id=" + game.topic_id + ") is already in download queue, ignoring duplicate");
         brls::Application::notify("app/downloads/already_in_queue"_i18n);
@@ -154,6 +202,7 @@ void DownloadManager::addDownload(const Game& game, const std::vector<int>& sele
         item.is_homebrew = isHomebrewGame(game);
         item.is_pc = is_pc;
         item.no_install = no_install;
+        item.hbp_update = std::move(hbp_update);
         item.resume_enabled = resume_enabled;
         item.retro_console_id = retro_console_id;
 
@@ -465,6 +514,7 @@ void DownloadManager::saveDownloads(bool force) {
                 {"paused_by_battery", item->paused_by_battery},
                 {"error_message", item->error_message}
             };
+            saveHandoff(saved, *item);
             json structural = saved;
             structural["bytes_downloaded"] = 0;
             root["downloads"].push_back(std::move(saved));
@@ -545,13 +595,14 @@ void DownloadManager::loadDownloads() {
             const std::string magnet = jsonValue<std::string>(saved, "magnet", "");
             if (title.empty() || magnet.empty()) continue;
 
-            const bool is_port = jsonValue<bool>(saved, "is_port_auto_install", false);
+            const bool handoff = saved.contains("hbp_update_size");
+            const bool is_port = !handoff && jsonValue<bool>(saved, "is_port_auto_install", false);
             const int forced_file_index = jsonValue<int>(saved, "forced_file_index", -1);
             const std::string forced_stream_name =
                 jsonValue<std::string>(saved, "forced_stream_name", "");
             const bool is_homebrew = jsonValue<bool>(saved, "is_homebrew", false);
             const bool is_pc = jsonValue<bool>(saved, "is_pc", false);
-            const bool no_install = jsonValue<bool>(saved, "no_install", false);
+            const bool no_install = handoff || jsonValue<bool>(saved, "no_install", false);
             const bool resume_enabled = jsonValue<bool>(saved, "resume_enabled", false);
             const std::string retro_console_id =
                 jsonValue<std::string>(saved, "retro_console_id", "");
@@ -613,13 +664,14 @@ void DownloadManager::loadDownloads() {
                 item.selected_files.clear();
             }
 
+            restoreHandoff(saved, item);
             item.game_stage_file_index =
                 jsonValue<int>(saved, "game_stage_file_index", -1);
             item.game_stage_file_name =
                 jsonValue<std::string>(saved, "game_stage_file_name", "");
             item.preload_file_index = item.game_stage_file_index;
             item.preload_stream_name = item.game_stage_file_name;
-            const std::string stage_path =
+            const std::string stage_path = handoff ? "" :
                 jsonValue<std::string>(saved, "game_stage_path", "");
 
             if (item.state == download::DownloadState::Completed) {

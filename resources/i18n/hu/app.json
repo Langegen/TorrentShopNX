@@ -1,4 +1,12 @@
 {
+    "hbp_handoff": {
+        "stage": "Átadás: hacBrewPackLZ",
+        "open": "hacBrewPackLZ megnyitása",
+        "invalid_selection": "Válassz egy egyező játékazonosítójú, pontos verziójú frissítést.",
+        "no_request": "Az átadás nem igazolt. Újrapróbálás előtt ellenőrizd a hacBrewPackLZ-ben.",
+        "no_space": "Nincs elég szabad hely az SD-kártyán a frissítés előkészítéséhez.",
+        "manual": "A frissítés előkészítve. Az ellenőrzéshez nyisd meg kézzel a hacBrewPackLZ kompatibilis verzióját."
+    },
     "menu": {
         "catalog": "Katalógus",
         "remote_add": "Hozzáadás",

@@ -15,11 +15,13 @@ class GameDetailView : public brls::Activity {
 public:
     CONTENT_FROM_XML_RES("game_detail_view.xml");
 
-    GameDetailView(const Game& game, const std::string& retro_console_id = "");
+    GameDetailView(const Game& game, const std::string& retro_console_id = "", uint64_t handoff_context = 0);
     ~GameDetailView();
     void onContentAvailable() override;
     void willAppear(bool resetState = false) override;
     void willDisappear(bool resetState = false) override;
+    void onPause() override;
+    void onResume() override;
     static brls::View* create(); // XML support stub
 
     void updateFavoriteButton();
@@ -35,6 +37,7 @@ private:
     void applyInstalledState(const util::InstalledGameInfo& info, uint64_t appId);
     void applyPortInstalledState(const installer::InstalledPort& port, bool installed);
     void updateModButtons(uint64_t appId = 0);
+    void updateHandoffButton(bool available);
     void updateNavigationRoutes();
     void rebuildMetaBox();
     void applySelectedRetroVariant();
@@ -43,6 +46,9 @@ private:
     void openFilteredCatalog(const catalog::FilterSortState& state, const std::string& filterLabel);
 
     Game game_;
+    uint64_t handoffContext_ = 0;
+    bool handoffCandidate_ = false;
+    bool paused_ = false;
     std::string retro_console_id_;
     bool hasRetroVariants_ = false;
     size_t selectedVariantIdx_ = 0;
@@ -72,6 +78,7 @@ private:
     BRLS_BIND(brls::Box, screenshotsBox, "screenshotsBox");
     BRLS_BIND(brls::HScrollingFrame, screenshotsScroll, "screenshotsScroll");
     BRLS_BIND(brls::Button, btnDownload, "btnDownload");
+    BRLS_BIND(brls::Button, btnHbpDetail, "btnHbpDetail");
     BRLS_BIND(brls::Button, btnVersion, "btnVersion");
     BRLS_BIND(brls::Button, btnQr, "btnQr");
     BRLS_BIND(brls::Button, btnFavorite, "btnFavorite");

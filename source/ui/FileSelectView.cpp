@@ -6,6 +6,7 @@
 #include "../utils/i18n_plural.h"
 #include "DownloadUiManager.hpp"
 #include "../download/game_stage_utils.h"
+#include "../download/hbp_receiver.hpp"
 #include "MainMenu.hpp"
 #include "DownloadsView.hpp"
 #include "ThemeManager.hpp"
@@ -689,11 +690,19 @@ void showOldUpdateWarning(const ReleaseUpdateCheck& r) {
 
 std::atomic<bool> g_file_select_view_active{false};
 
-FileSelectView::FileSelectView(const Game& game, const std::string& retro_console_id, bool no_install)
+FileSelectView::FileSelectView(const Game& game, const std::string& retro_console_id, bool no_install, bool prefer_handoff, uint64_t handoff_context)
     : game_(game),
       retro_console_id_(retro_console_id),
       noInstall_(no_install),
+      preferHandoff_(prefer_handoff),
       alive_flag_(std::make_shared<std::atomic<bool>>(true)) {
+    auto formatId = [](uint64_t app) {
+        char buf[17];
+        std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(app));
+        return std::string(buf);
+    };
+    for (uint64_t id : catalog::releaseAppIds(game_)) handoffAppIds_.push_back(formatId(id));
+    if (handoff_context) handoffContextId_ = formatId(handoff_context);
     g_file_select_view_active = true;
     // Background cover downloads compete for BSD sockets/sessions with the
     // custom engine probe. Pause them while this view is open.
@@ -880,6 +889,16 @@ void FileSelectView::onContentAvailable() {
             return true;
         });
     }
+#ifdef __SWITCH__
+    handoffCandidate_ = btnHbpUpdate && !fixedTarget && !isHomebrewPort(game_) &&
+                        !game_.magnet.empty() && !handoffAppIds_.empty();
+    if (handoffCandidate_) {
+        btnHbpUpdate->registerClickAction([this, alive = alive_flag_](brls::View*) {
+            if (alive->load()) queueHbpUpdate();
+            return true;
+        });
+    }
+#endif
     if (btnToggleAll) {
         btnToggleAll->registerClickAction([this](brls::View*) {
             toggleAllSelection();
@@ -933,7 +952,32 @@ void FileSelectView::onContentAvailable() {
 
     startProbe();
 
+    if (handoffCandidate_) {
+        download::hbp::whenReceiverChecked([this, alive = alive_flag_](bool available) {
+            if (alive->load()) updateHandoffButton(available);
+        });
+    }
     util::logLine("FileSelectView: onContentAvailable end");
+}
+
+void FileSelectView::willDisappear(bool resetState) {
+    alive_flag_->store(false);
+    brls::Activity::willDisappear(resetState);
+}
+
+void FileSelectView::onPause() {
+    paused_ = true;
+    brls::Activity::onPause();
+}
+
+void FileSelectView::onResume() {
+    brls::Activity::onResume();
+    paused_ = false;
+    if (!handoffCandidate_) return;
+    // Wait for Borealis to restore the saved focus before hiding a stale action.
+    brls::sync([this, alive = alive_flag_] {
+        if (alive->load()) updateHandoffButton(download::hbp::receiverAvailable());
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -942,6 +986,7 @@ void FileSelectView::onContentAvailable() {
 
 void FileSelectView::setLeftState(LeftState state) {
     leftState_ = state;
+    if (state != LeftState::List) updateHandoffButton(false);
 
     if (loadingStateBox) {
         loadingStateBox->setVisibility(state == LeftState::Loading ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
@@ -1081,7 +1126,12 @@ void FileSelectView::startProbe() {
                 installedCache_.clear();
                 installedExpanded_ = false;
                 selected_.assign(files_.size(), false);
-                if (isFolderHierarchyMode()) {
+                if (preferHandoff_) {
+                    const auto pick = download::hbp::uniqueSelection(files_.size(), [&](size_t i) {
+                        return !hbpMatchedAppId(i).empty();
+                    });
+                    if (pick < files_.size()) selected_[pick] = true;
+                } else if (isFolderHierarchyMode()) {
                     baseFolder_ = computeBaseFolder(files_);
                     currentFolder_ = baseFolder_;
                     bool anySelected = false;
@@ -1742,6 +1792,7 @@ void FileSelectView::rebuildSwitchFileList(bool keepRightFocus) {
     }
 
     const bool isFat = util::isSdCardFat32();
+    sdFat32_ = isFat;
     const bool light = style::isLight();
 
     // Count base games across Switch files to detect multi-game compilations
@@ -2425,6 +2476,8 @@ void FileSelectView::updateSummaryUi() {
         }
     }
 
+    updateHandoffButton(download::hbp::receiverAvailable());
+
     bool anySelected = (selCount > 0);
     if (btnToggleAll) {
         btnToggleAll->setText(anySelected ? "app/fileselect/deselect_all"_i18n : "app/fileselect/select_all"_i18n);
@@ -2434,6 +2487,83 @@ void FileSelectView::updateSummaryUi() {
         cv->updateActionHint(brls::ControllerButton::BUTTON_X,
                              anySelected ? "app/fileselect/deselect_all"_i18n : "app/fileselect/select_all"_i18n);
     }
+}
+
+void FileSelectView::updateHandoffButton(bool available) {
+    if (paused_ || !handoffCandidate_) return;
+    const bool show = available && leftState_ == LeftState::List && !files_.empty();
+    if (show) btnHbpUpdate->setAlpha(hbpSelection() < files_.size() ? 1.0f : 0.55f);
+    const auto visibility = show ? brls::Visibility::VISIBLE : brls::Visibility::GONE;
+    if (btnHbpUpdate->getVisibility() == visibility) return;
+    if (!show && brls::Application::getCurrentFocus() == btnHbpUpdate)
+        brls::Application::giveFocus(btnDownload);
+    btnHbpUpdate->setVisibility(visibility);
+    updateHandoffActionRoutes();
+}
+
+std::string FileSelectView::hbpMatchedAppId(size_t i) const {
+    if (i >= files_.size() || files_[i].index < 0 || files_[i].size <= 0) return {};
+    return download::hbp::matchedCatalogueApp(handoffAppIds_, handoffContextId_,
+        files_[i].name, static_cast<uint64_t>(files_[i].size));
+}
+
+size_t FileSelectView::hbpSelection() const {
+#ifdef __SWITCH__
+    if (isFolderHierarchyMode() || isPcGame(game_) || leftState_ != LeftState::List) return files_.size();
+    size_t selected = files_.size();
+    for (size_t i = 0; i < files_.size() && i < selected_.size(); ++i) {
+        if (!selected_[i]) continue;
+        if (selected < files_.size()) return files_.size();
+        selected = i;
+    }
+    if (selected < files_.size() && !hbpMatchedAppId(selected).empty()) return selected;
+#endif
+    return files_.size();
+}
+
+void FileSelectView::queueHbpUpdate() {
+    if (paused_ || handoffQueued_ || !handoffCandidate_ || leftState_ != LeftState::List ||
+        btnHbpUpdate->getVisibility() != brls::Visibility::VISIBLE) return;
+    if (!download::hbp::receiverAvailable()) {
+        updateHandoffButton(false);
+        return;
+    }
+    const auto i = hbpSelection();
+    if (i == files_.size()) {
+        brls::Application::notify("app/hbp_handoff/invalid_selection"_i18n);
+        return;
+    }
+    const auto& file = files_[i];
+    auto patch = download::hbp::candidate(hbpMatchedAppId(i), file.name, static_cast<uint64_t>(file.size));
+    if (!patch) return;
+    if (sdOk_ && sdFree_ >= 0 && patch->size > static_cast<uint64_t>(sdFree_)) {
+        brls::Application::notify("app/hbp_handoff/no_space"_i18n);
+        return;
+    }
+    if (patch->size > util::kFat32MaxFileSize && sdFat32_) {
+        brls::Application::notify("app/downloads/error_fat32_limit"_i18n);
+        return;
+    }
+    Game requestGame = game_;
+    requestGame.title_id = patch->app_id;
+    requestGame.title = cleanTitle(game_.title);
+    requestGame.topic_id += "_hbp_" + std::to_string(file.index);
+    const std::string group = requestGame.topic_id; // Independent completed row, never bundled with installs.
+    const auto comp = util::classifyDownloadComponent(file.name, game_.title);
+    handoffQueued_ = true;
+    ui::DownloadManager::instance().addDownload(requestGame, {file.index}, file.index, file.name,
+        "", group, requestGame.title, comp.label, comp.cleanName, comp.type, patch->size,
+        /*no_install=*/true, /*resume_enabled=*/false, std::move(patch));
+    brls::sync([this, alive = alive_flag_] {
+        if (!alive->load()) return;
+        if (paused_) {
+            handoffQueued_ = false;
+            return;
+        }
+        brls::Application::popActivity(brls::TransitionAnimation::NONE, [] {
+            brls::Application::pushActivity(new ui::DownloadsView());
+        });
+    });
 }
 
 void FileSelectView::updateTotalSize() {
@@ -2512,6 +2642,18 @@ void FileSelectView::bindRightPanelLeftRoute(brls::View* target) {
     if (resumeToggleRow) resumeToggleRow->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
     if (btnDownload) btnDownload->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
     if (btnToggleAll) btnToggleAll->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
+    if (btnHbpUpdate) btnHbpUpdate->setCustomNavigationRoute(brls::FocusDirection::LEFT, target);
+}
+
+void FileSelectView::updateHandoffActionRoutes() {
+    if (!btnDownload || !btnToggleAll || !btnHbpUpdate) return;
+    const bool show = btnHbpUpdate->getVisibility() == brls::Visibility::VISIBLE;
+    btnDownload->setCustomNavigationRoute(brls::FocusDirection::DOWN, show ? btnHbpUpdate : btnToggleAll);
+    btnToggleAll->setCustomNavigationRoute(brls::FocusDirection::UP, show ? btnHbpUpdate : btnDownload);
+    if (show) {
+        btnHbpUpdate->setCustomNavigationRoute(brls::FocusDirection::UP, btnDownload);
+        btnHbpUpdate->setCustomNavigationRoute(brls::FocusDirection::DOWN, btnToggleAll);
+    }
 }
 
 void FileSelectView::updateCrossColumnRoutes() {
@@ -2598,6 +2740,7 @@ void FileSelectView::updateCrossColumnRoutes() {
 
     brls::View* leftTarget = lastFocusedListRow_ ? lastFocusedListRow_ : getLeftPanelFallbackView();
     bindRightPanelLeftRoute(leftTarget);
+    updateHandoffActionRoutes();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2689,6 +2832,7 @@ void FileSelectView::toggleAllSelection() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 void FileSelectView::startDownloadAndGoToDownloads() {
+    if (handoffQueued_) return;
     if (files_.empty()) {
         ui::DownloadManager::instance().addDownload(
             game_, {}, -1, "", retro_console_id_, "", "", "", "", 0, 0,
